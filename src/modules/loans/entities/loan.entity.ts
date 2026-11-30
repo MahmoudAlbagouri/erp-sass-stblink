@@ -33,6 +33,30 @@ export class Loan {
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   monthlyInstallment!: number; // قيمة القسط الشهري
 
+  /** ما خُصم فعلاً من الرواتب (قسط لم يتسع له حد الخصم يُخصم جزء منه) */
+  @Column({
+    name: 'paid_amount',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  paidAmount!: number;
+
+  /** مكافأة نهاية الخدمة المستحقة يوم الطلب (سقف القرض) — للمراجعة لاحقاً */
+  @Column({
+    name: 'eos_at_request',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    nullable: true,
+  })
+  eosAtRequest?: number | null;
+
+  /** تجاوز السقف بإذن من يملك صلاحية التجاوز */
+  @Column({ name: 'exceeds_eos', default: false })
+  exceedsEos!: boolean;
+
   @Column({ type: 'text', nullable: true })
   reason?: string;
 

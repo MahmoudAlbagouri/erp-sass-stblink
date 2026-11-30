@@ -5,6 +5,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { PERMS } from '../../../common/constants/permissions';
 import { Audience } from '../notification-audience.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 import { type NotificationScanner, scanAllTenants } from './scanner.util';
 
@@ -71,7 +72,7 @@ export class AttendanceDevicesScanner implements NotificationScanner {
           },
         ],
         entity: { type: 'biometric_device', id: device.id },
-        link: '/dashboard/attendance',
+        link: NotificationLink.device(device.id),
         to: Audience.can(PERMS.BIOMETRIC_DEVICE_UPDATE.name, device.branchId),
         dedupeKey: `device_offline:${device.id}:${lastSeen.getTime()}`,
       });

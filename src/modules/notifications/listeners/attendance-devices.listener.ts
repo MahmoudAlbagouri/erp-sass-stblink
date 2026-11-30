@@ -6,6 +6,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { PERMS } from '../../../common/constants/permissions';
 import type { DomainEventMap } from '../../../common/events/domain-events';
 import { Audience } from '../notification-audience.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 
 const EVENT = { async: true } as const;
@@ -30,7 +31,7 @@ export class AttendanceDevicesListener {
         { label: 'العنوان الجديد', value: e.ip },
       ],
       entity: { type: 'biometric_device', id: e.deviceId },
-      link: '/dashboard/attendance',
+      link: NotificationLink.device(e.deviceId),
       to: Audience.can(PERMS.BIOMETRIC_DEVICE_UPDATE.name, e.branchId),
       dedupeKey: `device_ip_changed:${e.deviceId}:${e.ip}`,
     });
@@ -52,7 +53,7 @@ export class AttendanceDevicesListener {
         { label: 'العنوان', value: e.ip ?? 'غير معروف' },
       ],
       entity: { type: 'biometric_device', id: e.deviceId },
-      link: '/dashboard/attendance',
+      link: NotificationLink.device(e.deviceId),
       to: Audience.can(PERMS.BIOMETRIC_DEVICE_UPDATE.name, e.branchId),
       dedupeKey: `device_blocked:${e.deviceId}:${e.ip ?? '-'}:${day}`,
     });

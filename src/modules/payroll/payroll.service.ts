@@ -11,12 +11,16 @@ import {
   EntityManager,
   Between,
   In,
+  IsNull,
   LessThanOrEqual,
   MoreThanOrEqual,
   FindOptionsWhere,
 } from 'typeorm';
 import { Payroll } from './entities/payroll.entity';
-import { PayrollItem } from './entities/payroll-item.entity';
+import {
+  type PayrollDebtLine,
+  PayrollItem,
+} from './entities/payroll-item.entity';
 import { Salary } from '../salaries/entities/salary.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
@@ -37,7 +41,24 @@ import {
   moneyDecimalsOf,
   roundMoney as roundMoneyTo,
 } from '../../common/utils/money.util';
+import Decimal from 'decimal.js';
 import { DomainEvents } from '../../common/events/domain-events';
+import {
+  PAYOUT_PAYMENT_LABEL,
+  PayoutMethod,
+} from '../../common/enums/payout.enums';
+import { isDirect } from '../../common/utils/payout.util';
+import {
+  allocateDebt,
+  type DebtDue,
+  debtCapOf,
+} from '../hr-settings/debt-cap.util';
+import {
+  advanceOutstanding,
+  loanOutstanding,
+} from '../hr-settings/employment-rules.service';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { insuranceShares } from '../hr-settings/insurance.util';
 import { AttendanceService } from '../attendance/attendance.service';
 import {
   type AttendancePolicy,
@@ -57,14 +78,45 @@ interface AttendanceFigures {
   shiftMinutes: number;
 }
 
-/** دالة تقريب مالي لخانات عملة الشركة (2 أو 3) — انظر money.util */
-async function moneyRounder(
-  manager: EntityManager,
-  tenantId: string,
-): Promise<(value: number) => number> {
-  const decimals = await moneyDecimalsOf(manager, tenantId);
-  return (value) => roundMoneyTo(value, decimals);
+type Round = (value: Decimal.Value) => number;
+
+/** مجموع لكل موظف */
+class Totals {
+  private readonly map = new Map<string, Decimal>();
+
+  add(employeeId: string, amount: Decimal.Value): void {
+    this.map.set(employeeId, this.of(employeeId).plus(amount || 0));
+  }
+
+  of(employeeId: string): Decimal {
+    return this.map.get(employeeId) ?? new Decimal(0);
+  }
 }
+
+/** YYYY-MM-DD من عمود date */
+const dayOf = (value: Date | string): string =>
+  typeof value === 'string'
+    ? value.slice(0, 10)
+    : value.toISOString().slice(0, 10);
+
+/** ملاحظة قسيمة: ما صُرف أو حُصّل مباشرة خارج المسير */
+const directNote = (
+  label: string,
+  amount: Decimal.Value,
+  item: {
+    isDisbursed: boolean;
+    disbursedAt?: Date | null;
+    payoutPaymentMethod?: string | null;
+  },
+  dueDate: Date | string,
+  verb: string,
+): string => {
+  const method =
+    PAYOUT_PAYMENT_LABEL[item.payoutPaymentMethod ?? 'cash'] ?? 'نقداً';
+  return item.isDisbursed
+    ? `${label} ${new Decimal(amount).toFixed(2)} ${verb} مباشرة ${dayOf(item.disbursedAt ?? dueDate)} (${method})`
+    : `${label} ${new Decimal(amount).toFixed(2)} مجدولة مباشرة بتاريخ ${dayOf(dueDate)} — خارج هذا المسير`;
+};
 
 /**
  * عدد الأيام الفعلي المتداخل بين مدة الإجازة [start,end] ونطاق الشهر
@@ -108,6 +160,7 @@ export class PayrollService {
     private readonly events: DomainEvents,
     private readonly attendance: AttendanceService,
     private readonly attendanceSettings: AttendanceSettingsService,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   /**
@@ -173,7 +226,9 @@ export class PayrollService {
    * آخر. كل التعديلات المالية تحدث حصرياً داخل disbursePayroll.
    */
   async generateMonthlyPayroll(month: number, year: number, tenantId: string) {
-    const roundMoney = await moneyRounder(this.dataSource.manager, tenantId);
+    const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
+    const roundMoney: Round = (value) => roundMoneyTo(value, decimals);
+    const hrPolicy = await this.hrSettings.get(tenantId);
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth() + 1;
@@ -190,6 +245,8 @@ export class PayrollService {
 
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0, 23, 59, 59);
+    const monthFirstDay = new Date(Date.UTC(year, month - 1, 1));
+    const monthLastDay = new Date(Date.UTC(year, month, 0));
 
     const employees = await this.dataSource
       .getRepository(Employee)
@@ -242,14 +299,27 @@ export class PayrollService {
         },
       }),
 
+      // النشطة فقط (المعلّق والملغي لا يُخصم)، ومعها ما حُصّل مباشرة هذا
+      // الشهر: يظهر ملاحظةً بلا خصم
       this.dataSource.getRepository(Deduction).find({
-        where: {
-          tenantId,
-          employeeId: In(employeeIds),
-          startDate: LessThanOrEqual(monthEnd),
-        },
+        where: [
+          {
+            tenantId,
+            employeeId: In(employeeIds),
+            status: DeductionStatus.ACTIVE,
+            startDate: LessThanOrEqual(monthEnd),
+          },
+          {
+            tenantId,
+            employeeId: In(employeeIds),
+            payoutMethod: PayoutMethod.DIRECT,
+            status: DeductionStatus.COMPLETED,
+            startDate: Between(monthStart, monthEnd),
+          },
+        ],
       }),
 
+      // الأقدم أولاً: به يُوزَّع حد الخصم الشهري
       this.dataSource.getRepository(Loan).find({
         where: {
           tenantId,
@@ -257,15 +327,27 @@ export class PayrollService {
           status: LoanStatus.APPROVED,
           startDate: LessThanOrEqual(monthEnd),
         },
+        order: { startDate: 'ASC', createdAt: 'ASC' },
       }),
 
+      // سلف هذا الشهر، وما رُحّل باقيه من مسير سابق لم يتسع له حد الخصم
       this.dataSource.getRepository(Advance).find({
-        where: {
-          tenantId,
-          employeeId: In(employeeIds),
-          status: AdvanceStatus.APPROVED,
-          repaymentDate: Between(monthStart, monthEnd),
-        },
+        where: [
+          {
+            tenantId,
+            employeeId: In(employeeIds),
+            status: AdvanceStatus.APPROVED,
+            carriedTo: IsNull(),
+            repaymentDate: Between(monthStart, monthEnd),
+          },
+          {
+            tenantId,
+            employeeId: In(employeeIds),
+            status: AdvanceStatus.APPROVED,
+            carriedTo: LessThanOrEqual(dayOf(monthLastDay)),
+          },
+        ],
+        order: { repaymentDate: 'ASC', createdAt: 'ASC' },
       }),
 
       // ✅ أي إجازة غير مدفوعة تتداخل فعلياً مع نطاق الشهر (وليس فقط
@@ -292,70 +374,105 @@ export class PayrollService {
     // ================= تجميع كل شيء في Maps بمفتاح employeeId =================
     const salaryMap = new Map(salaries.map((s) => [s.employeeId, s]));
 
-    const bonusMap = new Map<string, number>();
-    const prepaidBonusMap = new Map<string, number>();
+    // المصروف مباشرة (فعلاً أو مجدولاً بتاريخه) يظهر في القسيمة ثم يُخصم من
+    // صافيها: لا يُصرف مرتين — ومعه ملاحظة بمتى وكيف
+    const notes = new Map<string, string[]>();
+    const note = (employeeId: string, text: string) =>
+      notes.set(employeeId, [...(notes.get(employeeId) ?? []), text]);
+
+    const bonusTotals = new Totals();
+    const prepaidBonusTotals = new Totals();
     for (const b of bonuses) {
-      const amount = Number(b.amount);
-      bonusMap.set(b.employeeId, (bonusMap.get(b.employeeId) || 0) + amount);
-      if (b.isDisbursed) {
-        prepaidBonusMap.set(
+      bonusTotals.add(b.employeeId, b.amount);
+      if (b.isDisbursed || isDirect(b)) {
+        prepaidBonusTotals.add(b.employeeId, b.amount);
+        note(
           b.employeeId,
-          (prepaidBonusMap.get(b.employeeId) || 0) + amount,
+          directNote('مكافأة', b.amount, b, b.payoutDate, 'صُرفت'),
         );
       }
     }
 
-    const settlementMap = new Map<string, number>();
-    const prepaidSettlementMap = new Map<string, number>();
-    for (const s of settlements) {
-      const amount = Number(s.totalAmount);
-      settlementMap.set(
-        s.employeeId,
-        (settlementMap.get(s.employeeId) || 0) + amount,
-      );
-      if (s.isDisbursed) {
-        prepaidSettlementMap.set(
-          s.employeeId,
-          (prepaidSettlementMap.get(s.employeeId) || 0) + amount,
+    const settlementTotals = new Totals();
+    const prepaidSettlementTotals = new Totals();
+    for (const st of settlements) {
+      settlementTotals.add(st.employeeId, st.totalAmount);
+      if (st.isDisbursed || isDirect(st)) {
+        prepaidSettlementTotals.add(st.employeeId, st.totalAmount);
+        note(
+          st.employeeId,
+          directNote(
+            'بدل إجازة',
+            st.totalAmount,
+            st,
+            st.payoutDate ?? st.settlementDate,
+            'صُرف',
+          ),
         );
       }
     }
 
-    const eosMap = new Map<string, number>();
-    for (const e of eosRecords)
-      eosMap.set(
-        e.employeeId,
-        (eosMap.get(e.employeeId) || 0) + Number(e.eosAmount),
-      );
+    const eosTotals = new Totals();
+    const prepaidEosTotals = new Totals();
+    for (const e of eosRecords) {
+      eosTotals.add(e.employeeId, e.eosAmount);
+      if (e.isDisbursed || isDirect(e)) {
+        prepaidEosTotals.add(e.employeeId, e.eosAmount);
+        note(
+          e.employeeId,
+          directNote(
+            'مكافأة نهاية خدمة',
+            e.eosAmount,
+            e,
+            e.payoutDate,
+            'صُرفت',
+          ),
+        );
+      }
+    }
 
     // للعرض في القسيمة فقط — الترقيم الفعلي لـ paidInstallments يحدث
     // حصرياً داخل disbursePayroll
-    const deductionMap = new Map<string, number>();
+    const deductionTotals = new Totals();
     for (const d of activeDeductions) {
-      if (d.paidInstallments < d.installmentsCount) {
-        deductionMap.set(
-          d.employeeId,
-          (deductionMap.get(d.employeeId) || 0) + Number(d.monthlyAmount),
-        );
+      if (isDirect(d)) {
+        if (dayOf(d.startDate) >= dayOf(monthFirstDay)) {
+          note(
+            d.employeeId,
+            directNote(
+              `خصم «${d.name}»`,
+              d.totalAmount,
+              d,
+              d.startDate,
+              'حُصّل',
+            ),
+          );
+        }
+      } else if (d.paidInstallments < d.installmentsCount) {
+        deductionTotals.add(d.employeeId, d.monthlyAmount);
       }
     }
 
-    const loanMap = new Map<string, number>();
+    // ما يُستحق خصمه للقروض ثم السلف: يُوزَّع عليه حد الخصم الشهري لكل موظف
+    const debts = new Map<string, DebtDue[]>();
+    const owe = (employeeId: string, due: DebtDue) =>
+      debts.set(employeeId, [...(debts.get(employeeId) ?? []), due]);
     for (const loan of activeLoans) {
-      if (loan.paidInstallments < loan.installmentsCount) {
-        loanMap.set(
-          loan.employeeId,
-          (loanMap.get(loan.employeeId) || 0) + Number(loan.monthlyInstallment),
-        );
-      }
+      const left = loanOutstanding(loan);
+      if (left.lte(0)) continue;
+      owe(loan.employeeId, {
+        kind: 'loan',
+        id: loan.id,
+        due: Decimal.min(loan.monthlyInstallment, left),
+      });
     }
-
-    const advanceMap = new Map<string, number>();
-    for (const a of advances)
-      advanceMap.set(
-        a.employeeId,
-        (advanceMap.get(a.employeeId) || 0) + Number(a.amount),
-      );
+    for (const advance of advances) {
+      owe(advance.employeeId, {
+        kind: 'advance',
+        id: advance.id,
+        due: advanceOutstanding(advance),
+      });
+    }
 
     // ✅ الفارق الفعلي بالأيام (وليس عدد الريكوردات) لكل إجازة غير
     // مدفوعة، مقصوصاً على حدود الشهر المالي
@@ -376,81 +493,114 @@ export class PayrollService {
 
     // ================= بناء عناصر المسير (بدون أي استعلام إضافي) =================
     const payrollItems: Partial<PayrollItem>[] = [];
-    let grandTotal = 0;
+    let grandTotal = new Decimal(0);
 
     for (const emp of employees) {
       const salary = salaryMap.get(emp.id);
-      const basic = Number(salary?.basicSalary || 0);
-      const housingAllowance = Number(salary?.housingAllowance || 0);
-      const transportAllowance = Number(salary?.transportAllowance || 0);
-      const otherAllowances = Number(salary?.otherAllowances || 0);
+      const basic = new Decimal(salary?.basicSalary ?? 0);
+      const housingAllowance = new Decimal(salary?.housingAllowance ?? 0);
+      const transportAllowance = new Decimal(salary?.transportAllowance ?? 0);
+      const otherAllowances = new Decimal(salary?.otherAllowances ?? 0);
+      const wage = basic
+        .plus(housingAllowance)
+        .plus(transportAllowance)
+        .plus(otherAllowances);
 
-      const bonusesAmount = bonusMap.get(emp.id) || 0;
-      const settlementsAmount = settlementMap.get(emp.id) || 0;
-      const eosAmount = eosMap.get(emp.id) || 0;
+      const bonusesAmount = bonusTotals.of(emp.id);
+      const settlementsAmount = settlementTotals.of(emp.id);
+      const eosAmount = eosTotals.of(emp.id);
+      const prepaidBonuses = prepaidBonusTotals.of(emp.id);
+      const prepaidSettlements = prepaidSettlementTotals.of(emp.id);
+      const prepaidEos = prepaidEosTotals.of(emp.id);
 
-      const prepaidBonuses = prepaidBonusMap.get(emp.id) || 0;
-      const prepaidSettlements = prepaidSettlementMap.get(emp.id) || 0;
+      // السلف والقروض معاً لا تتجاوز نسبتها من إجمالي الراتب، والباقي يُرحَّل
+      const debt = allocateDebt(
+        debts.get(emp.id) ?? [],
+        debtCapOf(wage, hrPolicy.debtDeductionPercent, decimals),
+        decimals,
+      );
+      const debtOf = (kind: PayrollDebtLine['kind']) =>
+        debt.lines
+          .filter((line) => line.kind === kind)
+          .reduce((sum, line) => sum.plus(line.amount), new Decimal(0));
+      const loanDeduction = debtOf('loan');
+      const advanceDeduction = debtOf('advance');
+      if (debt.deferred > 0) {
+        note(
+          emp.id,
+          `رُحّل ${debt.deferred.toFixed(2)} من السلف والقروض: الخصم بلغ حده ${hrPolicy.debtDeductionPercent}% من الراتب`,
+        );
+      }
 
-      const loanDeduction = loanMap.get(emp.id) || 0;
-      const advanceDeduction = advanceMap.get(emp.id) || 0;
+      // التأمينات: نسبة من الأساسي وبدل السكن
+      const insurance = insuranceShares(
+        hrPolicy,
+        {
+          nationalityType: emp.nationalityType,
+          basicSalary: basic,
+          housingAllowance,
+          enrolled: salary?.insuranceEnrolled ?? true,
+          employeeRate: salary?.insuranceEmployeeRate,
+          employerRate: salary?.insuranceEmployerRate,
+        },
+        decimals,
+      );
 
       const unpaidDays = unpaidLeaveMap.get(emp.id) || 0;
-      const dailyRate = basic > 0 ? basic / 30 : 0;
-      const unpaidLeaveDeduction = unpaidDays * dailyRate;
+      const dailyRate = basic.gt(0) ? basic.div(30) : new Decimal(0);
+      const unpaidLeaveDeduction = dailyRate.times(unpaidDays);
 
-      const otherDeductions = deductionMap.get(emp.id) || 0;
+      const otherDeductions = deductionTotals.of(emp.id);
 
       // من الحضور: أجر الدقيقة = أجر اليوم ÷ مدة الوردية
       const attendance = figures.get(emp.id);
       const minuteRate =
         attendance && attendance.shiftMinutes > 0
-          ? dailyRate / attendance.shiftMinutes
-          : 0;
+          ? dailyRate.div(attendance.shiftMinutes)
+          : new Decimal(0);
       const absenceDays = policy.deductAbsence
         ? (attendance?.absentDays ?? 0)
         : 0;
-      const absenceDeduction = absenceDays * dailyRate;
+      const absenceDeduction = dailyRate.times(absenceDays);
       const lateMinutes = policy.deductLateness
         ? (attendance?.lateMinutes ?? 0)
         : 0;
-      const lateDeduction = lateMinutes * minuteRate;
+      const lateDeduction = minuteRate.times(lateMinutes);
       const overtimeMinutes = policy.payOvertime
         ? (attendance?.overtimeMinutes ?? 0)
         : 0;
-      const overtimeAmount =
-        (overtimeMinutes * minuteRate * policy.overtimeRatePercent) / 100;
+      const overtimeAmount = minuteRate
+        .times(overtimeMinutes)
+        .times(policy.overtimeRatePercent)
+        .div(100);
 
       // Net Salary = (Basic + Allowances + Overtime + Bonuses/Settlements/EOS)
-      //            - (Loans + Advances + UnpaidLeave + Absence + Lateness
-      //               + OtherDeductions + Prepaid)
+      //            - (Loans + Advances + Insurance + UnpaidLeave + Absence
+      //               + Lateness + OtherDeductions + Prepaid)
       // ملاحظة: bonusesAmount/settlementsAmount يشملان كامل المستحق
       // (مصروف سلفاً + غير مصروف) للشفافية في القسيمة، ثم يُخصم الجزء
       // المصروف سلفاً (prepaid) فوراً من الصافي لمنع ازدواجية الصرف.
       // ⚠️ هذا الاحتساب "لحظة التوليد" فقط — يُعاد التحقق منه وتحديثه
       // إن لزم عند disbursePayroll (انظر resync الأسفل) لتغطية أي
       // صرف استثنائي حدث بعد توليد المسودة وقبل تأكيد الصرف.
-      const gross =
-        basic +
-        housingAllowance +
-        transportAllowance +
-        otherAllowances +
-        overtimeAmount +
-        bonusesAmount +
-        settlementsAmount +
-        eosAmount;
+      const gross = wage
+        .plus(overtimeAmount)
+        .plus(bonusesAmount)
+        .plus(settlementsAmount)
+        .plus(eosAmount);
 
-      const totalDeductions =
-        loanDeduction +
-        advanceDeduction +
-        unpaidLeaveDeduction +
-        absenceDeduction +
-        lateDeduction +
-        otherDeductions +
-        prepaidBonuses +
-        prepaidSettlements;
+      const totalDeductions = loanDeduction
+        .plus(advanceDeduction)
+        .plus(insurance.employee)
+        .plus(unpaidLeaveDeduction)
+        .plus(absenceDeduction)
+        .plus(lateDeduction)
+        .plus(otherDeductions)
+        .plus(prepaidBonuses)
+        .plus(prepaidSettlements)
+        .plus(prepaidEos);
 
-      const net = roundMoney(Math.max(0, gross - totalDeductions));
+      const net = roundMoney(Decimal.max(0, gross.minus(totalDeductions)));
 
       payrollItems.push({
         employeeId: emp.id,
@@ -464,9 +614,15 @@ export class PayrollService {
         eosAmount: roundMoney(eosAmount),
         prepaidBonuses: roundMoney(prepaidBonuses),
         prepaidSettlements: roundMoney(prepaidSettlements),
+        prepaidEos: roundMoney(prepaidEos),
         prepaidAllowances: 0,
+        insuranceBase: insurance.base,
+        insuranceDeduction: insurance.employee,
+        insuranceEmployer: insurance.employer,
         loanDeduction: roundMoney(loanDeduction),
         advanceDeduction: roundMoney(advanceDeduction),
+        deferredDebt: debt.deferred,
+        breakdown: debt.lines,
         unpaidLeaveDeduction: roundMoney(unpaidLeaveDeduction),
         otherDeductions: roundMoney(otherDeductions),
         absenceDays,
@@ -475,12 +631,11 @@ export class PayrollService {
         lateDeduction: roundMoney(lateDeduction),
         overtimeMinutes,
         netSalary: net,
+        notes: notes.get(emp.id)?.join('\n'),
       });
 
-      grandTotal += net;
+      grandTotal = grandTotal.plus(net);
     }
-
-    grandTotal = roundMoney(grandTotal);
 
     // ================= حفظ المسودة فقط =================
     // ⚠️ ممنوع هنا أي تعديل على Loan / Deduction أو أي كيان آخر.
@@ -493,7 +648,7 @@ export class PayrollService {
         month,
         year,
         tenantId,
-        totalNetSalary: grandTotal,
+        totalNetSalary: roundMoney(grandTotal),
         paymentDate: new Date(),
         isDisbursed: false,
       });
@@ -530,7 +685,8 @@ export class PayrollService {
     tenantId: string,
     userId: string,
   ): Promise<Payroll> {
-    const roundMoney = await moneyRounder(this.dataSource.manager, tenantId);
+    const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
+    const roundMoney: Round = (value) => roundMoneyTo(value, decimals);
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -564,7 +720,7 @@ export class PayrollService {
         // ===== 2. إعادة مزامنة المدفوعات المسبقة (Prepaid Resync) =====
         // نفس معايير الجلب المستخدمة وقت توليد المسودة، لكن بأحدث حالة
         // isDisbursed — لالتقاط أي صرف استثنائي مباشر تم بعد التوليد
-        const [freshBonuses, freshSettlements] = await Promise.all([
+        const [freshBonuses, freshSettlements, freshEos] = await Promise.all([
           queryRunner.manager.find(Bonus, {
             where: {
               tenantId,
@@ -580,52 +736,65 @@ export class PayrollService {
               settlementDate: Between(monthStart, monthEnd),
             },
           }),
+          queryRunner.manager.find(EndOfService, {
+            where: {
+              tenantId,
+              employeeId: In(employeeIds),
+              payoutDate: Between(monthStart, monthEnd),
+            },
+          }),
         ]);
 
-        const freshPrepaidBonusMap = new Map<string, number>();
-        for (const b of freshBonuses) {
-          if (!b.isDisbursed) continue;
-          freshPrepaidBonusMap.set(
-            b.employeeId,
-            (freshPrepaidBonusMap.get(b.employeeId) || 0) + Number(b.amount),
-          );
+        // سُجّل بعد إعداد المسودة: ليس في بنودها، فلا يُعدَّل صافيها به
+        const inDraft = (row: { createdAt: Date }) =>
+          row.createdAt <= payroll.generatedAt;
+        const freshBonusTotals = new Totals();
+        for (const b of freshBonuses.filter(inDraft)) {
+          if (b.isDisbursed || isDirect(b)) {
+            freshBonusTotals.add(b.employeeId, b.amount);
+          }
         }
-
-        const freshPrepaidSettlementMap = new Map<string, number>();
-        for (const s of freshSettlements) {
-          if (!s.isDisbursed) continue;
-          freshPrepaidSettlementMap.set(
-            s.employeeId,
-            (freshPrepaidSettlementMap.get(s.employeeId) || 0) +
-              Number(s.totalAmount),
-          );
+        const freshSettlementTotals = new Totals();
+        for (const st of freshSettlements.filter(inDraft)) {
+          if (st.isDisbursed || isDirect(st)) {
+            freshSettlementTotals.add(st.employeeId, st.totalAmount);
+          }
+        }
+        const freshEosTotals = new Totals();
+        for (const e of freshEos.filter(inDraft)) {
+          if (e.isDisbursed || isDirect(e)) {
+            freshEosTotals.add(e.employeeId, e.eosAmount);
+          }
         }
 
         let totalNetDelta = 0;
         for (const item of payroll.items) {
-          const freshPrepaidBonuses = roundMoney(
-            freshPrepaidBonusMap.get(item.employeeId) || 0,
+          const prepaidBonuses = roundMoney(
+            freshBonusTotals.of(item.employeeId),
           );
-          const freshPrepaidSettlements = roundMoney(
-            freshPrepaidSettlementMap.get(item.employeeId) || 0,
+          const prepaidSettlements = roundMoney(
+            freshSettlementTotals.of(item.employeeId),
+          );
+          const prepaidEos = roundMoney(freshEosTotals.of(item.employeeId));
+          const delta = roundMoney(
+            new Decimal(prepaidBonuses)
+              .minus(item.prepaidBonuses)
+              .plus(prepaidSettlements)
+              .minus(item.prepaidSettlements)
+              .plus(prepaidEos)
+              .minus(item.prepaidEos ?? 0),
           );
 
-          const bonusDelta = roundMoney(
-            freshPrepaidBonuses - Number(item.prepaidBonuses),
-          );
-          const settlementDelta = roundMoney(
-            freshPrepaidSettlements - Number(item.prepaidSettlements),
-          );
-
-          if (bonusDelta !== 0 || settlementDelta !== 0) {
-            const oldNet = Number(item.netSalary);
-            const newNet = roundMoney(
-              Math.max(0, oldNet - bonusDelta - settlementDelta),
+          if (delta !== 0) {
+            const oldNet = new Decimal(item.netSalary);
+            const newNet = roundMoney(Decimal.max(0, oldNet.minus(delta)));
+            totalNetDelta = roundMoney(
+              new Decimal(totalNetDelta).plus(newNet).minus(oldNet),
             );
-            totalNetDelta = roundMoney(totalNetDelta + (newNet - oldNet));
 
-            item.prepaidBonuses = freshPrepaidBonuses;
-            item.prepaidSettlements = freshPrepaidSettlements;
+            item.prepaidBonuses = prepaidBonuses;
+            item.prepaidSettlements = prepaidSettlements;
+            item.prepaidEos = prepaidEos;
             item.netSalary = newNet;
             await queryRunner.manager.save(PayrollItem, item);
           }
@@ -633,39 +802,26 @@ export class PayrollService {
 
         if (totalNetDelta !== 0) {
           payroll.totalNetSalary = roundMoney(
-            Number(payroll.totalNetSalary) + totalNetDelta,
+            new Decimal(payroll.totalNetSalary).plus(totalNetDelta),
           );
         }
 
-        // ===== 3. ترقيم أقساط القروض والخصومات (نفس معايير التوليد) =====
-        const [activeLoans, activeDeductions] = await Promise.all([
-          queryRunner.manager.find(Loan, {
-            where: {
-              tenantId,
-              employeeId: In(employeeIds),
-              status: LoanStatus.APPROVED,
-              startDate: LessThanOrEqual(monthEnd),
-            },
-          }),
-          // النشطة فقط — نفس ما خُصم عند التوليد. بدونه كان الخصم المعلّق أو
-          // الملغي يُعدّ مدفوعاً (ويكتمل) دون أن يُخصم من الراتب
-          queryRunner.manager.find(Deduction, {
-            where: {
-              tenantId,
-              employeeId: In(employeeIds),
-              status: DeductionStatus.ACTIVE,
-              startDate: LessThanOrEqual(monthEnd),
-            },
-          }),
-        ]);
-
-        const loansToIncrement = activeLoans.filter(
-          (l) => l.paidInstallments < l.installmentsCount,
-        );
+        // ===== 3. ترقيم أقساط الخصومات (نفس معايير التوليد) =====
+        // النشطة فقط — نفس ما خُصم عند التوليد. بدونه كان الخصم المعلّق أو
+        // الملغي يُعدّ مدفوعاً (ويكتمل) دون أن يُخصم من الراتب. والمباشر لا
+        // يدخل المسير
+        const activeDeductions = await queryRunner.manager.find(Deduction, {
+          where: {
+            tenantId,
+            employeeId: In(employeeIds),
+            status: DeductionStatus.ACTIVE,
+            payoutMethod: PayoutMethod.PAYROLL,
+            startDate: LessThanOrEqual(monthEnd),
+          },
+        });
         const deductionsToIncrement = activeDeductions.filter(
           (d) => d.paidInstallments < d.installmentsCount,
         );
-
         if (deductionsToIncrement.length > 0) {
           await queryRunner.manager.increment(
             Deduction,
@@ -686,28 +842,11 @@ export class PayrollService {
           }
         }
 
-        if (loansToIncrement.length > 0) {
-          await queryRunner.manager.increment(
-            Loan,
-            { id: In(loansToIncrement.map((l) => l.id)) },
-            'paidInstallments',
-            1,
-          );
-
-          const nowCompleted = loansToIncrement.filter(
-            (l) => l.paidInstallments + 1 >= l.installmentsCount,
-          );
-          if (nowCompleted.length > 0) {
-            await queryRunner.manager.update(
-              Loan,
-              { id: In(nowCompleted.map((l) => l.id)) },
-              { status: LoanStatus.COMPLETED },
-            );
-          }
-        }
+        // ===== 4. سداد القروض والسلف بما خُصم فعلاً في القسائم =====
+        await this.applyDebt(queryRunner.manager, tenantId, payroll, monthEnd);
       }
 
-      // 4. تسجيل بيانات الصرف
+      // 5. تسجيل بيانات الصرف
       payroll.isDisbursed = true;
       payroll.disbursedById = userId;
       payroll.disbursedAt = new Date();
@@ -752,6 +891,135 @@ export class PayrollService {
   }
 
   /**
+   * يسجّل سداد كل قرض وسلفة بما خُصم في قسيمة صاحبه بالضبط (تفصيل `breakdown`)،
+   * ويرحّل ما لم يتسع له حد الخصم لشهر قادم. مسودة أُعدّت قبل التفصيل: تُسدَّد
+   * أقساطها وسلف شهرها كاملة كما خُصمت فيها.
+   */
+  private async applyDebt(
+    manager: EntityManager,
+    tenantId: string,
+    payroll: Payroll,
+    monthEnd: Date,
+  ): Promise<void> {
+    const employeeIds = payroll.items.map((i) => i.employeeId);
+    const legacy = payroll.items.filter((i) => !i.breakdown);
+    const lines = payroll.items.flatMap((i) => i.breakdown ?? []);
+
+    if (legacy.length) {
+      const ids = legacy.map((i) => i.employeeId);
+      const monthStart = new Date(payroll.year, payroll.month - 1, 1);
+      const [loans, advances] = await Promise.all([
+        manager.find(Loan, {
+          where: {
+            tenantId,
+            employeeId: In(ids),
+            status: LoanStatus.APPROVED,
+            startDate: LessThanOrEqual(monthEnd),
+          },
+        }),
+        manager.find(Advance, {
+          where: {
+            tenantId,
+            employeeId: In(ids),
+            status: AdvanceStatus.APPROVED,
+            repaymentDate: Between(monthStart, monthEnd),
+          },
+        }),
+      ]);
+      for (const loan of loans) {
+        lines.push({
+          kind: 'loan',
+          id: loan.id,
+          amount: Decimal.min(
+            loan.monthlyInstallment,
+            loanOutstanding(loan),
+          ).toNumber(),
+          deferred: 0,
+        });
+      }
+      for (const advance of advances) {
+        lines.push({
+          kind: 'advance',
+          id: advance.id,
+          amount: advanceOutstanding(advance).toNumber(),
+          deferred: 0,
+        });
+      }
+    }
+
+    const byId = (kind: PayrollDebtLine['kind']) =>
+      new Map(lines.filter((l) => l.kind === kind).map((l) => [l.id, l]));
+    const loanLines = byId('loan');
+    const advanceLines = byId('advance');
+    const [loans, advances] = await Promise.all([
+      loanLines.size
+        ? manager.find(Loan, {
+            where: {
+              id: In([...loanLines.keys()]),
+              tenantId,
+              employeeId: In(employeeIds),
+            },
+          })
+        : [],
+      advanceLines.size
+        ? manager.find(Advance, {
+            where: {
+              id: In([...advanceLines.keys()]),
+              tenantId,
+              employeeId: In(employeeIds),
+            },
+          })
+        : [],
+    ]);
+
+    for (const loan of loans) {
+      const paid = new Decimal(loan.paidAmount).plus(
+        loanLines.get(loan.id)!.amount,
+      );
+      loan.paidAmount = paid.toNumber();
+      const done = loanOutstanding(loan).lte(0);
+      loan.paidInstallments = done
+        ? loan.installmentsCount
+        : Math.min(
+            loan.installmentsCount,
+            paid.div(loan.monthlyInstallment).floor().toNumber(),
+          );
+      if (done) loan.status = LoanStatus.COMPLETED;
+      await manager.save(Loan, loan);
+    }
+
+    const nextMonth = dayOf(new Date(Date.UTC(payroll.year, payroll.month, 1)));
+    // سلفة هذا الشهر اعتُمدت بعد إعداد المسودة: لم تُخصم، فتُرحَّل ولا تضيع
+    const missed = (
+      await manager.find(Advance, {
+        where: {
+          tenantId,
+          employeeId: In(employeeIds),
+          status: AdvanceStatus.APPROVED,
+          carriedTo: IsNull(),
+          repaymentDate: Between(
+            new Date(payroll.year, payroll.month - 1, 1),
+            monthEnd,
+          ),
+        },
+      })
+    ).filter((a) => !advanceLines.has(a.id) && advanceOutstanding(a).gt(0));
+    for (const advance of missed) {
+      advance.carriedTo = nextMonth;
+      await manager.save(Advance, advance);
+    }
+    for (const advance of advances) {
+      advance.repaidAmount = new Decimal(advance.repaidAmount)
+        .plus(advanceLines.get(advance.id)!.amount)
+        .toNumber();
+      const done = advanceOutstanding(advance).lte(0);
+      advance.carriedTo = done ? null : nextMonth;
+      if (done) advance.status = AdvanceStatus.PAID;
+      await manager.save(Advance, advance);
+    }
+  }
+
+  /**
    * حذف مسودة: الإعداد لا يترك أثراً خارج المسير وبنوده، فحذفهما يعيد الشهر كما
    * كان ويسمح بإعداده من جديد. يقفل الصف أولاً فلا يسبق تأكيدَ صرفٍ جارٍ.
    */
@@ -780,11 +1048,27 @@ export class PayrollService {
     const where: FindOptionsWhere<Payroll> = { tenantId };
     if (year) where.year = year;
     if (month && year) where.month = month;
-    return this.payrollRepo.find({
+    const payrolls = await this.payrollRepo.find({
       where,
       relations: ['items', 'items.employee', 'disbursedBy'],
       order: { year: 'DESC', month: 'DESC' },
     });
+    return payrolls.map((payroll) => ({
+      ...payroll,
+      /** كل ما خُصم من الموظفين: تأمينات وقروض وسلف وإجازات بلا راتب وخصومات */
+      totalDeductions: (payroll.items ?? [])
+        .reduce(
+          (sum, item) =>
+            sum
+              .plus(item.insuranceDeduction ?? 0)
+              .plus(item.loanDeduction ?? 0)
+              .plus(item.advanceDeduction ?? 0)
+              .plus(item.unpaidLeaveDeduction ?? 0)
+              .plus(item.otherDeductions ?? 0),
+          new Decimal(0),
+        )
+        .toFixed(2),
+    }));
   }
 
   async findByMonth(month: number, year: number, tenantId: string) {

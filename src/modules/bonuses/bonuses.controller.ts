@@ -28,6 +28,7 @@ import {
   ReportService,
   type ReportRow,
 } from '../../common/reports/report.service';
+import { DisburseDto } from '../../common/dto/disburse.dto';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 import { BonusStatus } from './entities/bonus.entity';
@@ -55,8 +56,12 @@ export class BonusesController {
   @Permissions(PERMS.BONUS_CREATE)
   @RequiresFeature(FEATURES.BONUSES_MODULE) // ✅ التحقق من توفر الموديول (يفضل إضافة BONUSES_MODULE للثوابت)
   @UseGuards(PermissionsGuard)
-  create(@Body() dto: CreateBonusDto, @CurrentTenantId() tenantId: string) {
-    return this.bonusesService.create(dto, tenantId);
+  create(
+    @Body() dto: CreateBonusDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.bonusesService.create(dto, tenantId, user.id);
   }
 
   /** صرف مكافأة معتمدة مباشرة خارج المسير (تُخصم من صافي المسير لمنع الصرف مرتين) */
@@ -66,9 +71,15 @@ export class BonusesController {
   @UseGuards(PermissionsGuard)
   async disburse(
     @Param('id') id: string,
+    @Body() dto: DisburseDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.disburseBonus(id, user.tenantId, user.id);
+    return this.bonusesService.disburseBonus(
+      id,
+      user.tenantId,
+      user.id,
+      dto?.paymentMethod,
+    );
   }
 
   // ✅ مسار التصدير الجماعي للمكافآت
@@ -184,8 +195,9 @@ export class BonusesController {
     @Param('id') id: string,
     @Body() dto: UpdateBonusDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.update(id, dto, tenantId);
+    return this.bonusesService.update(id, dto, tenantId, user.id);
   }
 
   // ✅ Endpoint جديد لتغيير حالة المكافأة
@@ -198,8 +210,9 @@ export class BonusesController {
     @Param('id') id: string,
     @Body('status') status: BonusStatus,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.updateStatus(id, status, tenantId);
+    return this.bonusesService.updateStatus(id, status, tenantId, user.id);
   }
 
   /** حذف مكافأة */

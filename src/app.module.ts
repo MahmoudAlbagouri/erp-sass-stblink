@@ -57,6 +57,12 @@ import { AccountingModule } from './modules/accounting/accounting.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { BranchesModule } from './modules/branches/branches.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { ApprovalsModule } from './modules/approvals/approvals.module';
+import { HrSettingsModule } from './modules/hr-settings/hr-settings.module';
+import { OrgChartModule } from './modules/org-chart/org-chart.module';
+import { PayoutsModule } from './modules/payroll/payouts.module';
+import { RequestsModule } from './modules/requests/requests.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 
 @Module({
@@ -118,6 +124,12 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     NotificationsModule,
     DepartmentsModule,
     BranchesModule,
+    HrSettingsModule,
+    ApprovalsModule,
+    OrgChartModule,
+    RequestsModule,
+    PayoutsModule,
+    AuditModule,
 
     // ─── الموديولات التجارية ───
     CatalogModule,

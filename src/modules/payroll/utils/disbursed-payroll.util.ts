@@ -14,11 +14,13 @@ export async function isPaidViaDisbursedPayroll(
   employeeId: string,
   tenantId: string,
   referenceDate: Date,
+  /** مسير أُعدّ قبل هذا الوقت لم يشمل المستحق (سُجّل بعده) */
+  recordedAt?: Date,
 ): Promise<boolean> {
   const month = referenceDate.getMonth() + 1;
   const year = referenceDate.getFullYear();
 
-  const paidItem = await dataSource
+  const qb = dataSource
     .getRepository(PayrollItem)
     .createQueryBuilder('item')
     .innerJoin('item.payroll', 'payroll')
@@ -26,8 +28,9 @@ export async function isPaidViaDisbursedPayroll(
     .andWhere('payroll.tenantId = :tenantId', { tenantId })
     .andWhere('payroll.month = :month', { month })
     .andWhere('payroll.year = :year', { year })
-    .andWhere('payroll.isDisbursed = true')
-    .getOne();
-
-  return !!paidItem;
+    .andWhere('payroll.isDisbursed = true');
+  if (recordedAt) {
+    qb.andWhere('payroll.generatedAt >= :recordedAt', { recordedAt });
+  }
+  return !!(await qb.getOne());
 }

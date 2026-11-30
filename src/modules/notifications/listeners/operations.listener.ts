@@ -8,6 +8,7 @@ import { PERMS } from '../../../common/constants/permissions';
 import type { DomainEventMap } from '../../../common/events/domain-events';
 import { Audience } from '../notification-audience.service';
 import { NotificationLookupService } from '../notification-lookup.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 
 const EVENT = { async: true } as const;
@@ -44,7 +45,7 @@ export class OperationsListener {
         ...(by ? [{ label: 'أرسله', value: by }] : []),
       ],
       entity: { type: 'stock_transfer', id: e.transferId },
-      link: '/dashboard/inventory/transfers',
+      link: NotificationLink.transfer(e.transferId),
       to: Audience.can(PERMS.STOCK_TRANSFER_RECEIVE.name, to.branchId),
       exclude: [e.actorUserId],
       dedupeKey: `transfer_sent:${e.transferId}`,
@@ -82,7 +83,7 @@ export class OperationsListener {
         ...(by ? [{ label: 'استلمه', value: by }] : []),
       ],
       entity: { type: 'stock_transfer', id: e.transferId },
-      link: '/dashboard/inventory/transfers',
+      link: NotificationLink.transfer(e.transferId),
       to: Audience.can(PERMS.STOCK_TRANSFER_MANAGE.name, from.branchId),
       exclude: [e.actorUserId],
       dedupeKey: `transfer_received:${e.transferId}`,
@@ -122,7 +123,7 @@ export class OperationsListener {
         { label: 'الفرق', value: e.cashDifference, format: 'money' },
       ],
       entity: { type: 'pos_shift', id: e.shiftId },
-      link: '/dashboard/pos/shifts',
+      link: NotificationLink.posShift(e.shiftId),
       to: Audience.can(PERMS.POS_AUDIT_VIEW.name, device?.branchId ?? null),
       exclude: [e.actorUserId],
       dedupeKey: `cash_variance:${e.shiftId}`,

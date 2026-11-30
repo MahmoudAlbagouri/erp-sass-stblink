@@ -7,15 +7,19 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
-import Decimal from 'decimal.js';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { EndOfService, EOSReason } from './entities/eos.entity';
+import { eosAmountOf, serviceYearsBetween } from './utils/eos-calculator';
+import { PayoutMethod } from '../../common/enums/payout.enums';
+import { directPayoutAt } from '../../common/utils/payout.util';
+import { DomainEvents } from '../../common/events/domain-events';
 import { CreateEOSDto } from './dto/create-eos.dto';
 import { UpdateEOSDto } from './dto/update-eos.dto';
 import { Employee } from '../employees/entities/employee.entity';
 import { ContractsService } from '../contracts/contracts.service';
 import { SalariesService } from '../salaries/salaries.service';
 import { formatDate } from '../../common/utils/format.util';
+import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 
 @Injectable()
 export class EOSService {
@@ -24,46 +28,50 @@ export class EOSService {
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
     private contractsService: ContractsService,
     private salariesService: SalariesService,
+    private readonly events: DomainEvents,
   ) {}
 
   /**
-   * ✅ حساب دقيق تقويمياً لمدة الخدمة (سنوات كاملة + شهور + أيام متبقية)
-   * بدلاً من قسمة إجمالي الأيام على 365 مباشرة، وده بيحمي من مشكلة
-   * وقوع الموظف في الشريحة القانونية الخطأ (2 أو 5 أو 10 سنين) بسبب
-   * فروق تقريب بسيطة ناتجة عن السنوات الكبيسة.
+   * مكافأة نهاية خدمة الموظف لو انتهت خدمته في يوم (اليوم إن لم يُحدَّد) بإنهاء
+   * من المنشأة: المستحق كاملاً. بلا عقد أو راتب = صفر.
    */
-  private calculatePreciseServiceDuration(
-    startDate: Date,
-    endDate: Date,
-  ): { years: number; months: number; days: number; serviceYears: Decimal } {
-    let years = endDate.getFullYear() - startDate.getFullYear();
-    let months = endDate.getMonth() - startDate.getMonth();
-    let days = endDate.getDate() - startDate.getDate();
-
-    if (days < 0) {
-      months -= 1;
-      // ✅ عدد أيام الشهر السابق لشهر تاريخ الانتهاء (يراعي فبراير/الكبيسة تلقائياً)
-      const prevMonthLastDay = new Date(
-        endDate.getFullYear(),
-        endDate.getMonth(),
-        0,
-      ).getDate();
-      days += prevMonthLastDay;
+  async estimate(
+    tenantId: string,
+    employeeId: string,
+    reason: EOSReason = EOSReason.TERMINATION,
+    asOf: Date = new Date(),
+  ): Promise<{ amount: number; serviceYears: number; totalSalary: number }> {
+    const [contract, salary] = await Promise.all([
+      this.contractsService.getByEmployeeId(employeeId, tenantId),
+      this.salariesService.findByEmployee(employeeId, tenantId),
+    ]);
+    if (!contract || !salary) {
+      return { amount: 0, serviceYears: 0, totalSalary: 0 };
     }
-    if (months < 0) {
-      years -= 1;
-      months += 12;
+    const start = new Date(contract.startDate);
+    if (asOf < start) {
+      return {
+        amount: 0,
+        serviceYears: 0,
+        totalSalary: Number(salary.totalSalary),
+      };
     }
-
-    // السنوات الكاملة + كسر الشهور (÷12) + كسر الأيام المتبقية (÷365) لدقة أعلى
-    const serviceYears = new Decimal(years)
-      .plus(new Decimal(months).dividedBy(12))
-      .plus(new Decimal(days).dividedBy(365));
-
-    return { years, months, days, serviceYears };
+    const years = serviceYearsBetween(start, asOf);
+    return {
+      amount: roundMoney(
+        eosAmountOf(years, salary.totalSalary, reason),
+        await moneyDecimalsOf(this.eosRepo.manager, tenantId),
+      ),
+      serviceYears: years.toDecimalPlaces(3).toNumber(),
+      totalSalary: Number(salary.totalSalary),
+    };
   }
 
-  async create(dto: CreateEOSDto, tenantId: string): Promise<EndOfService> {
+  async create(
+    dto: CreateEOSDto,
+    tenantId: string,
+    actorUserId?: string,
+  ): Promise<EndOfService> {
     const employee = await this.empRepo.findOne({
       where: { id: dto.employeeId, tenantId },
     });
@@ -112,43 +120,11 @@ export class EOSService {
       );
     }
 
-    // ✅ 3. حساب مدة الخدمة بدقة تقويمية (سنوات/شهور/أيام) بدل days/365 المباشرة
-    // هذا يمنع وقوع الموظف في شريحة قانونية خاطئة (2 أو 5 أو 10 سنين)
-    // بسبب فروق تقريب بسيطة ناتجة عن السنوات الكبيسة
-    const { serviceYears } = this.calculatePreciseServiceDuration(
-      startDate,
-      terminationDate,
-    );
-
-    // ✅ 4. حساب مكافأة نهاية الخدمة وفق المادة 84/85
-    // ✅ التصحيح: استخدام الراتب الكلي (الأساسي + كل البدلات) بدل الأساسي فقط
+    // ✅ 3. مدة الخدمة بدقة تقويمية، ثم المكافأة (المادتان 84 و85) من الراتب
+    // الكلي (الأساسي + كل البدلات)
+    const serviceYears = serviceYearsBetween(startDate, terminationDate);
     const totalSalaryForCalc = Number(salary.totalSalary);
-    let eosAmount = new Decimal(0);
-
-    if (serviceYears.lessThanOrEqualTo(5)) {
-      eosAmount = serviceYears.times(totalSalaryForCalc).times(0.5);
-    } else {
-      const firstFive = new Decimal(5).times(totalSalaryForCalc).times(0.5);
-      const remainingYears = serviceYears.minus(5);
-      eosAmount = firstFive.plus(remainingYears.times(totalSalaryForCalc));
-    }
-
-    // ✅ تطبيق نسبة الاستحقاق بناءً على السبب
-    if (dto.reason === EOSReason.RESIGNATION) {
-      if (serviceYears.lessThan(2)) {
-        eosAmount = new Decimal(0);
-      } else if (
-        serviceYears.greaterThanOrEqualTo(2) &&
-        serviceYears.lessThan(5)
-      ) {
-        eosAmount = eosAmount.dividedBy(3);
-      } else if (
-        serviceYears.greaterThanOrEqualTo(5) &&
-        serviceYears.lessThan(10)
-      ) {
-        eosAmount = eosAmount.times(2).dividedBy(3);
-      }
-    }
+    const eosAmount = eosAmountOf(serviceYears, totalSalaryForCalc, dto.reason);
 
     const eos = this.eosRepo.create({
       ...dto,
@@ -167,13 +143,86 @@ export class EOSService {
       tenantId,
     });
 
-    return this.eosRepo.save(eos);
+    return this.payIfDue(await this.eosRepo.save(eos), actorUserId ?? null);
+  }
+
+  /** صرف مباشر حان تاريخه يُصرف فوراً؛ والمستقبلي تصرفه المهمة الدورية في يومه */
+  private async payIfDue(
+    eos: EndOfService,
+    actorUserId: string | null,
+  ): Promise<EndOfService> {
+    if (eos.payoutMethod !== PayoutMethod.DIRECT || eos.isDisbursed) return eos;
+    const at = await directPayoutAt(
+      this.eosRepo.manager,
+      eos.tenantId,
+      eos.payoutDate,
+    );
+    return at ? this.markPaid(eos, actorUserId, at) : eos;
+  }
+
+  private async markPaid(
+    eos: EndOfService,
+    actorUserId: string | null,
+    at: Date,
+  ): Promise<EndOfService> {
+    eos.payoutMethod = PayoutMethod.DIRECT;
+    eos.isDisbursed = true;
+    eos.disbursedById = actorUserId;
+    eos.disbursedAt = at;
+    const saved = await this.eosRepo.save(eos);
+    this.events.emit('eos.disbursed', {
+      tenantId: saved.tenantId,
+      actorUserId,
+      eosId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.eosAmount),
+    });
+    return saved;
+  }
+
+  /** صرف مكافأة نهاية خدمة مباشرة الآن (خارج المسير) بقيدها */
+  async disburse(
+    id: string,
+    tenantId: string,
+    actorUserId: string,
+    paymentMethod?: string,
+  ): Promise<EndOfService> {
+    const eos = await this.findOne(id, tenantId);
+    if (eos.isDisbursed) {
+      throw new BadRequestException('صُرفت مكافأة نهاية الخدمة من قبل');
+    }
+    await this.assertNotInPaidPayroll(eos);
+    if (paymentMethod) eos.payoutPaymentMethod = paymentMethod;
+    return this.markPaid(eos, actorUserId, new Date());
+  }
+
+  /** مستحقة ضمن مسير صُرف: دُفعت معه */
+  private async assertNotInPaidPayroll(eos: EndOfService): Promise<void> {
+    if (eos.payoutMethod !== PayoutMethod.PAYROLL) return;
+    const paid = await isPaidViaDisbursedPayroll(
+      this.eosRepo.manager.connection,
+      eos.employeeId,
+      eos.tenantId,
+      new Date(eos.payoutDate),
+      eos.createdAt,
+    );
+    if (paid) {
+      throw new BadRequestException(
+        'دُفعت ضمن مسير رواتب مصروف لنفس الشهر — لا تُصرف أو تُعدَّل بعده',
+      );
+    }
+  }
+
+  /** ما حان تاريخ صرفه المباشر (المهمة الدورية) */
+  async payDue(id: string): Promise<void> {
+    const eos = await this.eosRepo.findOneBy({ id });
+    if (eos) await this.payIfDue(eos, null);
   }
 
   async findAll(tenantId: string): Promise<EndOfService[]> {
     return this.eosRepo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
-      relations: ['employee'],
+      relations: ['employee', 'disbursedBy'],
       order: { terminationDate: 'DESC' },
     });
   }
@@ -191,6 +240,7 @@ export class EOSService {
     id: string,
     dto: UpdateEOSDto,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<EndOfService> {
     const eos = await this.findOne(id, tenantId);
 
@@ -201,16 +251,23 @@ export class EOSService {
       );
     }
 
+    if (eos.isDisbursed) {
+      throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُعدَّل');
+    }
+    await this.assertNotInPaidPayroll(eos);
     Object.assign(eos, dto);
     if (dto.terminationDate)
       eos.terminationDate = new Date(dto.terminationDate);
     if (dto.payoutDate) eos.payoutDate = new Date(dto.payoutDate);
 
-    return this.eosRepo.save(eos);
+    return this.payIfDue(await this.eosRepo.save(eos), actorUserId ?? null);
   }
 
   async remove(id: string, tenantId: string): Promise<void> {
     const eos = await this.findOne(id, tenantId);
+    if (eos.isDisbursed) {
+      throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُحذف');
+    }
     await this.eosRepo.remove(eos);
   }
 

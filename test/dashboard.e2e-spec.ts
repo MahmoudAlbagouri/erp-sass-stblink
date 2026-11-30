@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
+import Decimal from 'decimal.js';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -118,6 +119,28 @@ describe('Dashboard overview (e2e)', () => {
         (r) => r.status,
       ),
     ).toEqual(['ok', 'ok', 'ok']);
+    return { productId, warehouseId };
+  };
+
+  /**
+   * مسارات القيم التي وصلت نصاً رقمياً: NUMERIC من القاعدة نسي أحدٌ تحويله.
+   * `number` (رقم المستند) نصّ بطبيعته فلا يُفحص.
+   */
+  const numericStrings = (value: unknown, path = ''): string[] => {
+    if (typeof value === 'string') {
+      return /^-?\d+(\.\d+)?$/.test(value) ? [path] : [];
+    }
+    if (Array.isArray(value)) {
+      return value.flatMap((item, i) => numericStrings(item, `${path}[${i}]`));
+    }
+    if (value && typeof value === 'object') {
+      return Object.entries(value)
+        .filter(([key]) => key !== 'number')
+        .flatMap(([key, item]) =>
+          numericStrings(item, path ? `${path}.${key}` : key),
+        );
+    }
+    return [];
   };
 
   beforeAll(async () => {
@@ -303,6 +326,83 @@ describe('Dashboard overview (e2e)', () => {
     expect(branches).toHaveLength(1);
     expect(sales!.branches).toMatchObject([
       { id: branches![0].id, total: 4.6, invoices: 1, grossProfit: 2 },
+    ]);
+  });
+
+  it('sends every amount as an exact number, never a numeric string', async () => {
+    const { productId, warehouseId } = await sellSomething();
+    const today = (await overview()).range.to;
+
+    // عميل باسمه: يدخل «أكثر العملاء»
+    const customerId = data<{ id: string }>(
+      await post('/sales/customers', { name: 'مطعم الريف' }),
+    ).id;
+    const invoice = data<{ id: string }>(
+      await post('/sales/invoices', {
+        customerId,
+        warehouseId,
+        invoiceDate: today,
+        lines: [{ productId, quantity: 10, unitPrice: 2.3 }],
+      }),
+    );
+    await post(`/sales/invoices/${invoice.id}/issue`, {
+      payments: [{ method: 'cash', amount: 3 }],
+    });
+
+    // مشتريات بكسور لا تمثّلها الفاصلة العائمة بدقة (0.1، 0.7)
+    const supplierId = data<{ id: string }>(
+      await post('/purchasing/suppliers', { name: 'مؤسسة التوريد' }),
+    ).id;
+    let purchased = new Decimal(0);
+    for (const unitPrice of [0.1, 0.7]) {
+      const draft = data<{ id: string }>(
+        await post('/purchasing/invoices', {
+          supplierId,
+          warehouseId,
+          invoiceDate: today,
+          lines: [{ productId, quantity: 3, unitPrice }],
+        }),
+      );
+      const posted = await post(`/purchasing/invoices/${draft.id}/post`);
+      expect(posted.status).toBe(200);
+      purchased = purchased.plus(data<{ total: number }>(posted).total);
+    }
+
+    // حد أدنى فوق الرصيد: يظهر في «تحت الحد»
+    const min = await api()
+      .patch('/inventory/stock/min-quantity')
+      .set(auth(tenant.adminToken))
+      .send({ warehouseId, productId, minQuantity: 100 });
+    expect(min.status).toBe(200);
+    await dataSource.getRepository(Payroll).save({
+      tenantId: tenant.tenantId,
+      month: 9,
+      year: 2026,
+      totalNetSalary: 1234.56,
+      paymentDate: new Date(),
+    });
+
+    const result = await overview();
+
+    expect(numericStrings(result)).toEqual([]);
+    expect(result.sales!.topCustomers).toEqual([
+      { name: 'مطعم الريف', total: 23, invoices: 1 },
+    ]);
+    expect(result.purchasing).toMatchObject({
+      total: purchased.toNumber(),
+      invoices: 2,
+      payables: purchased.toNumber(),
+      topSuppliers: [{ name: 'مؤسسة التوريد', total: purchased.toNumber() }],
+    });
+    // 50 − 3 (الكاشير) − 10 (الفاتورة) + 6 (المشتريات)
+    expect(result.inventory!.lowStock).toHaveLength(1);
+    expect(result.inventory!.lowStock[0]).toMatchObject({
+      product: 'مياه 330 مل',
+      quantity: 43,
+      minQuantity: 100,
+    });
+    expect(result.hr!.payroll).toEqual([
+      { year: 2026, month: 9, total: 1234.56, paid: false },
     ]);
   });
 

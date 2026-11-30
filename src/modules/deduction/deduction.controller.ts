@@ -28,6 +28,10 @@ import {
   ReportService,
   type ReportRow,
 } from '../../common/reports/report.service';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 import { DeductionStatus } from './entities/deduction.entity';
@@ -51,8 +55,12 @@ export class DeductionsController {
   @Permissions(PERMS.DEDUCTION_CREATE)
   @RequiresFeature(FEATURES.DEDUCTIONS_MODULE) // ✅ التحقق من توفر الموديول
   @UseGuards(PermissionsGuard)
-  create(@Body() dto: CreateDeductionDto, @CurrentTenantId() tenantId: string) {
-    return this.deductionsService.create(dto, tenantId);
+  create(
+    @Body() dto: CreateDeductionDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.deductionsService.create(dto, tenantId, user.id);
   }
 
   // ✅ مسار التصدير الجماعي للخصومات
@@ -179,8 +187,9 @@ export class DeductionsController {
     @Param('id') id: string,
     @Body() dto: UpdateDeductionDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.deductionsService.update(id, dto, tenantId);
+    return this.deductionsService.update(id, dto, tenantId, user.id);
   }
 
   // ✅ Endpoint جديد لتغيير حالة الخصم
@@ -193,8 +202,9 @@ export class DeductionsController {
     @Param('id') id: string,
     @Body('status') status: DeductionStatus,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.deductionsService.updateStatus(id, status, tenantId);
+    return this.deductionsService.updateStatus(id, status, tenantId, user.id);
   }
 
   /** حذف خصم */

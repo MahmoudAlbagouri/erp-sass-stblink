@@ -19,7 +19,7 @@ import { LeaveCarryoverCronService } from './leave-carryover.cron.service';
 import { CreateLeaveDto } from './dto/create-leave.dto';
 import { SetLeaveBalanceDto } from './dto/set-leave-balance.dto';
 import { calculateDurationDays } from '../../common/utils/date.utils';
-import { LeaveStatus } from './entities/leave-request.entity';
+import { DecideLeaveDto } from '../approvals/dto/approvals.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
@@ -61,7 +61,12 @@ export class LeavesController {
   ) {
     if (!user.employeeId)
       throw new NotFoundException('حسابك غير مرتبط بملف موظف');
-    return this.leavesService.create(dto, user.employeeId, tenantId, user.id);
+    return this.leavesService.create(
+      dto,
+      user.employeeId,
+      { ...user, tenantId },
+      { self: true },
+    );
   }
 
   /** تفاصيل استحقاق إجازات موظف */
@@ -141,7 +146,7 @@ export class LeavesController {
     @Body() dto: CreateLeaveDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.leavesService.create(dto, employeeId, tenantId, user.id);
+    return this.leavesService.create(dto, employeeId, { ...user, tenantId });
   }
 
   // ✅ مسار التصدير الجماعي للإجازات
@@ -276,17 +281,17 @@ export class LeavesController {
     return this.leavesService.findAll(tenantId);
   }
 
-  /** تغيير حالة طلب إجازة (اعتماد أو رفض) */
+  /** البتّ في طلب إجازة: اعتماد (ومعه الموظف البديل وصلاحياته) أو رفض */
   @Patch(':id/status')
   @Permissions(PERMS.LEAVE_APPROVE)
   @RequiresFeature(FEATURES.LEAVES_MODULE) // ✅ حماية الموافقة على الإجازة
   @UseGuards(PermissionsGuard)
   updateStatus(
     @Param('id') id: string,
-    @Body('status') status: LeaveStatus,
+    @Body() dto: DecideLeaveDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.leavesService.updateStatus(id, status, tenantId, user.id);
+    return this.leavesService.updateStatus(id, dto, { ...user, tenantId });
   }
 }

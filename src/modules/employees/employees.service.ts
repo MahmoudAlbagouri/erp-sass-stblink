@@ -17,6 +17,7 @@ import {
 } from '../branches/branch-scope';
 import { resolveBranchId } from '../branches/branches.util';
 import { FilesService } from '../files/files.service';
+import { assertManagerAllowed } from '../org-chart/org-rules.util';
 import {
   assertPinFree,
   employeePin,
@@ -34,14 +35,18 @@ const CARD_RELATIONS = [
   'contract.attachments',
   'branch',
   'nationalIdCard',
+  'photo',
+  'manager',
 ];
 
 /** ملفات الموظف المرسلة في الطلب: الهوية ومرفقات الشهادات */
 export const employeeFileIds = (dto: {
   nationalIdCardFileId?: string | null;
+  photoFileId?: string | null;
   educations?: { attachmentFileId?: string | null }[];
 }) => [
   dto.nationalIdCardFileId,
+  dto.photoFileId,
   ...(dto.educations ?? []).map((edu) => edu.attachmentFileId),
 ];
 
@@ -103,6 +108,14 @@ export class EmployeesService {
       tenantId,
       dto.branchId,
     );
+    if (dto.managerId) {
+      await assertManagerAllowed(
+        this.repo.manager,
+        tenantId,
+        null,
+        dto.managerId,
+      );
+    }
 
     const MAX_RETRIES = 3;
     let lastError: unknown;
@@ -181,6 +194,8 @@ export class EmployeesService {
         'educations',
         'educations.attachment',
         'nationalIdCard',
+        'photo',
+        'manager',
         'advances',
         'loans',
         'bonuses',
@@ -224,6 +239,8 @@ export class EmployeesService {
       .leftJoinAndSelect('educations.attachment', 'educationAttachment')
       .leftJoinAndSelect('employee.branch', 'branch')
       .leftJoinAndSelect('employee.nationalIdCard', 'nationalIdCard')
+      .leftJoinAndSelect('employee.photo', 'photo')
+      .leftJoinAndSelect('employee.manager', 'manager')
       .where('employee.tenantId = :tenantId', { tenantId });
     restrictToScopedBranches(qb, 'employee.branchId');
 
@@ -302,6 +319,14 @@ export class EmployeesService {
       await this.checkNationalIdUniqueness(dto.nationalId, tenantId, id);
     }
     await this.files.assertOwned(employeeFileIds(dto), tenantId);
+    if (dto.managerId && dto.managerId !== employee.managerId) {
+      await assertManagerAllowed(
+        this.repo.manager,
+        tenantId,
+        id,
+        dto.managerId,
+      );
+    }
 
     if (dto.userId && dto.userId !== employee.user?.id) {
       const user = await this.userRepo.findOneBy({ id: dto.userId, tenantId });

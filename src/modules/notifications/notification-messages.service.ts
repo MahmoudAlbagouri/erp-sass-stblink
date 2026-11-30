@@ -7,6 +7,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
+import { FilesService } from '../files/files.service';
 import { PERMS } from '../../common/constants/permissions';
 import type { Paginated } from '../../common/dto/pagination.dto';
 import type {
@@ -56,6 +57,7 @@ export class NotificationMessagesService {
     private readonly audience: NotificationAudienceService,
     private readonly notifier: NotifierService,
     private readonly admin: NotificationsAdminService,
+    private readonly files: FilesService,
   ) {}
 
   /** كم سيصل قبل الإرسال، ومن لن يصله لأنه بلا حساب */
@@ -105,6 +107,10 @@ export class NotificationMessagesService {
       senderId: user.id,
       requiresAck: dto.requiresAck ?? false,
       data: { audience: dto.audience.kind },
+      attachments: await this.files.resolve(
+        dto.attachmentFileIds ?? [],
+        tenantId,
+      ),
       retentionDays: null,
     });
     if (!result.id) {

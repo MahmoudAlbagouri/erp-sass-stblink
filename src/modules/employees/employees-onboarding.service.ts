@@ -34,6 +34,7 @@ import {
 
 import { DomainEvents } from '../../common/events/domain-events';
 import { FilesService } from '../files/files.service';
+import { assertManagerAllowed } from '../org-chart/org-rules.util';
 import { employeeFileIds } from './employees.service';
 import {
   assertPinFree,
@@ -158,6 +159,9 @@ export class EmployeesOnboardingService {
           result.user = user;
         }
 
+        if (dto.managerId) {
+          await assertManagerAllowed(manager, tenantId, null, dto.managerId);
+        }
         const employeeCode = await generateEmployeeCode(
           manager.getRepository(Employee),
           tenantId,
@@ -180,6 +184,9 @@ export class EmployeesOnboardingService {
             : undefined,
           nationalId: dto.nationalId,
           nationalIdCardFileId: dto.nationalIdCardFileId,
+          photoFileId: dto.photoFileId,
+          managerId: dto.managerId ?? null,
+          requestEligibilityDays: dto.requestEligibilityDays ?? null,
           phone: dto.phone,
           jobTitle: dto.jobTitle,
           departmentId: dto.departmentId, // ✅ بدل department النصي
@@ -257,6 +264,9 @@ export class EmployeesOnboardingService {
             transportAllowance: dto.salary.transportAllowance ?? 0,
             otherAllowances: dto.salary.otherAllowances ?? 0,
             totalSalary,
+            insuranceEnrolled: dto.salary.insuranceEnrolled ?? true,
+            insuranceEmployeeRate: dto.salary.insuranceEmployeeRate ?? null,
+            insuranceEmployerRate: dto.salary.insuranceEmployerRate ?? null,
             paymentMethod: dto.salary.paymentMethod,
             iban: isBank ? normalizeIban(dto.salary.iban) : null,
             tenantId,

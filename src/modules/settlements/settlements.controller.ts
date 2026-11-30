@@ -25,6 +25,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { ReportService } from '../../common/reports/report.service';
+import { DisburseDto } from '../../common/dto/disburse.dto';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
 import { DISPLAY_LOCALE, formatDate } from '../../common/utils/format.util';
@@ -58,8 +59,9 @@ export class SettlementsController {
   confirm(
     @Body() dto: ConfirmSettlementDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.settlementsService.confirmSettlement(dto, tenantId);
+    return this.settlementsService.confirmSettlement(dto, tenantId, user.id);
   }
 
   // ✅ Endpoint جديد لتأكيد الصرف
@@ -70,10 +72,16 @@ export class SettlementsController {
   @UseGuards(PermissionsGuard)
   disburse(
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DisburseDto,
     @CurrentUser() user: CurrentUserData,
     @CurrentTenantId() tenantId: string,
   ) {
-    return this.settlementsService.disburseSettlement(id, tenantId, user);
+    return this.settlementsService.disburseSettlement(
+      id,
+      tenantId,
+      user,
+      dto?.paymentMethod,
+    );
   }
 
   /** تصدير التسويات (excel أو pdf) */

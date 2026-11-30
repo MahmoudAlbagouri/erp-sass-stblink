@@ -1,9 +1,11 @@
 // src/modules/salaries/dto/create-salary.dto.ts
 import {
+  IsBoolean,
   IsNotEmpty,
   IsNumber,
   IsUUID,
   IsOptional,
+  Max,
   Min,
   IsEnum,
   IsString,
@@ -22,6 +24,25 @@ export class CreateSalaryDto {
   @IsNumber() @Min(0) @IsOptional() housingAllowance: number = 0;
   @IsNumber() @Min(0) @IsOptional() transportAllowance: number = 0;
   @IsNumber() @Min(0) @IsOptional() otherAllowances: number = 0;
+
+  /** خاضع للتأمينات الاجتماعية (غيابه = كما هو؛ الافتراضي نعم) */
+  @IsOptional()
+  @IsBoolean()
+  insuranceEnrolled?: boolean;
+
+  /** نسبة خاصة بالموظف % بدل نسبة جنسيته (null = نسبة جنسيته) */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  insuranceEmployeeRate?: number | null;
+
+  /** حصة المنشأة الخاصة به % (null = نسبة جنسيته) */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  insuranceEmployerRate?: number | null;
 
   @IsEnum(PaymentMethodEnum, { message: 'طريقة الدفع غير صالحة' })
   @IsNotEmpty({ message: 'طريقة الدفع مطلوبة' })

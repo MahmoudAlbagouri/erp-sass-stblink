@@ -17,7 +17,11 @@ import {
   NotificationLookupService,
 } from '../notification-lookup.service';
 import type { NotificationSeverity } from '../notification-types';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
+import { ApprovalsService } from '../../approvals/approvals.service';
+import { HrSettingsService } from '../../hr-settings/hr-settings.service';
+import type { RequestType } from '../../approvals/entities/request-approval.entity';
 
 const LEAVE_TYPE_LABEL: Record<string, string> = {
   annual: 'إجازة سنوية',
@@ -41,6 +45,19 @@ const daysBetween = (start: DayValue, end: DayValue): number =>
 
 const EVENT = { async: true } as const;
 
+const REQUEST_RULE: Record<
+  'leave' | 'advance' | 'loan' | 'resignation',
+  { label: string; permission: string }
+> = {
+  leave: { label: 'إجازة', permission: PERMS.LEAVE_APPROVE.name },
+  advance: { label: 'سلفة', permission: PERMS.ADVANCE_APPROVE.name },
+  loan: { label: 'قرض', permission: PERMS.LOAN_APPROVE.name },
+  resignation: {
+    label: 'استقالة',
+    permission: PERMS.RESIGNATION_APPROVE.name,
+  },
+};
+
 /** سجّلته الإدارة باسم الموظف (لا هو بنفسه) */
 const onBehalf = (
   actorUserId: string | null | undefined,
@@ -52,7 +69,95 @@ export class HrRequestsListener {
   constructor(
     private readonly notifier: NotifierService,
     private readonly lookup: NotificationLookupService,
+    private readonly approvals: ApprovalsService,
+    private readonly settings: HrSettingsService,
   ) {}
+
+  /**
+   * من يصله الطلب الجديد: مديره في الهيكل (أو بديله في إجازته)، ومعه أصحاب
+   * صلاحية الاعتماد — إلا في الدورة المتتابعة: يصلهم بعد موافقة المدير.
+   */
+  private async approversOf(
+    tenantId: string,
+    type: RequestType,
+    requestId: string,
+    permission: string,
+    branchId: string | null,
+  ): Promise<Audience[]> {
+    const [managers, policy] = await Promise.all([
+      this.approvals.currentApproverUserIds({ tenantId, type, requestId }),
+      this.settings.get(tenantId),
+    ]);
+    const to: Audience[] = [Audience.users(...managers)];
+    if (policy.approvalMode === 'single' || !managers.length) {
+      to.push(Audience.can(permission, branchId));
+    }
+    return to;
+  }
+
+  /** اعتمد المدير خطوته: الطلب عند من بعده */
+  @OnEvent('request.step_approved', EVENT)
+  async onStepApproved(
+    e: DomainEventMap['request.step_approved'],
+  ): Promise<void> {
+    const employee = await this.lookup.employee(e.tenantId, e.employeeId);
+    if (!employee) return;
+    const { label, permission } = REQUEST_RULE[e.type];
+    const by = await this.lookup.userName(e.actorUserId);
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'request_step',
+      title: `طلب ${label} من ${employee.fullName} وصل دورك`,
+      body: `وافق عليه ${by ?? 'المدير'} — بانتظار اعتمادك`,
+      details: [
+        employeeDetail(employee),
+        ...(by ? [{ label: 'وافق قبلك', value: by }] : []),
+      ],
+      entity: { type: e.type, id: e.requestId },
+      link: NotificationLink.request(e.type, e.requestId),
+      to: await this.approversOf(
+        e.tenantId,
+        e.type,
+        e.requestId,
+        permission,
+        employee.branchId,
+      ),
+      exclude: [e.actorUserId, employee.userId],
+    });
+  }
+
+  /** اختير بديلاً عن زميله: متى، وبأي صلاحيات */
+  @OnEvent('leave.substitute_assigned', EVENT)
+  async onSubstituteAssigned(
+    e: DomainEventMap['leave.substitute_assigned'],
+  ): Promise<void> {
+    const employee = await this.lookup.employee(e.tenantId, e.employeeId);
+    if (!employee) return;
+    const period = `من ${dayText(e.startDate)} إلى ${dayText(e.endDate)}`;
+    const access =
+      e.mode === 'same'
+        ? 'نفس صلاحياته'
+        : e.mode === 'custom'
+          ? 'صلاحيات محددة'
+          : 'بلا صلاحيات إضافية';
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'substitute_assigned',
+      title: `أنت بديل ${employee.fullName} في إجازته`,
+      body: `${period} — ${access}`,
+      details: [
+        employeeDetail(employee),
+        { label: 'من', value: dayKey(e.startDate), format: 'date' },
+        { label: 'إلى', value: dayKey(e.endDate), format: 'date' },
+        { label: 'الصلاحيات', value: access },
+      ],
+      entity: { type: 'leave', id: e.leaveId },
+      link: NotificationLink.profile('delegations'),
+      to: Audience.employee(e.substituteEmployeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `substitute:${e.leaveId}:${e.substituteEmployeeId}`,
+    });
+  }
 
   // ─── الإجازات ───────────────────────────────────────
 
@@ -79,8 +184,14 @@ export class HrRequestsListener {
       body: `${period} — بانتظار الاعتماد`,
       details,
       entity,
-      link: '/dashboard/leaves',
-      to: Audience.can(PERMS.LEAVE_APPROVE.name, employee.branchId),
+      link: NotificationLink.request('leave', e.leaveId),
+      to: await this.approversOf(
+        e.tenantId,
+        'leave',
+        e.leaveId,
+        PERMS.LEAVE_APPROVE.name,
+        employee.branchId,
+      ),
       exclude: [e.actorUserId, employee.userId],
       dedupeKey: `leave_request:${e.leaveId}`,
     });
@@ -93,7 +204,7 @@ export class HrRequestsListener {
         body: `${period} — بانتظار الاعتماد`,
         details,
         entity,
-        link: '/dashboard/leaves',
+        link: NotificationLink.request('leave', e.leaveId),
         to: Audience.employee(e.employeeId),
         exclude: [e.actorUserId],
       });
@@ -118,7 +229,7 @@ export class HrRequestsListener {
         { label: 'المدة', value: `${daysBetween(e.startDate, e.endDate)} يوم` },
       ],
       entity: { type: 'leave', id: e.leaveId },
-      link: '/dashboard/leaves',
+      link: NotificationLink.request('leave', e.leaveId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
     });
@@ -146,8 +257,14 @@ export class HrRequestsListener {
       body: `سلفة بمبلغ ${amount} — بانتظار الاعتماد`,
       details,
       entity: { type: 'advance', id: e.advanceId },
-      link: '/dashboard/advances',
-      to: Audience.can(PERMS.ADVANCE_APPROVE.name, employee.branchId),
+      link: NotificationLink.request('advance', e.advanceId),
+      to: await this.approversOf(
+        e.tenantId,
+        'advance',
+        e.advanceId,
+        PERMS.ADVANCE_APPROVE.name,
+        employee.branchId,
+      ),
       exclude: [e.actorUserId, employee.userId],
       dedupeKey: `advance_request:${e.advanceId}`,
     });
@@ -160,7 +277,7 @@ export class HrRequestsListener {
         body: `سلفة بمبلغ ${amount} — بانتظار الاعتماد`,
         details,
         entity: { type: 'advance', id: e.advanceId },
-        link: '/dashboard/profile',
+        link: NotificationLink.request('advance', e.advanceId),
         to: Audience.employee(e.employeeId),
         exclude: [e.actorUserId],
       });
@@ -180,7 +297,7 @@ export class HrRequestsListener {
       body: `طلب سلفتك بمبلغ ${amount} ${decision.word}`,
       details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
       entity: { type: 'advance', id: e.advanceId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('advance', e.advanceId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
     });
@@ -206,8 +323,14 @@ export class HrRequestsListener {
       body: `قرض بمبلغ ${amount} على ${e.installments} قسط — بانتظار الاعتماد`,
       details,
       entity: { type: 'loan', id: e.loanId },
-      link: '/dashboard/loans',
-      to: Audience.can(PERMS.LOAN_APPROVE.name, employee.branchId),
+      link: NotificationLink.request('loan', e.loanId),
+      to: await this.approversOf(
+        e.tenantId,
+        'loan',
+        e.loanId,
+        PERMS.LOAN_APPROVE.name,
+        employee.branchId,
+      ),
       exclude: [e.actorUserId, employee.userId],
       dedupeKey: `loan_request:${e.loanId}`,
     });
@@ -220,7 +343,7 @@ export class HrRequestsListener {
         body: `قرض بمبلغ ${amount} على ${e.installments} قسط — بانتظار الاعتماد`,
         details,
         entity: { type: 'loan', id: e.loanId },
-        link: '/dashboard/profile',
+        link: NotificationLink.request('loan', e.loanId),
         to: Audience.employee(e.employeeId),
         exclude: [e.actorUserId],
       });
@@ -250,7 +373,7 @@ export class HrRequestsListener {
         { label: 'القسط الشهري', value: e.monthlyInstallment, format: 'money' },
       ],
       entity: { type: 'loan', id: e.loanId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('loan', e.loanId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
     });
@@ -280,8 +403,14 @@ export class HrRequestsListener {
         ...(e.reason ? [{ label: 'السبب', value: e.reason }] : []),
       ],
       entity: { type: 'resignation', id: e.requestId },
-      link: '/dashboard/resignations',
-      to: Audience.can(PERMS.RESIGNATION_APPROVE.name, employee.branchId),
+      link: NotificationLink.request('resignation', e.requestId),
+      to: await this.approversOf(
+        e.tenantId,
+        'resignation',
+        e.requestId,
+        PERMS.RESIGNATION_APPROVE.name,
+        employee.branchId,
+      ),
       exclude: [e.actorUserId, employee.userId],
       dedupeKey: `resignation_request:${e.requestId}`,
     });
@@ -303,7 +432,7 @@ export class HrRequestsListener {
         : 'راجع صفحة الاستقالات للتفاصيل',
       details: e.notes ? [{ label: 'ملاحظات الإدارة', value: e.notes }] : [],
       entity: { type: 'resignation', id: e.requestId },
-      link: '/dashboard/resignations',
+      link: NotificationLink.request('resignation', e.requestId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
     });
@@ -322,7 +451,7 @@ export class HrRequestsListener {
       body: 'أُلغي طلب الاستقالة من الموظف نفسه',
       details: [employeeDetail(employee)],
       entity: { type: 'resignation', id: e.requestId },
-      link: '/dashboard/resignations',
+      link: NotificationLink.request('resignation', e.requestId),
       to: Audience.can(PERMS.RESIGNATION_APPROVE.name, employee.branchId),
       exclude: [e.actorUserId, employee.userId],
       dedupeKey: `resignation_cancelled:${e.requestId}`,

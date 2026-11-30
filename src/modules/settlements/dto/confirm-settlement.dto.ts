@@ -1,8 +1,13 @@
 // src/modules/settlements/dto/confirm-settlement.dto.ts
 import {
+  PAYOUT_PAYMENT_METHODS,
+  PayoutMethod,
+} from '../../../common/enums/payout.enums';
+import {
   IsUUID,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsPositive,
@@ -46,4 +51,19 @@ export class ConfirmSettlementDto {
   @IsString()
   @MaxLength(1000, { message: 'الملاحظات طويلة جداً (الحد الأقصى 1000 حرف)' })
   notes?: string;
+
+  /** payroll: مع المسير · direct: يُصرف مباشرة في تاريخ الصرف بقيده */
+  @IsOptional()
+  @IsEnum(PayoutMethod, { message: 'طريقة الصرف غير صالحة' })
+  payoutMethod?: PayoutMethod;
+
+  /** من أين يُدفع الصرف المباشر: cash أو bank_transfer */
+  @IsOptional()
+  @IsIn(PAYOUT_PAYMENT_METHODS, { message: 'طريقة الدفع غير صالحة' })
+  payoutPaymentMethod?: string;
+
+  /** تاريخ الصرف المباشر (غيابه = تاريخ التسوية) */
+  @IsOptional()
+  @IsDateString({}, { message: 'تاريخ الصرف غير صالح' })
+  payoutDate?: string;
 }

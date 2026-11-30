@@ -6,7 +6,12 @@ import {
   IsString,
   Min,
   IsEnum,
+  IsIn,
 } from 'class-validator';
+import {
+  PAYOUT_PAYMENT_METHODS,
+  PayoutMethod,
+} from '../../../common/enums/payout.enums';
 import { BonusStatus } from '../entities/bonus.entity';
 
 export class CreateBonusDto {
@@ -28,4 +33,14 @@ export class CreateBonusDto {
   @IsEnum(BonusStatus)
   @IsOptional()
   status?: BonusStatus;
+
+  /** payroll: مع المسير · direct: يُصرف مباشرة في تاريخ الصرف بقيده */
+  @IsOptional()
+  @IsEnum(PayoutMethod, { message: 'طريقة الصرف غير صالحة' })
+  payoutMethod?: PayoutMethod;
+
+  /** من أين يُدفع الصرف المباشر: cash أو bank_transfer */
+  @IsOptional()
+  @IsIn(PAYOUT_PAYMENT_METHODS, { message: 'طريقة الدفع غير صالحة' })
+  payoutPaymentMethod?: string;
 }

@@ -13,6 +13,9 @@ import { UpdateBonusDto } from './dto/update-bonus.dto';
 import { Employee } from '../employees/entities/employee.entity';
 import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 import { DomainEvents } from '../../common/events/domain-events';
+import { PayoutMethod } from '../../common/enums/payout.enums';
+import { directPayoutAt } from '../../common/utils/payout.util';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 const BONUS_STATUS_LABEL: Record<BonusStatus, string> = {
   [BonusStatus.PENDING]: 'معلّقة',
@@ -28,9 +31,14 @@ export class BonusesService {
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly events: DomainEvents,
+    private readonly approvals: ApprovalsService,
   ) {}
 
-  async create(dto: CreateBonusDto, tenantId: string): Promise<Bonus> {
+  async create(
+    dto: CreateBonusDto,
+    tenantId: string,
+    actorUserId?: string,
+  ): Promise<Bonus> {
     const employee = await this.empRepo.findOne({
       where: { id: dto.employeeId, tenantId },
     });
@@ -47,8 +55,83 @@ export class BonusesService {
     });
 
     const saved = await this.bonusRepo.save(bonus);
-    if (saved.status === BonusStatus.APPROVED) this.emitApproved(saved);
+    const ref = this.refOf(saved);
+    await this.approvals.open(ref, actorUserId, { managers: false });
+    if (saved.status !== BonusStatus.APPROVED) return saved;
+    await this.approvals.record(ref, actorUserId, 'approved');
+    this.emitApproved(saved);
+    return this.payIfDue(saved, actorUserId ?? null);
+  }
+
+  private refOf(bonus: Bonus) {
+    return {
+      tenantId: bonus.tenantId,
+      type: 'bonus' as const,
+      requestId: bonus.id,
+      employeeId: bonus.employeeId,
+    };
+  }
+
+  /**
+   * مكافأة «صرف مباشر» معتمدة حان تاريخها تُصرف فوراً بقيدها (يأخذها الموظف في
+   * يومها)، والمستقبلية تصرفها المهمة الدورية في تاريخها.
+   */
+  private async payIfDue(
+    bonus: Bonus,
+    actorUserId: string | null,
+  ): Promise<Bonus> {
+    if (
+      bonus.payoutMethod !== PayoutMethod.DIRECT ||
+      bonus.status !== BonusStatus.APPROVED ||
+      bonus.isDisbursed
+    ) {
+      return bonus;
+    }
+    const at = await directPayoutAt(
+      this.bonusRepo.manager,
+      bonus.tenantId,
+      bonus.payoutDate,
+    );
+    return at ? this.markPaid(bonus, actorUserId, at) : bonus;
+  }
+
+  private async markPaid(
+    bonus: Bonus,
+    actorUserId: string | null,
+    at: Date,
+  ): Promise<Bonus> {
+    bonus.isDisbursed = true;
+    bonus.disbursedById = actorUserId ?? undefined;
+    bonus.disbursedAt = at;
+    const saved = await this.bonusRepo.save(bonus);
+    this.events.emit('bonus.disbursed', {
+      tenantId: saved.tenantId,
+      actorUserId,
+      bonusId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.amount),
+    });
     return saved;
+  }
+
+  /** ما حان تاريخ صرفه المباشر (المهمة الدورية) */
+  async payDue(id: string): Promise<void> {
+    const bonus = await this.bonusRepo.findOneBy({ id });
+    if (bonus) await this.payIfDue(bonus, null);
+  }
+
+  /** دخلت مسيراً صُرف: دُفعت معه */
+  private paidInPayroll(bonus: Bonus): Promise<boolean> {
+    if (bonus.payoutMethod === PayoutMethod.DIRECT) {
+      return Promise.resolve(false);
+    }
+    return isPaidViaDisbursedPayroll(
+      this.dataSource,
+      bonus.employeeId,
+      bonus.tenantId,
+      new Date(bonus.payoutDate),
+      bonus.createdAt,
+    );
   }
 
   /** المكافأة اعتُمدت: يُبلَّغ الموظف */
@@ -84,8 +167,20 @@ export class BonusesService {
     id: string,
     dto: UpdateBonusDto,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<Bonus> {
     const bonus = await this.findOne(id, tenantId);
+    if (bonus.isDisbursed) {
+      throw new BadRequestException('صُرفت هذه المكافأة: لا تُعدَّل');
+    }
+    if (
+      bonus.status === BonusStatus.APPROVED &&
+      (await this.paidInPayroll(bonus))
+    ) {
+      throw new BadRequestException(
+        'دُفعت هذه المكافأة ضمن مسير رواتب مصروف: لا تُعدَّل',
+      );
+    }
 
     if (dto.employeeId && dto.employeeId !== bonus.employeeId) {
       const emp = await this.empRepo.findOne({
@@ -97,7 +192,10 @@ export class BonusesService {
     Object.assign(bonus, dto);
     if (dto.payoutDate) bonus.payoutDate = new Date(dto.payoutDate);
 
-    return this.bonusRepo.save(bonus);
+    return this.payIfDue(
+      await this.bonusRepo.save(bonus),
+      actorUserId ?? null,
+    );
   }
 
   // ✅ دالة جديدة لتحديث حالة المكافأة (موافقة / رفض)
@@ -105,6 +203,7 @@ export class BonusesService {
     id: string,
     status: BonusStatus,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<Bonus> {
     const bonus = await this.findOne(id, tenantId);
     // مكافأة صُرفت مباشرة لا تُرفض (المال خرج فعلاً)
@@ -121,8 +220,14 @@ export class BonusesService {
     const wasApproved = bonus.status === BonusStatus.APPROVED;
     bonus.status = status;
     const saved = await this.bonusRepo.save(bonus);
+    await this.approvals.record(
+      this.refOf(saved),
+      actorUserId,
+      status === BonusStatus.APPROVED ? 'approved' : 'rejected',
+    );
     if (!wasApproved && status === BonusStatus.APPROVED) {
       this.emitApproved(saved);
+      return this.payIfDue(saved, actorUserId ?? null);
     }
     return saved;
   }
@@ -140,6 +245,7 @@ export class BonusesService {
     id: string,
     tenantId: string,
     userId: string,
+    paymentMethod?: string,
   ): Promise<Bonus> {
     const bonus = await this.bonusRepo.findOne({ where: { id, tenantId } });
     if (!bonus) throw new NotFoundException('المكافأة غير موجودة');
@@ -154,35 +260,21 @@ export class BonusesService {
 
     // ✅ منع الصرف الاستثنائي لمكافأة سبق ودخلت ضمن مسير رواتب تم
     // صرفه بالفعل — عندها تكون قد صُرفت ماليًا مسبقاً عبر المسير نفسه
-    const alreadyPaid = await isPaidViaDisbursedPayroll(
-      this.dataSource,
-      bonus.employeeId,
-      tenantId,
-      new Date(bonus.payoutDate),
-    );
-    if (alreadyPaid) {
+    if (await this.paidInPayroll(bonus)) {
       throw new BadRequestException(
         'تم صرف هذا المبلغ بالفعل ضمن مسير رواتب مصروف لنفس الشهر — لا يمكن تسجيله كصرف استثنائي مباشر',
       );
     }
 
-    bonus.isDisbursed = true;
-    bonus.disbursedById = userId;
-    bonus.disbursedAt = new Date();
-
-    const saved = await this.bonusRepo.save(bonus);
-    this.events.emit('bonus.disbursed', {
-      tenantId,
-      actorUserId: userId,
-      bonusId: saved.id,
-      employeeId: saved.employeeId,
-      amount: Number(saved.amount),
-    });
-    return saved;
+    if (paymentMethod) bonus.payoutPaymentMethod = paymentMethod;
+    return this.markPaid(bonus, userId, new Date());
   }
 
   async remove(id: string, tenantId: string): Promise<void> {
     const bonus = await this.findOne(id, tenantId);
+    if (bonus.isDisbursed) {
+      throw new BadRequestException('صُرفت هذه المكافأة: لا تُحذف');
+    }
     await this.bonusRepo.remove(bonus);
   }
 

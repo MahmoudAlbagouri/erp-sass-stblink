@@ -15,6 +15,7 @@ import {
   type NotificationGroup,
 } from './notification-types';
 import {
+  attachmentsOf,
   groupOf,
   INBOX_SELECT,
   type InboxItem,
@@ -83,8 +84,17 @@ export class NotificationsService {
       this.unreadCount(userId),
     ]);
 
+    const files = await attachmentsOf(
+      this.dataSource,
+      rows.map((row) => row.id),
+    );
     return {
-      ...paginated(rows.map(toInboxItem), counts[0].total, page, limit),
+      ...paginated(
+        rows.map((row) => toInboxItem(row, files.get(row.id) ?? [])),
+        counts[0].total,
+        page,
+        limit,
+      ),
       unread: unread.count,
     };
   }
@@ -100,7 +110,8 @@ export class NotificationsService {
       [userId, id],
     );
     if (!rows[0]) throw new NotFoundException('الإشعار غير موجود');
-    return toInboxItem(rows[0]);
+    const files = await attachmentsOf(this.dataSource, [id]);
+    return toInboxItem(rows[0], files.get(id) ?? []);
   }
 
   async unreadCount(userId: string): Promise<UnreadSummary> {

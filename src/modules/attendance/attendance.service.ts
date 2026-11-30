@@ -68,6 +68,7 @@ import {
   type DeviceCommandView,
 } from './biometric-sync.service';
 import {
+  arrivalLateMinutes,
   type AttendanceCalendar,
   type AttendanceStatus,
   type DayAttendance,
@@ -1156,7 +1157,7 @@ export class AttendanceService {
         firstPunch: summary.checkIn?.punchTime ?? null,
         lastPunch: summary.checkOut?.punchTime ?? null,
         totalMinutes: summary.minutes,
-        lateMinutes: summary.lateMinutes,
+        lateMinutes: shownLateMinutes({ ...summary, date: day }, shift, zone),
         earlyLeaveMinutes: summary.earlyLeaveMinutes,
         overtimeMinutes: summary.overtimeMinutes,
         status: summary.status,
@@ -1248,7 +1249,7 @@ export class AttendanceService {
       checkIn: d.checkIn?.punchTime ?? null,
       checkOut: d.checkOut?.punchTime ?? null,
       minutes: d.minutes,
-      lateMinutes: d.lateMinutes,
+      lateMinutes: shownLateMinutes(d, employee.shift, zone),
       earlyLeaveMinutes: d.earlyLeaveMinutes,
       overtimeMinutes: d.overtimeMinutes,
       status: d.status,
@@ -1304,6 +1305,20 @@ export class AttendanceService {
       relations: ['shift'],
     });
   }
+}
+
+/**
+ * التأخير المعروض ليوم: من حضر ولم ينصرف بعد تأخره معروف من بصمته، ولا ينتظر
+ * انصرافه. للعرض وحده — مجاميع الشهر تبقى للأيام المكتملة.
+ */
+function shownLateMinutes(
+  day: Pick<EmployeeDay, 'date' | 'status' | 'checkIn' | 'lateMinutes'>,
+  shift: Shift | null | undefined,
+  zone: string,
+): number {
+  return day.status === 'incomplete' && day.checkIn && shift
+    ? arrivalLateMinutes(day.checkIn.punchTime, shift, day.date, zone)
+    : day.lateMinutes;
 }
 
 function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {

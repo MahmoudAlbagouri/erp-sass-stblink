@@ -1,5 +1,8 @@
 // src/modules/notifications/notification-view.ts
 // شكل الإشعار كما يصل للواجهة (القائمة، التفاصيل، والبث اللحظي) — مكان واحد.
+import type { DataSource } from 'typeorm';
+import { In } from 'typeorm';
+import { StoredFile } from '../files/entities/stored-file.entity';
 import type {
   Notification,
   NotificationDetail,
@@ -28,6 +31,52 @@ export interface InboxItem {
   readAt: Date | null;
   acknowledgedAt: Date | null;
   sender: { id: string; name: string } | null;
+  /** مرفقات الرسالة: برابط موقَّع في الردود، وبلا رابط في البث اللحظي */
+  attachments: (StoredFile | NotificationFileRef)[];
+}
+
+/** مرفق في البث اللحظي: بلا رابط (تطلبه الواجهة عند الفتح) */
+export interface NotificationFileRef {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number | null;
+  url: null;
+}
+
+export const fileRef = (file: StoredFile): NotificationFileRef => ({
+  id: file.id,
+  name: file.originalName,
+  mimeType: file.mimeType,
+  size: file.size,
+  url: null,
+});
+
+/** مرفقات إشعارات بمعرّفاتها، في استعلام واحد */
+export async function attachmentsOf(
+  dataSource: DataSource,
+  notificationIds: string[],
+): Promise<Map<string, StoredFile[]>> {
+  const result = new Map<string, StoredFile[]>();
+  if (!notificationIds.length) return result;
+  const links = await dataSource.query<
+    { notificationId: string; fileId: string }[]
+  >(
+    `SELECT "notificationId", "fileId" FROM notification_attachments
+      WHERE "notificationId" = ANY($1::uuid[])`,
+    [notificationIds],
+  );
+  if (!links.length) return result;
+  const files = await dataSource
+    .getRepository(StoredFile)
+    .findBy({ id: In(links.map((l) => l.fileId)) });
+  const byId = new Map(files.map((f) => [f.id, f]));
+  for (const { notificationId, fileId } of links) {
+    const file = byId.get(fileId);
+    if (!file) continue;
+    result.set(notificationId, [...(result.get(notificationId) ?? []), file]);
+  }
+  return result;
 }
 
 export const groupOf = (type: string): NotificationGroup =>
@@ -65,7 +114,10 @@ export const SENDER_JOIN = `
   LEFT JOIN users su ON su.id = n."senderId"
   LEFT JOIN employees se ON se.user_id = su.id AND se."deletedAt" IS NULL`;
 
-export const toInboxItem = (row: InboxRow): InboxItem => ({
+export const toInboxItem = (
+  row: InboxRow,
+  attachments: InboxItem['attachments'] = [],
+): InboxItem => ({
   id: row.id,
   type: row.type,
   group: groupOf(row.type),
@@ -85,6 +137,7 @@ export const toInboxItem = (row: InboxRow): InboxItem => ({
     row.senderId && row.senderName
       ? { id: row.senderId, name: row.senderName }
       : null,
+  attachments,
 });
 
 /** إشعار جديد كما يُبث لمستلميه (لم يُقرأ بعد) */
@@ -106,10 +159,14 @@ export const freshInboxItem = (
     | 'senderId'
   >,
   senderName: string | null,
+  attachments: NotificationFileRef[] = [],
 ): InboxItem =>
-  toInboxItem({
-    ...notification,
-    readAt: null,
-    acknowledgedAt: null,
-    senderName,
-  });
+  toInboxItem(
+    {
+      ...notification,
+      readAt: null,
+      acknowledgedAt: null,
+      senderName,
+    },
+    attachments,
+  );

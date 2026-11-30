@@ -18,6 +18,7 @@ import {
   LeaveStatus,
   LeaveType,
 } from '../src/modules/leaves/entities/leave-request.entity';
+import { HrSettingsService } from '../src/modules/hr-settings/hr-settings.service';
 import { PayrollService } from '../src/modules/payroll/payroll.service';
 import { Payroll } from '../src/modules/payroll/entities/payroll.entity';
 import { PayrollItem } from '../src/modules/payroll/entities/payroll-item.entity';
@@ -142,6 +143,7 @@ describe('attendance module', () => {
       domainEvents,
       attendance,
       settings,
+      new HrSettingsService(dataSource),
     );
   });
 
@@ -1127,6 +1129,8 @@ describe('attendance module', () => {
           employeeId: employee.id,
           basicSalary: 3000,
           totalSalary: 3000,
+          // أثر الحضور وحده (التأمينات في hr-governance.e2e)
+          insuranceEnrolled: false,
         });
       }
       await dataSource.getRepository(LeaveRequest).save({

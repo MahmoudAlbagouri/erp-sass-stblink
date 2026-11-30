@@ -6,6 +6,7 @@ import {
   JoinColumn,
   CreateDateColumn,
 } from 'typeorm';
+import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
 
@@ -39,6 +40,28 @@ export class Settlement {
 
   @Column({ type: 'text', nullable: true })
   notes?: string;
+
+  /** يُصرف مع مسير الرواتب، أو مباشرة في تاريخه (بقيده المحاسبي) */
+  @Column({
+    name: 'payout_method',
+    type: 'varchar',
+    length: 10,
+    default: PayoutMethod.PAYROLL,
+  })
+  payoutMethod!: PayoutMethod;
+
+  /** من أين دُفع الصرف المباشر: cash أو bank_transfer */
+  @Column({
+    name: 'payout_payment_method',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  payoutPaymentMethod?: string | null;
+
+  /** تاريخ الصرف المباشر (فارغ = تاريخ التسوية) */
+  @Column({ name: 'payout_date', type: 'date', nullable: true })
+  payoutDate?: string | null;
 
   // ✅ حقول الصرف الجديدة
   @Column({ name: 'is_disbursed', default: false })

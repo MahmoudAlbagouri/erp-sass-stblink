@@ -63,6 +63,13 @@ export class SendMessageDto extends PreviewMessageDto {
   @IsOptional()
   @IsBoolean()
   requiresAck?: boolean;
+
+  /** معرّفات مرفقات الرسالة (صور أو PDF من POST /files/message) */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5, { message: 'أقصى عدد للمرفقات 5' })
+  @IsUUID('4', { each: true, message: 'ملف مرفق غير صالح' })
+  attachmentFileIds?: string[];
 }
 
 export class SentMessagesQueryDto extends PaginationQueryDto {}

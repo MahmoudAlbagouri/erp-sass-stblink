@@ -19,6 +19,7 @@ const EARNINGS: [keyof PayrollItem, string][] = [
 ];
 
 const DEDUCTIONS: [keyof PayrollItem, string][] = [
+  ['insuranceDeduction', 'التأمينات الاجتماعية'],
   ['loanDeduction', 'قسط القرض'],
   ['advanceDeduction', 'سداد السلفة'],
   ['unpaidLeaveDeduction', 'إجازة بدون راتب'],
@@ -27,6 +28,7 @@ const DEDUCTIONS: [keyof PayrollItem, string][] = [
   ['otherDeductions', 'خصومات أخرى'],
   ['prepaidBonuses', 'مكافآت صُرفت مسبقاً'],
   ['prepaidSettlements', 'بدل إجازات صُرف مسبقاً'],
+  ['prepaidEos', 'نهاية خدمة صُرفت مسبقاً'],
   ['prepaidAllowances', 'بدلات صُرفت مسبقاً'],
 ];
 
@@ -90,6 +92,8 @@ export class MyPayslipsService {
       absenceDays: item.absenceDays,
       lateMinutes: item.lateMinutes,
       overtimeMinutes: item.overtimeMinutes,
+      insuranceBase: item.insuranceBase,
+      insuranceEmployer: item.insuranceEmployer,
       notes: item.notes ?? null,
     };
   }

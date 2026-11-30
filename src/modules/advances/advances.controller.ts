@@ -15,7 +15,7 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { AdvancesService } from './advances.service';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
-import { AdvanceStatus } from './entities/advance.entity';
+import { DecideRequestDto } from '../approvals/dto/approvals.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
@@ -73,7 +73,12 @@ export class AdvancesController {
   ) {
     if (!user.employeeId)
       throw new NotFoundException('حسابك غير مرتبط بملف موظف');
-    return this.advancesService.create(dto, user.employeeId, tenantId, user.id);
+    return this.advancesService.create(
+      dto,
+      user.employeeId,
+      { ...user, tenantId },
+      { self: true },
+    );
   }
 
   /** تسجيل سلفة لموظف (من الإدارة) */
@@ -87,7 +92,10 @@ export class AdvancesController {
     @Body() dto: CreateAdvanceDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.advancesService.create(dto, employeeId, tenantId, user.id);
+    return this.advancesService.create(dto, employeeId, {
+      ...user,
+      tenantId,
+    });
   }
 
   // ✅ مسار التصدير الجماعي للسلف
@@ -214,10 +222,10 @@ export class AdvancesController {
   @UseGuards(PermissionsGuard)
   updateStatus(
     @Param('id') id: string,
-    @Body('status') status: AdvanceStatus,
+    @Body() dto: DecideRequestDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.advancesService.updateStatus(id, status, tenantId, user.id);
+    return this.advancesService.updateStatus(id, dto, { ...user, tenantId });
   }
 }

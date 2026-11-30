@@ -17,7 +17,8 @@ import {
   type NotificationSeverity,
   type NotificationType,
 } from './notification-types';
-import { freshInboxItem } from './notification-view';
+import type { StoredFile } from '../files/entities/stored-file.entity';
+import { fileRef, freshInboxItem } from './notification-view';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** إشعارات النظام تُحذف بعد ستة أشهر؛ رسائل الإدارة تبقى */
@@ -43,6 +44,8 @@ export interface NotifyInput {
   dedupeKey?: string | null;
   senderId?: string | null;
   requiresAck?: boolean;
+  /** مرفقات الرسالة (ملفات الشركة، تُحقَّق ملكيتها قبل النداء) */
+  attachments?: StoredFile[];
   /** أيام الاحتفاظ (null = دائم). الافتراضي 180 */
   retentionDays?: number | null;
 }
@@ -112,6 +115,14 @@ export class NotifierService {
       const row = (insert.raw as { id: string; createdAt: Date }[])[0];
       if (!row) return null;
 
+      if (input.attachments?.length) {
+        await manager
+          .createQueryBuilder()
+          .relation(Notification, 'attachments')
+          .of(row.id)
+          .add(input.attachments.map((file) => file.id));
+      }
+
       for (let i = 0; i < userIds.length; i += INSERT_CHUNK) {
         await manager
           .createQueryBuilder()
@@ -153,6 +164,7 @@ export class NotifierService {
           senderId: input.senderId ?? null,
         },
         await this.senderName(input.senderId),
+        (input.attachments ?? []).map(fileRef),
       ),
     );
 

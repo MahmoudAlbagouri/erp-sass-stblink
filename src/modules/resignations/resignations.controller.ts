@@ -98,7 +98,10 @@ export class ResignationsController {
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.resignationsService.makeDecision(id, dto, tenantId, user.id);
+    return this.resignationsService.makeDecision(id, dto, {
+      ...user,
+      tenantId,
+    });
   }
 
   /** قائمة طلبات الاستقالة */

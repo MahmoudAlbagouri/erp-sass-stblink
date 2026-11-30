@@ -197,6 +197,21 @@ export function minutesBetween(from: Date, to: Date): number {
   return Math.round((to.getTime() - from.getTime()) / 60000);
 }
 
+/**
+ * كم تأخر عن بداية ورديته (بعد السماح)، ولو لم ينصرف بعد: يومه «بصمة واحدة» ولا
+ * يُقيَّم كاملاً إلا بانصرافه.
+ */
+export function arrivalLateMinutes(
+  checkIn: Date,
+  shift: Shift,
+  day: string,
+  zone: string,
+): number {
+  const { startMinutes, graceMinutes } = getShiftWindow(shift);
+  const raw = minutesBetween(dayOffsetInZone(day, startMinutes, zone), checkIn);
+  return raw > graceMinutes ? raw : 0;
+}
+
 /** التأخير والانصراف المبكر مقارنةً بموعدَي الوردية في ذلك اليوم */
 function againstShift(
   checkIn: Date,

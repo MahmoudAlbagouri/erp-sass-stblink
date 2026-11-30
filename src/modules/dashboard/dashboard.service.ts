@@ -4,6 +4,7 @@
 // يملك المستخدم صلاحية عرضه.
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import Decimal from 'decimal.js';
 import {
   DataSource,
   type ObjectLiteral,
@@ -12,6 +13,7 @@ import {
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import type { CurrentUserData } from '../../common/types/auth.types';
+import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import {
   dayKeyInZone,
   dayOffsetInZone,
@@ -244,8 +246,12 @@ export class DashboardService {
     query: DashboardQuery = {},
   ): Promise<DashboardOverview> {
     const tenantId = user.tenantId;
-    const period = await this.resolvePeriod(tenantId, query);
-    const allowed = await this.accessOf(user);
+    const [period, allowed, decimals] = await Promise.all([
+      this.resolvePeriod(tenantId, query),
+      this.accessOf(user),
+      moneyDecimalsOf(this.dataSource.manager, tenantId),
+    ]);
+    const money = moneyRounder(decimals);
 
     const branches = await this.branchesOf(tenantId);
     const branchId = query.branchId ?? null;
@@ -261,14 +267,21 @@ export class DashboardService {
 
     const [sales, purchasing, inventory, hr, attendance] = await Promise.all([
       allowed.sales
-        ? this.sales(tenantId, period, warehouseIds, branchIds, allowed.pos)
+        ? this.sales(
+            tenantId,
+            period,
+            warehouseIds,
+            branchIds,
+            allowed.pos,
+            money,
+          )
         : null,
       allowed.purchasing
-        ? this.purchasing(tenantId, period, warehouseIds)
+        ? this.purchasing(tenantId, period, warehouseIds, money)
         : null,
       allowed.inventory ? this.inventory(tenantId, warehouseIds) : null,
       allowed.employees
-        ? this.hr(tenantId, period, branchIds, allowed.payroll)
+        ? this.hr(tenantId, period, branchIds, allowed.payroll, money)
         : null,
       allowed.attendance ? this.attendanceToday(user, period, branchIds) : null,
     ]);
@@ -431,6 +444,7 @@ export class DashboardService {
     warehouseIds: string[] | null,
     branchIds: string[] | null,
     withPos: boolean,
+    money: Money,
   ): Promise<SalesOverview> {
     /** فواتير صادرة للشركة، مقيّدة بمخازن الفروع. `$2` = المخازن أو NULL */
     const issued = (alias = '') => {
@@ -470,34 +484,34 @@ export class DashboardService {
       // الفترتان معاً، مجمّعتين بتاريخ الفاتورة
       this.query<{
         day: string;
-        total: number;
+        total: Numeric;
         invoices: number;
-        subtotal: number;
-        profit: number;
+        subtotal: Numeric;
+        profit: Numeric;
       }>(
         `SELECT "invoiceDate"::text AS "day",
-                COALESCE(SUM("total"), 0)::float AS "total",
+                COALESCE(SUM("total"), 0) AS "total",
                 COUNT(*)::int AS "invoices",
-                COALESCE(SUM("subtotal"), 0)::float AS "subtotal",
-                COALESCE(SUM("subtotal" - "costTotal"), 0)::float AS "profit"
+                COALESCE(SUM("subtotal"), 0) AS "subtotal",
+                COALESCE(SUM("subtotal" - "costTotal"), 0) AS "profit"
            FROM sales_invoices
           WHERE ${issued()} AND "invoiceDate" BETWEEN $3 AND $4
           GROUP BY 1`,
         [...scope, period.previousFrom, period.to],
       ),
       // ساعة البيع الفعلية بتوقيت الشركة (لتاريخ الفاتورة لا ساعة)
-      this.query<{ hour: number; total: number; invoices: number }>(
+      this.query<{ hour: number; total: Numeric; invoices: number }>(
         `SELECT EXTRACT(HOUR FROM "issuedAt" AT TIME ZONE $5)::int AS "hour",
-                SUM("total")::float AS "total",
+                SUM("total") AS "total",
                 COUNT(*)::int AS "invoices"
            FROM sales_invoices
           WHERE ${issued()} AND "issuedAt" >= $3 AND "issuedAt" < $4
           GROUP BY 1`,
         [...atMoment, period.zone],
       ),
-      this.query<NamedAmount>(
+      this.query<NamedRow>(
         `SELECT COALESCE(category."name", 'بلا تصنيف') AS "name",
-                SUM(line."total")::float AS "total"
+                SUM(line."total") AS "total"
            FROM sales_invoice_lines line
            JOIN sales_invoices invoice ON invoice."id" = line."invoiceId"
            LEFT JOIN products product ON product."id" = line."productId"
@@ -508,28 +522,28 @@ export class DashboardService {
           ORDER BY 2 DESC`,
         inPeriod,
       ),
-      this.query<{ total: number }>(
-        `SELECT COALESCE(SUM("total"), 0)::float AS "total"
+      this.query<{ total: Numeric }>(
+        `SELECT COALESCE(SUM("total"), 0) AS "total"
            FROM sales_returns
           WHERE ${issued()} AND "returnDate" BETWEEN $3 AND $4`,
         inPeriod,
       ),
       receivablesBasis === 'balances'
-        ? this.query<{ amount: number }>(
-            `SELECT COALESCE(SUM(GREATEST("owed", 0)), 0)::float AS "amount"
+        ? this.query<{ amount: Numeric }>(
+            `SELECT COALESCE(SUM(GREATEST("owed", 0)), 0) AS "amount"
                FROM (${owedByCustomer}) owing`,
             [tenantId],
           )
-        : this.query<{ amount: number }>(
-            `SELECT COALESCE(SUM(GREATEST("total" - "returnedAmount" - "paidAmount", 0)), 0)::float AS "amount"
+        : this.query<{ amount: Numeric }>(
+            `SELECT COALESCE(SUM(GREATEST("total" - "returnedAmount" - "paidAmount", 0)), 0) AS "amount"
                FROM sales_invoices
               WHERE ${issued()}`,
             scope,
           ),
       // سند القبض يحمل فرعه (فرع فاتورته، أو المختار لدفعة على الحساب)
-      this.query<{ method: string; amount: number }>(
+      this.query<{ method: string; amount: Numeric }>(
         `SELECT payment."method"::text AS "method",
-                SUM(payment."amount")::float AS "amount"
+                SUM(payment."amount") AS "amount"
            FROM customer_payments payment
           WHERE payment."tenantId" = $1 AND payment."direction" = 'in'
             AND payment."status" = 'posted' AND payment."deletedAt" IS NULL
@@ -539,10 +553,10 @@ export class DashboardService {
           ORDER BY 2 DESC`,
         [tenantId, branchIds, period.from, period.to],
       ),
-      this.query<{ name: string; quantity: number; total: number }>(
+      this.query<{ name: string; quantity: Numeric; total: Numeric }>(
         `SELECT MAX(line."productName") AS "name",
-                SUM(line."baseQuantity")::float AS "quantity",
-                SUM(line."total")::float AS "total"
+                SUM(line."baseQuantity") AS "quantity",
+                SUM(line."total") AS "total"
            FROM sales_invoice_lines line
            JOIN sales_invoices invoice ON invoice."id" = line."invoiceId"
           WHERE ${issued('invoice')}
@@ -552,9 +566,9 @@ export class DashboardService {
           LIMIT ${TOP_PRODUCTS}`,
         inPeriod,
       ),
-      this.query<NamedAmount & { invoices: number }>(
+      this.query<NamedRow & { invoices: number }>(
         `SELECT customer."name" AS "name",
-                SUM(invoice."total")::float AS "total",
+                SUM(invoice."total") AS "total",
                 COUNT(*)::int AS "invoices"
            FROM sales_invoices invoice
            JOIN customers customer ON customer."id" = invoice."customerId"
@@ -566,17 +580,17 @@ export class DashboardService {
         inPeriod,
       ),
       receivablesBasis === 'balances'
-        ? this.query<NamedAmount>(
-            `SELECT "name", "owed"::float AS "total"
+        ? this.query<NamedRow>(
+            `SELECT "name", "owed" AS "total"
                FROM (${owedByCustomer}) owing
               WHERE "owed" > 0
               ORDER BY "owed" DESC, "name" ASC
               LIMIT ${TOP_LIST}`,
             [tenantId],
           )
-        : this.query<NamedAmount>(
+        : this.query<NamedRow>(
             `SELECT customer."name" AS "name",
-                    SUM(GREATEST(invoice."total" - invoice."returnedAmount" - invoice."paidAmount", 0))::float AS "total"
+                    SUM(GREATEST(invoice."total" - invoice."returnedAmount" - invoice."paidAmount", 0)) AS "total"
                FROM sales_invoices invoice
                JOIN customers customer ON customer."id" = invoice."customerId"
               WHERE ${issued('invoice')}
@@ -590,14 +604,14 @@ export class DashboardService {
       this.query<{
         id: string;
         name: string;
-        total: number;
+        total: Numeric;
         invoices: number;
-        profit: number;
+        profit: Numeric;
       }>(
         `SELECT branch."id" AS "id", branch."name" AS "name",
-                COALESCE(SUM(invoice."total"), 0)::float AS "total",
+                COALESCE(SUM(invoice."total"), 0) AS "total",
                 COUNT(invoice."id")::int AS "invoices",
-                COALESCE(SUM(invoice."subtotal" - invoice."costTotal"), 0)::float AS "profit"
+                COALESCE(SUM(invoice."subtotal" - invoice."costTotal"), 0) AS "profit"
            FROM branches branch
            LEFT JOIN warehouses warehouse
                   ON warehouse."branchId" = branch."id"
@@ -613,9 +627,9 @@ export class DashboardService {
         [tenantId, period.from, period.to, scopedBranchIds()],
       ),
       withPos
-        ? this.query<NamedAmount & { invoices: number }>(
+        ? this.query<NamedRow & { invoices: number }>(
             `SELECT COALESCE(NULLIF(shift."cashierName", ''), 'بلا اسم') AS "name",
-                    SUM(invoice."total")::float AS "total",
+                    SUM(invoice."total") AS "total",
                     COUNT(*)::int AS "invoices"
                FROM sales_invoices invoice
                JOIN pos_shifts shift ON shift."id" = invoice."shiftId"
@@ -632,13 +646,13 @@ export class DashboardService {
         number: string | null;
         issuedAt: Date;
         customer: string | null;
-        total: number;
-        remaining: number;
+        total: Numeric;
+        remaining: Numeric;
       }>(
         `SELECT invoice."id" AS "id", invoice."number" AS "number",
                 invoice."issuedAt" AS "issuedAt", customer."name" AS "customer",
-                invoice."total"::float AS "total",
-                GREATEST(invoice."total" - invoice."returnedAmount" - invoice."paidAmount", 0)::float AS "remaining"
+                invoice."total" AS "total",
+                GREATEST(invoice."total" - invoice."returnedAmount" - invoice."paidAmount", 0) AS "remaining"
            FROM sales_invoices invoice
            LEFT JOIN customers customer ON customer."id" = invoice."customerId"
           WHERE ${issued('invoice')}
@@ -658,17 +672,21 @@ export class DashboardService {
     ]);
 
     const rows = new Map(byDay.map((row) => [row.day, row]));
+    /** مجموع أيام فترة — بـ Decimal: جمع الفاصلة العائمة يراكم الكسور */
     const sumOf = (from: string, to: string) => {
-      const totals = { total: 0, invoices: 0, subtotal: 0, profit: 0 };
+      let total = new Decimal(0);
+      let subtotal = new Decimal(0);
+      let profit = new Decimal(0);
+      let invoices = 0;
       for (const row of byDay) {
         // صيغة YYYY-MM-DD تُقارن نصياً كما تُقارن زمنياً
         if (row.day < from || row.day > to) continue;
-        totals.total += row.total;
-        totals.invoices += row.invoices;
-        totals.subtotal += row.subtotal;
-        totals.profit += row.profit;
+        total = total.plus(row.total);
+        subtotal = subtotal.plus(row.subtotal);
+        profit = profit.plus(row.profit);
+        invoices += row.invoices;
       }
-      return totals;
+      return { total, invoices, subtotal, profit };
     };
     const current = sumOf(period.from, period.to);
     const previous = sumOf(period.previousFrom, period.previousTo);
@@ -679,43 +697,45 @@ export class DashboardService {
       );
     const hours = new Map(byHour.map((row) => [row.hour, row]));
 
+    const named = namedWith(money);
+
     return {
-      total: round(current.total),
-      previousTotal: round(previous.total),
+      total: money(current.total),
+      previousTotal: money(previous.total),
       invoices: current.invoices,
       previousInvoices: previous.invoices,
-      subtotal: round(current.subtotal),
-      grossProfit: round(current.profit),
-      previousGrossProfit: round(previous.profit),
-      returnsTotal: round(returns[0]?.total ?? 0),
-      receivables: round(receivables[0]?.amount ?? 0),
+      subtotal: money(current.subtotal),
+      grossProfit: money(current.profit),
+      previousGrossProfit: money(previous.profit),
+      returnsTotal: money(returns[0]?.total),
+      receivables: money(receivables[0]?.amount),
       receivablesBasis,
       daily: Array.from({ length: period.days }, (_, index) => {
         const date = dayAt(period.from, index);
         const row = rows.get(date);
         return {
           date,
-          total: round(row?.total ?? 0),
+          total: money(row?.total),
           invoices: row?.invoices ?? 0,
         };
       }),
       previousDaily: Array.from({ length: period.days }, (_, index) =>
-        round(rows.get(dayAt(period.previousFrom, index))?.total ?? 0),
+        money(rows.get(dayAt(period.previousFrom, index))?.total),
       ),
       byHour: Array.from({ length: 24 }, (_, hour) => ({
         hour,
-        total: round(hours.get(hour)?.total ?? 0),
+        total: money(hours.get(hour)?.total),
         invoices: hours.get(hour)?.invoices ?? 0,
       })),
       byCategory: byCategory.map(named),
       paymentMethods: methods.map((m) => ({
         method: m.method,
-        amount: round(m.amount),
+        amount: money(m.amount),
       })),
       topProducts: products.map((p) => ({
         name: p.name,
-        quantity: round(p.quantity),
-        total: round(p.total),
+        quantity: quantity(p.quantity),
+        total: money(p.total),
       })),
       topCustomers: customers.map((c) => ({
         ...named(c),
@@ -725,9 +745,9 @@ export class DashboardService {
       branches: branches.map((b) => ({
         id: b.id,
         name: b.name,
-        total: round(b.total),
+        total: money(b.total),
         invoices: b.invoices,
-        grossProfit: round(b.profit),
+        grossProfit: money(b.profit),
       })),
       cashiers: cashiers
         ? cashiers.map((c) => ({ ...named(c), invoices: c.invoices }))
@@ -737,8 +757,8 @@ export class DashboardService {
         number: invoice.number,
         issuedAt: new Date(invoice.issuedAt).toISOString(),
         customer: invoice.customer,
-        total: round(invoice.total),
-        remaining: round(invoice.remaining),
+        total: money(invoice.total),
+        remaining: money(invoice.remaining),
       })),
       openShifts: shifts ? (shifts[0]?.count ?? 0) : null,
     };
@@ -750,6 +770,7 @@ export class DashboardService {
     tenantId: string,
     period: Period,
     warehouseIds: string[] | null,
+    money: Money,
   ): Promise<PurchasingOverview> {
     const posted = (alias = '') => {
       const col = (name: string) =>
@@ -760,8 +781,8 @@ export class DashboardService {
     };
     const scope = [tenantId, warehouseIds];
     const totalsBetween = (from: string, to: string) =>
-      this.query<{ total: number; invoices: number }>(
-        `SELECT COALESCE(SUM("total"), 0)::float AS "total", COUNT(*)::int AS "invoices"
+      this.query<{ total: Numeric; invoices: number }>(
+        `SELECT COALESCE(SUM("total"), 0) AS "total", COUNT(*)::int AS "invoices"
            FROM purchase_invoices
           WHERE ${posted()} AND "invoiceDate" BETWEEN $3 AND $4`,
         [...scope, from, to],
@@ -770,14 +791,14 @@ export class DashboardService {
     const [current, previous, payables, suppliers] = await Promise.all([
       totalsBetween(period.from, period.to),
       totalsBetween(period.previousFrom, period.previousTo),
-      this.query<{ amount: number }>(
-        `SELECT COALESCE(SUM(GREATEST("total" - "returnedAmount" - "paidAmount", 0)), 0)::float AS "amount"
+      this.query<{ amount: Numeric }>(
+        `SELECT COALESCE(SUM(GREATEST("total" - "returnedAmount" - "paidAmount", 0)), 0) AS "amount"
            FROM purchase_invoices
           WHERE ${posted()}`,
         scope,
       ),
-      this.query<NamedAmount>(
-        `SELECT supplier."name" AS "name", SUM(invoice."total")::float AS "total"
+      this.query<NamedRow>(
+        `SELECT supplier."name" AS "name", SUM(invoice."total") AS "total"
            FROM purchase_invoices invoice
            JOIN suppliers supplier ON supplier."id" = invoice."supplierId"
           WHERE ${posted('invoice')} AND invoice."invoiceDate" BETWEEN $3 AND $4
@@ -789,11 +810,11 @@ export class DashboardService {
     ]);
 
     return {
-      total: round(current[0]?.total ?? 0),
-      previousTotal: round(previous[0]?.total ?? 0),
+      total: money(current[0]?.total),
+      previousTotal: money(previous[0]?.total),
       invoices: current[0]?.invoices ?? 0,
-      payables: round(payables[0]?.amount ?? 0),
-      topSuppliers: suppliers.map(named),
+      payables: money(payables[0]?.amount),
+      topSuppliers: suppliers.map(namedWith(money)),
     };
   }
 
@@ -806,12 +827,12 @@ export class DashboardService {
       this.query<{
         product: string;
         warehouse: string;
-        quantity: number;
-        minQuantity: number;
+        quantity: Numeric;
+        minQuantity: Numeric;
       }>(
         `SELECT product."name" AS "product", warehouse."name" AS "warehouse",
-                level."quantity"::float AS "quantity",
-                level."minQuantity"::float AS "minQuantity"
+                level."quantity" AS "quantity",
+                level."minQuantity" AS "minQuantity"
            FROM stock_levels level
            JOIN products product ON product."id" = level."productId" AND product."deletedAt" IS NULL
            JOIN warehouses warehouse ON warehouse."id" = level."warehouseId" AND warehouse."deletedAt" IS NULL
@@ -833,8 +854,8 @@ export class DashboardService {
       lowStock: lowStock.map((row) => ({
         product: row.product,
         warehouse: row.warehouse,
-        quantity: round(row.quantity),
-        minQuantity: round(row.minQuantity),
+        quantity: quantity(row.quantity),
+        minQuantity: quantity(row.minQuantity),
       })),
     };
   }
@@ -846,6 +867,7 @@ export class DashboardService {
     period: Period,
     branchIds: string[] | null,
     withPayroll: boolean,
+    money: Money,
   ): Promise<HrOverview> {
     const manager = this.dataSource.manager;
     /** طلبات معلّقة لموظفي الفروع. `employeeColumn`: عمود الموظف في الجدول */
@@ -992,7 +1014,8 @@ export class DashboardService {
             .map((p) => ({
               year: p.year,
               month: p.month,
-              total: round(Number(p.totalNetSalary)),
+              // العمود decimal يصل نصاً رغم نوعه في الكيان
+              total: money(p.totalNetSalary),
               paid: p.isDisbursed,
             }))
             .reverse()
@@ -1035,11 +1058,34 @@ export class DashboardService {
   }
 }
 
-/** ضجيج الفاصلة العائمة بعد الجمع (المبالغ مخزّنة بثلاث خانات على الأكثر) */
-function round(value: number): number {
-  return Math.round(value * 1000) / 1000;
+/** خانات أعمدة الكميات (كـ `SCALE` في `StockService`) */
+const QUANTITY_DECIMALS = 4;
+
+/**
+ * NUMERIC كما يصل من PostgreSQL: نصاً دقيقاً. لا `::float` في الاستعلامات —
+ * يُحوَّل لرقم مرة واحدة عند بناء الرد، بعد التقريب بـ Decimal.
+ */
+type Numeric = string;
+
+interface NamedRow {
+  name: string;
+  total: Numeric;
 }
 
-function named(row: NamedAmount): NamedAmount {
-  return { name: row.name, total: round(row.total) };
+/** مبلغ مقرَّب لخانات عملة الشركة؛ غائب (لا صفوف) = صفر */
+type Money = (value: Decimal.Value | null | undefined) => number;
+
+function moneyRounder(decimals: number): Money {
+  return (value) => roundMoney(value ?? 0, decimals);
+}
+
+function quantity(value: Decimal.Value | null | undefined): number {
+  return new Decimal(value ?? 0).toDecimalPlaces(QUANTITY_DECIMALS).toNumber();
+}
+
+function namedWith(money: Money) {
+  return (row: NamedRow): NamedAmount => ({
+    name: row.name,
+    total: money(row.total),
+  });
 }

@@ -17,6 +17,7 @@ import {
   employeeDetail,
   NotificationLookupService,
 } from '../notification-lookup.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 
 const EVENT = { async: true } as const;
@@ -45,7 +46,7 @@ export class EmployeesListener {
         ...(by ? [{ label: 'سجّله', value: by }] : []),
       ],
       entity: { type: 'employee', id: employee.id },
-      link: `/dashboard/employees/${employee.id}`,
+      link: NotificationLink.employee(employee.id),
       to: Audience.can(PERMS.EMPLOYEE_ONBOARD.name, employee.branchId),
       exclude: [e.actorUserId, e.userId],
       dedupeKey: `employee_onboarded:${employee.id}`,
@@ -64,6 +65,46 @@ export class EmployeesListener {
         link: '/dashboard/profile',
         to: Audience.users(e.userId),
         dedupeKey: `welcome:${e.userId}`,
+      });
+    }
+  }
+
+  /** تغيّر مدير موظف في الهيكل: يعرف هو ومديره الجديد */
+  @OnEvent('employee.manager_changed', EVENT)
+  async onManagerChanged(
+    e: DomainEventMap['employee.manager_changed'],
+  ): Promise<void> {
+    const [employee, boss] = await Promise.all([
+      this.lookup.employee(e.tenantId, e.employeeId),
+      e.managerId ? this.lookup.employee(e.tenantId, e.managerId) : null,
+    ]);
+    if (!employee) return;
+    const details: NotificationDetail[] = [
+      employeeDetail(employee),
+      { label: 'المدير المباشر', value: boss?.fullName ?? 'بلا مدير مباشر' },
+    ];
+    const base = {
+      tenantId: e.tenantId,
+      type: 'org_change' as const,
+      details,
+      entity: { type: 'employee', id: employee.id },
+      link: NotificationLink.orgChart(employee.id),
+      exclude: [e.actorUserId],
+    };
+    await this.notifier.notifySafe({
+      ...base,
+      title: boss
+        ? `مديرك المباشر الآن ${boss.fullName}`
+        : 'تغيّر موقعك في الهيكل التنظيمي',
+      body: 'طلباتك القادمة تصل إليه أولاً',
+      to: Audience.employee(employee.id),
+    });
+    if (boss) {
+      await this.notifier.notifySafe({
+        ...base,
+        title: `${employee.fullName} انضم لفريقك`,
+        body: 'طلباته تصلك للموافقة، وتنبيهات حضوره',
+        to: Audience.employee(boss.id),
       });
     }
   }
@@ -94,7 +135,7 @@ export class EmployeesListener {
       body: `عقدك ممتد الآن حتى ${dayText(e.endDate)}`,
       details,
       entity: { type: 'contract', id: e.contractId },
-      link: '/dashboard/profile',
+      link: NotificationLink.profile('contract'),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `contract_renewed:${e.contractId}:${dayKey(e.endDate)}`,
@@ -144,7 +185,7 @@ export class EmployeesListener {
           : `«${label}» بتاريخ ${when}${e.leaveReason ? ` — السبب: ${e.leaveReason}` : ''}`,
       details,
       entity: { type: 'attendance_log', id: e.logId },
-      link: '/dashboard/profile',
+      link: NotificationLink.profile('attendance'),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
     });

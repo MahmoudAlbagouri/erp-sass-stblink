@@ -9,6 +9,7 @@ import type { NotificationDetail } from '../entities/notification.entity';
 import { Audience } from '../notification-audience.service';
 import { NotificationLookupService } from '../notification-lookup.service';
 import type { NotificationType } from '../notification-types';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 import { AlertStatesService } from './alert-states.service';
 import { type NotificationScanner, scanAllTenants } from './scanner.util';
@@ -73,6 +74,7 @@ export class InvoicesDueScanner implements NotificationScanner {
           : `${n} فواتير عملاء تجاوزت تاريخ استحقاقها`,
       body: 'مبالغ لم تُحصَّل بعد موعدها — تابع التحصيل',
       link: '/dashboard/sales',
+      open: NotificationLink.salesInvoice,
     });
 
     const supplierDue = await this.dataSource.query<DueInvoice[]>(
@@ -96,6 +98,7 @@ export class InvoicesDueScanner implements NotificationScanner {
           : `${n} فواتير موردين تستحق السداد`,
       body: `مستحقة خلال ${SUPPLIER_DAYS_AHEAD} أيام أو فات موعدها`,
       link: '/dashboard/purchasing',
+      open: NotificationLink.purchaseInvoice,
     });
   }
 
@@ -108,6 +111,8 @@ export class InvoicesDueScanner implements NotificationScanner {
       title: (count: number) => string;
       body: string;
       link: string;
+      /** فاتورة واحدة: تُفتح هي نفسها */
+      open: (id: string) => string;
     },
   ): Promise<void> {
     const prefix = `${type}:`;
@@ -147,7 +152,7 @@ export class InvoicesDueScanner implements NotificationScanner {
         title: copy.title(items.length),
         body: copy.body,
         details,
-        link: copy.link,
+        link: items.length === 1 ? copy.open(items[0].id) : copy.link,
         to: Audience.can(copy.permission, branch || null),
       });
       if (!result) await this.alerts.release(keys);

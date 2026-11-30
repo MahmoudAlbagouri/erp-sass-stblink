@@ -194,7 +194,9 @@ describe('Notifications (e2e)', () => {
       type: 'resignation_request',
       group: 'requests',
       severity: 'warning',
-      link: '/dashboard/resignations',
+      link: expect.stringContaining(
+        '/dashboard/requests?open=resignation:',
+      ) as string,
     });
     expect(list.data[0].details).toEqual(
       expect.arrayContaining([{ label: 'السبب', value: 'فرصة أخرى' }]),

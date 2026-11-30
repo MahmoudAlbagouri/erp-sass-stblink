@@ -5,6 +5,7 @@ import {
   PERMISSIONS_KEY,
   PermissionMetadata,
 } from '../../common/decorators/permissions.decorator';
+import { SERVICE_PERMISSIONS } from '../../common/constants/permissions';
 import { PermissionCoreService } from './permission-core.service';
 import { PermissionScope } from './entities/permission.entity';
 import { SYSTEM_PERMISSION_PREFIX } from './utils/permission-scope.util';
@@ -18,6 +19,15 @@ export class PermissionDiscoveryService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    for (const { name, labelAr } of SERVICE_PERMISSIONS) {
+      await this.permissionCoreService.findOrCreate(
+        name,
+        labelAr,
+        PermissionScope.TENANT,
+        null,
+      );
+    }
+
     const controllers = this.discoveryService.getControllers();
 
     for (const controller of controllers) {

@@ -12,6 +12,7 @@ import { NotificationsService } from '../src/modules/notifications/notifications
 import { NotifierService } from '../src/modules/notifications/notifier.service';
 import { AccountingErrorsScanner } from '../src/modules/notifications/scanners/accounting-errors.scanner';
 import { AlertStatesService } from '../src/modules/notifications/scanners/alert-states.service';
+import { AttendanceLateScanner } from '../src/modules/notifications/scanners/attendance-late.scanner';
 import { AttendanceDevicesScanner } from '../src/modules/notifications/scanners/attendance-devices.scanner';
 import { HrExpiryScanner } from '../src/modules/notifications/scanners/hr-expiry.scanner';
 import { InvoicesDueScanner } from '../src/modules/notifications/scanners/invoices-due.scanner';
@@ -162,6 +163,11 @@ describe('Notifications (integration)', () => {
       devices,
       new AccountingErrorsScanner(dataSource, notifier, alerts),
       new InvoicesDueScanner(dataSource, notifier, lookup, alerts),
+      // تأخر الموظفين: يُختبر في hr-governance.e2e
+      {
+        label: 'تنبيهات تأخر الموظفين',
+        scanTenant: () => Promise.resolve(),
+      } as unknown as AttendanceLateScanner,
     );
   });
 
@@ -406,7 +412,7 @@ describe('Notifications (integration)', () => {
   it('runs every periodic check against the real schema without errors', async () => {
     const result = await checks.runForTenant(tenantId);
     expect(result.failed).toEqual([]);
-    expect(result.ran).toHaveLength(6);
+    expect(result.ran).toHaveLength(7);
   });
 
   it('words stages and remaining days naturally', () => {

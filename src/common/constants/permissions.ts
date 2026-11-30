@@ -163,6 +163,23 @@ export const PERMS = {
     labelAr: 'تصدير تقرير الموظفين',
   },
 
+  // ─── Org chart (الهيكل التنظيمي) ─────────────────────
+  ORG_CHART_VIEW: {
+    name: 'view_org_chart',
+    labelAr: 'عرض الهيكل التنظيمي',
+  },
+  ORG_CHART_MANAGE: {
+    name: 'manage_org_chart',
+    labelAr: 'تعديل الهيكل التنظيمي (المدير المباشر ورؤساء الأقسام)',
+  },
+
+  // ─── HR settings (إعدادات الموارد البشرية) ───────────
+  HR_SETTINGS_MANAGE: {
+    name: 'manage_hr_settings',
+    labelAr:
+      'إعدادات الموارد البشرية: التأمينات ونسبة الخصم ومهلة الطلبات ودورة الاعتماد',
+  },
+
   // ─── Leaves (الإجازات) ──────────────────────────────
   LEAVE_REQUEST_SELF: {
     name: 'request_leave_self',
@@ -186,6 +203,10 @@ export const PERMS = {
   LOAN_CREATE_ADMIN: {
     name: 'create_loan_admin',
     labelAr: 'إنشاء قرض (إداري)',
+  },
+  LOAN_EXCEED_EOS: {
+    name: 'exceed_loan_eos_limit',
+    labelAr: 'تجاوز سقف القرض (مكافأة نهاية الخدمة المستحقة)',
   },
 
   // ─── Permissions Management (إدارة الصلاحيات) ──────
@@ -552,9 +573,23 @@ export const PERMS = {
     labelAr: 'تفعيل المحاسبة وقفل الفترات وإقفال السنة وحسابات طرق الدفع',
   },
 
+  // ─── التدقيق ────────────────────────────────────────
+  AUDIT_VIEW: {
+    name: 'view_audit_log',
+    labelAr: 'عرض سجل التدقيق (من فعل ماذا ومتى)',
+  },
+
   // ── System (system admins only) ─────────────────────
   SYSTEM_STATS: {
     name: 'system:view_platform_stats',
     labelAr: 'عرض إحصائيات النظام',
   },
 } as const satisfies Record<string, PermissionMetadata>;
+
+/**
+ * صلاحيات لا يحملها مسار بعينه: تتحقق منها الخدمة داخل عملها (تجاوز حد). تُسجَّل
+ * مع المكتشفة من المسارات فتظهر في شاشة الأدوار.
+ */
+export const SERVICE_PERMISSIONS: PermissionMetadata[] = [
+  PERMS.LOAN_EXCEED_EOS,
+];

@@ -6,6 +6,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseUUIDPipe,
   Delete,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +21,11 @@ import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // �
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator'; // ✅ استيراد ديكوراتور الميزة
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
+import { DisburseDto } from '../../common/dto/disburse.dto';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 
@@ -34,8 +40,38 @@ export class EOSController {
   @Permissions(PERMS.EOS_CREATE)
   @RequiresFeature(FEATURES.SETTLEMENTS_MODULE) // ✅ التحقق من توفر موديول التسويات
   @UseGuards(PermissionsGuard)
-  create(@Body() dto: CreateEOSDto, @CurrentTenantId() tenantId: string) {
-    return this.eosService.create(dto, tenantId);
+  create(
+    @Body() dto: CreateEOSDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.eosService.create(dto, tenantId, user.id);
+  }
+
+  /** مكافأة نهاية خدمة موظف لو انتهت خدمته اليوم (تقدير بلا حفظ) */
+  @Get('estimate/:employeeId')
+  @Permissions(PERMS.EOS_VIEW)
+  @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
+  @UseGuards(PermissionsGuard)
+  estimate(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.eosService.estimate(tenantId, employeeId);
+  }
+
+  /** صرف مكافأة نهاية خدمة مباشرة خارج المسير بقيدها */
+  @Patch(':id/disburse')
+  @Permissions(PERMS.EOS_UPDATE)
+  @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
+  @UseGuards(PermissionsGuard)
+  disburse(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DisburseDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.eosService.disburse(id, tenantId, user.id, dto?.paymentMethod);
   }
 
   /** قائمة تسويات نهاية الخدمة */
@@ -65,8 +101,9 @@ export class EOSController {
     @Param('id') id: string,
     @Body() dto: UpdateEOSDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.eosService.update(id, dto, tenantId);
+    return this.eosService.update(id, dto, tenantId, user.id);
   }
 
   /** حذف تسوية نهاية خدمة */

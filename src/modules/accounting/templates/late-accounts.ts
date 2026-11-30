@@ -22,7 +22,7 @@ export async function ensureLateSystemAccounts(
   const template = buildChartTemplate(tenant?.country ?? null);
   const accounts = await manager.find(Account, {
     where: { tenantId },
-    select: ['id', 'code', 'type', 'isGroup'],
+    select: ['id', 'code', 'name', 'type', 'isGroup', 'systemKey', 'deletedAt'],
     withDeleted: true,
   });
   const byCode = new Map(accounts.map((a) => [a.code, a]));
@@ -32,6 +32,22 @@ export async function ensureLateSystemAccounts(
     const spec = template.find((t) => t.systemKey === key);
     const parent = spec?.parentCode ? byCode.get(spec.parentCode) : undefined;
     if (!spec || !parent) continue;
+
+    // حساب القالب نفسه موجود بلا مفتاح (كان عادياً فصار يُرحَّل إليه): يُتبنّى
+    // بما عليه من حركات بدل إنشاء مكرر بجانبه
+    const same = byCode.get(spec.code);
+    if (
+      same &&
+      !same.systemKey &&
+      !same.isGroup &&
+      !same.deletedAt &&
+      same.name === spec.name
+    ) {
+      await manager.update(Account, { id: same.id }, { systemKey: key });
+      same.systemKey = key;
+      created.set(key, same.id);
+      continue;
+    }
 
     let code = spec.code;
     if (byCode.has(code)) {

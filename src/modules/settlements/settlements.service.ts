@@ -25,6 +25,8 @@ import { DateUtils } from '../../common/utils/date.utils';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 import { DomainEvents } from '../../common/events/domain-events';
+import { PayoutMethod } from '../../common/enums/payout.enums';
+import { directPayoutAt } from '../../common/utils/payout.util';
 
 export interface SettlementPreview {
   employeeId: string;
@@ -128,6 +130,7 @@ export class SettlementsService {
   async confirmSettlement(
     dto: ConfirmSettlementDto,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<Settlement> {
     const settlementDate = new Date(dto.settlementDate);
     const settlementYear = settlementDate.getFullYear();
@@ -150,6 +153,7 @@ export class SettlementsService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
+    let settled: Settlement;
     try {
       let balance = await queryRunner.manager.findOne(LeaveBalance, {
         where: { employeeId: dto.employeeId, tenantId, year: settlementYear },
@@ -228,6 +232,9 @@ export class SettlementsService {
             : `تسوية جزئية (${roundedDays} يوم)`),
         // ✅ الصرف يكون افتراضياً غير مفعل عند الإنشاء
         isDisbursed: false,
+        payoutMethod: dto.payoutMethod ?? PayoutMethod.PAYROLL,
+        payoutPaymentMethod: dto.payoutPaymentMethod ?? null,
+        payoutDate: dto.payoutDate?.slice(0, 10) ?? null,
       });
       const saved = await queryRunner.manager.save(Settlement, settlement);
 
@@ -254,13 +261,58 @@ export class SettlementsService {
         days: roundedDays,
         amount: Number(totalAmount),
       });
-      return saved;
+      settled = saved;
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;
     } finally {
       await queryRunner.release();
     }
+    return this.payIfDue(settled, actorUserId ?? null);
+  }
+
+  /** صرف مباشر حان تاريخه يُصرف فوراً؛ والمستقبلي تصرفه المهمة الدورية في يومه */
+  private async payIfDue(
+    settlement: Settlement,
+    actorUserId: string | null,
+  ): Promise<Settlement> {
+    if (
+      settlement.payoutMethod !== PayoutMethod.DIRECT ||
+      settlement.isDisbursed
+    ) {
+      return settlement;
+    }
+    const at = await directPayoutAt(
+      this.repo.manager,
+      settlement.tenantId,
+      settlement.payoutDate ?? settlement.settlementDate,
+    );
+    return at ? this.markPaid(settlement, actorUserId, at) : settlement;
+  }
+
+  private async markPaid(
+    settlement: Settlement,
+    actorUserId: string | null,
+    at: Date,
+  ): Promise<Settlement> {
+    settlement.isDisbursed = true;
+    settlement.disbursedById = actorUserId ?? undefined;
+    settlement.disbursedAt = at;
+    const saved = await this.repo.save(settlement);
+    this.events.emit('settlement.disbursed', {
+      tenantId: saved.tenantId,
+      actorUserId,
+      settlementId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.totalAmount),
+    });
+    return saved;
+  }
+
+  /** ما حان تاريخ صرفه المباشر (المهمة الدورية) */
+  async payDue(id: string): Promise<void> {
+    const settlement = await this.repo.findOneBy({ id });
+    if (settlement) await this.payIfDue(settlement, null);
   }
 
   // ✅ دالة جديدة لتأكيد الصرف
@@ -268,6 +320,7 @@ export class SettlementsService {
     settlementId: string,
     tenantId: string,
     user: CurrentUserData,
+    paymentMethod?: string,
   ): Promise<Settlement> {
     const settlement = await this.repo.findOne({
       where: { id: settlementId, tenantId },
@@ -280,31 +333,23 @@ export class SettlementsService {
 
     // ✅ منع الصرف الاستثنائي لتسوية سبق ودخلت ضمن مسير رواتب تم صرفه
     // بالفعل — عندها تكون قد صُرفت ماليًا مسبقاً عبر المسير نفسه
-    const alreadyPaid = await isPaidViaDisbursedPayroll(
-      this.dataSource,
-      settlement.employeeId,
-      tenantId,
-      new Date(settlement.settlementDate),
-    );
+    const alreadyPaid =
+      settlement.payoutMethod === PayoutMethod.PAYROLL &&
+      (await isPaidViaDisbursedPayroll(
+        this.dataSource,
+        settlement.employeeId,
+        tenantId,
+        new Date(settlement.settlementDate),
+        settlement.createdAt,
+      ));
     if (alreadyPaid) {
       throw new BadRequestException(
         'تم صرف هذا المبلغ بالفعل ضمن مسير رواتب مصروف لنفس الشهر — لا يمكن تسجيله كصرف استثنائي مباشر',
       );
     }
 
-    settlement.isDisbursed = true;
-    settlement.disbursedById = user.id; // ← كان user.userId
-    settlement.disbursedAt = new Date();
-
-    const saved = await this.repo.save(settlement);
-    this.events.emit('settlement.disbursed', {
-      tenantId,
-      actorUserId: user.id,
-      settlementId: saved.id,
-      employeeId: saved.employeeId,
-      amount: Number(saved.totalAmount),
-    });
-    return saved;
+    if (paymentMethod) settlement.payoutPaymentMethod = paymentMethod;
+    return this.markPaid(settlement, user.id, new Date());
   }
 
   async findAll(tenantId: string): Promise<Settlement[]> {

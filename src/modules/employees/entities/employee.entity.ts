@@ -116,6 +116,14 @@ export class Employee {
   @JoinColumn({ name: 'national_id_card_file_id' })
   nationalIdCard?: StoredFile | null;
 
+  // صورة الموظف (بطاقته في الهيكل التنظيمي وملفه): ملف في جدول files
+  @Column({ name: 'photo_file_id', type: 'uuid', nullable: true })
+  photoFileId?: string | null;
+
+  @ManyToOne(() => StoredFile, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'photo_file_id' })
+  photo?: StoredFile | null;
+
   @Column({ nullable: true, length: 20 })
   phone?: string;
 
@@ -131,6 +139,29 @@ export class Employee {
   })
   @JoinColumn({ name: 'department_id' })
   department?: Department;
+
+  /**
+   * المدير المباشر: منه تُبنى شجرة الهيكل التنظيمي، وإليه تصل طلبات الموظف
+   * أولاً. فارغ = قمة الهيكل (أو لم يُوزَّع بعد).
+   */
+  @Index()
+  @Column({ name: 'manager_id', type: 'uuid', nullable: true })
+  managerId?: string | null;
+
+  @ManyToOne(() => Employee, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'manager_id' })
+  manager?: Employee | null;
+
+  /** ترتيبه بين زملائه تحت المدير نفسه في الهيكل */
+  @Column({ name: 'org_order', type: 'int', default: 0 })
+  orgOrder!: number;
+
+  /**
+   * بعد كم يوم من التحاقه يقدّم طلبات (إجازة، سلفة، قرض…). فارغ = المدة العامة
+   * في إعدادات الموارد البشرية.
+   */
+  @Column({ name: 'request_eligibility_days', type: 'int', nullable: true })
+  requestEligibilityDays?: number | null;
 
   /** الفرع الذي يعمل فيه الموظف */
   @Column({ name: 'branch_id', type: 'uuid', nullable: true })

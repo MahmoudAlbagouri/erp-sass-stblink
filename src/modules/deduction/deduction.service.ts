@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
@@ -9,6 +13,9 @@ import { UpdateDeductionDto } from './dto/update-deduction.dto';
 import { Employee } from '../employees/entities/employee.entity';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { DomainEvents } from '../../common/events/domain-events';
+import { PayoutMethod } from '../../common/enums/payout.enums';
+import { directPayoutAt } from '../../common/utils/payout.util';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 const DEDUCTION_STATUS_LABEL: Record<DeductionStatus, string> = {
   [DeductionStatus.PENDING]: 'معلّق',
@@ -23,9 +30,15 @@ export class DeductionsService {
     @InjectRepository(Deduction) private deductionRepo: Repository<Deduction>,
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
     private readonly events: DomainEvents,
+    private readonly approvals: ApprovalsService,
   ) {}
 
-  async create(dto: CreateDeductionDto, tenantId: string): Promise<Deduction> {
+  async create(
+    dto: CreateDeductionDto,
+    tenantId: string,
+    actorUserId?: string,
+  ): Promise<Deduction> {
+    assertSingleIfDirect(dto.payoutMethod, dto.installmentsCount);
     const employee = await this.empRepo.findOne({
       where: { id: dto.employeeId, tenantId },
     });
@@ -50,8 +63,56 @@ export class DeductionsService {
     });
 
     const saved = await this.deductionRepo.save(deduction);
-    if (saved.status === DeductionStatus.ACTIVE) this.emitActivated(saved);
-    return saved;
+    const ref = this.refOf(saved);
+    await this.approvals.open(ref, actorUserId, { managers: false });
+    if (saved.status !== DeductionStatus.ACTIVE) return saved;
+    await this.approvals.record(ref, actorUserId, 'approved');
+    this.emitActivated(saved);
+    return this.collectIfDue(saved, actorUserId ?? null);
+  }
+
+  private refOf(deduction: Deduction) {
+    return {
+      tenantId: deduction.tenantId,
+      type: 'deduction' as const,
+      requestId: deduction.id,
+      employeeId: deduction.employeeId,
+    };
+  }
+
+  /**
+   * خصم «تحصيل مباشر» نشط حان تاريخه: دفعه الموظف فيُقيَّد ويكتمل، ولا يدخل
+   * المسير إلا ملاحظة.
+   */
+  private async collectIfDue(
+    deduction: Deduction,
+    actorUserId: string | null,
+  ): Promise<Deduction> {
+    if (
+      deduction.payoutMethod !== PayoutMethod.DIRECT ||
+      deduction.status !== DeductionStatus.ACTIVE ||
+      deduction.isDisbursed
+    ) {
+      return deduction;
+    }
+    const at = await directPayoutAt(
+      this.deductionRepo.manager,
+      deduction.tenantId,
+      deduction.startDate,
+    );
+    if (!at) return deduction;
+    deduction.isDisbursed = true;
+    deduction.disbursedById = actorUserId;
+    deduction.disbursedAt = at;
+    deduction.paidInstallments = deduction.installmentsCount;
+    deduction.status = DeductionStatus.COMPLETED;
+    return this.deductionRepo.save(deduction);
+  }
+
+  /** ما حان تاريخ تحصيله المباشر (المهمة الدورية) */
+  async payDue(id: string): Promise<void> {
+    const deduction = await this.deductionRepo.findOneBy({ id });
+    if (deduction) await this.collectIfDue(deduction, null);
   }
 
   /** الخصم صار نافذاً على الراتب: يُبلَّغ الموظف */
@@ -88,8 +149,16 @@ export class DeductionsService {
     id: string,
     dto: UpdateDeductionDto,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<Deduction> {
     const deduction = await this.findOne(id, tenantId);
+    if (deduction.isDisbursed) {
+      throw new BadRequestException('حُصّل هذا الخصم: لا يُعدَّل');
+    }
+    assertSingleIfDirect(
+      dto.payoutMethod ?? deduction.payoutMethod,
+      dto.installmentsCount ?? deduction.installmentsCount,
+    );
 
     if (dto.employeeId && dto.employeeId !== deduction.employeeId) {
       const emp = await this.empRepo.findOne({
@@ -111,7 +180,10 @@ export class DeductionsService {
       );
     }
 
-    return this.deductionRepo.save(deduction);
+    return this.collectIfDue(
+      await this.deductionRepo.save(deduction),
+      actorUserId ?? null,
+    );
   }
 
   // ✅ دالة جديدة لتحديث حالة الخصم يدوياً
@@ -119,6 +191,7 @@ export class DeductionsService {
     id: string,
     status: DeductionStatus,
     tenantId: string,
+    actorUserId?: string,
   ): Promise<Deduction> {
     const deduction = await this.findOne(id, tenantId);
     // "مكتمل" يضعه المسير مع آخر دفعة، والملغي والمكتمل لا يعودان
@@ -138,8 +211,14 @@ export class DeductionsService {
     const wasActive = deduction.status === DeductionStatus.ACTIVE;
     deduction.status = status;
     const saved = await this.deductionRepo.save(deduction);
+    await this.approvals.record(
+      this.refOf(saved),
+      actorUserId,
+      status === DeductionStatus.ACTIVE ? 'approved' : 'rejected',
+    );
     if (!wasActive && status === DeductionStatus.ACTIVE) {
       this.emitActivated(saved);
+      return this.collectIfDue(saved, actorUserId ?? null);
     }
     return saved;
   }
@@ -177,5 +256,17 @@ export class DeductionsService {
             d.paidInstallments < d.installmentsCount && d.startDate <= monthEnd,
         ),
       );
+  }
+}
+
+/** التحصيل المباشر دفعة واحدة: التقسيط من الراتب وحده */
+function assertSingleIfDirect(
+  method: PayoutMethod | undefined,
+  installments: number,
+): void {
+  if (method === PayoutMethod.DIRECT && Number(installments) > 1) {
+    throw new BadRequestException(
+      'التحصيل المباشر دفعة واحدة — للتقسيط اختر الخصم من المسير',
+    );
   }
 }

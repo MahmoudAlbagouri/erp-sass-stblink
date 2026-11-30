@@ -5,7 +5,12 @@ import {
   IsOptional,
   IsString,
   IsIn,
+  IsEnum,
 } from 'class-validator';
+import {
+  PAYOUT_PAYMENT_METHODS,
+  PayoutMethod,
+} from '../../../common/enums/payout.enums';
 import { EOSReason } from '../entities/eos.entity';
 
 // استخراج القيم العربية المسموحة من الـ Enum
@@ -30,4 +35,14 @@ export class CreateEOSDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  /** payroll: مع المسير · direct: يُصرف مباشرة في تاريخ الصرف بقيده */
+  @IsOptional()
+  @IsEnum(PayoutMethod, { message: 'طريقة الصرف غير صالحة' })
+  payoutMethod?: PayoutMethod;
+
+  /** من أين يُدفع الصرف المباشر: cash أو bank_transfer */
+  @IsOptional()
+  @IsIn(PAYOUT_PAYMENT_METHODS, { message: 'طريقة الدفع غير صالحة' })
+  payoutPaymentMethod?: string;
 }

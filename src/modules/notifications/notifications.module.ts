@@ -30,11 +30,16 @@ import { LowStockScanner } from './scanners/low-stock.scanner';
 import { AttendanceDevicesScanner } from './scanners/attendance-devices.scanner';
 import { AccountingErrorsScanner } from './scanners/accounting-errors.scanner';
 import { InvoicesDueScanner } from './scanners/invoices-due.scanner';
+import { AttendanceLateScanner } from './scanners/attendance-late.scanner';
+import { AttendanceModule } from '../attendance/attendance.module';
+import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { NotificationsCleanupScanner } from './scanners/cleanup.scanner';
 import { NotificationChecksService } from './scanners/notification-checks.service';
 
 @Module({
   imports: [
+    AttendanceModule, // تنبيه التأخر
+    SubscriptionsModule,
     TypeOrmModule.forFeature([
       Notification,
       NotificationRecipient,
@@ -70,6 +75,7 @@ import { NotificationChecksService } from './scanners/notification-checks.servic
     AttendanceDevicesScanner,
     AccountingErrorsScanner,
     InvoicesDueScanner,
+    AttendanceLateScanner,
     NotificationsCleanupScanner,
     NotificationChecksService,
   ],

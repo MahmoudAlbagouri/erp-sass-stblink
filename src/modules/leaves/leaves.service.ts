@@ -24,6 +24,18 @@ import { ContractsService } from '../contracts/contracts.service';
 import { LeaveAccrualService } from './leave-accrual.service';
 import { DateUtils } from '../../common/utils/date.utils';
 import { DomainEvents } from '../../common/events/domain-events';
+import type { CurrentUserData } from '../../common/types/auth.types';
+import { PERMS } from '../../common/constants/permissions';
+import { toDayKey } from '../attendance/attendance-days';
+import { actorOf, ApprovalsService } from '../approvals/approvals.service';
+import { lockRequest } from '../approvals/request-lock';
+import { DelegationsService } from '../approvals/delegations.service';
+import type { DecideLeaveDto } from '../approvals/dto/approvals.dto';
+import { FilesService } from '../files/files.service';
+import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
+
+/** الطلب كما تعرضه القوائم: الموظف والبديل والمرفقات (بروابط موقَّعة) */
+const LEAVE_RELATIONS = ['employee', 'substitute', 'attachments'];
 
 // ✅ شكل بيانات كل طلب إجازة داخل ملخص صفحة الموظف
 export interface EmployeeLeaveRequestSummary {
@@ -60,6 +72,10 @@ export class LeavesService {
     private readonly accrualService: LeaveAccrualService,
     private readonly dateUtils: DateUtils,
     private readonly events: DomainEvents,
+    private readonly approvals: ApprovalsService,
+    private readonly delegations: DelegationsService,
+    private readonly files: FilesService,
+    private readonly rules: EmploymentRulesService,
   ) {}
 
   async getAccrualDetails(employeeId: string, tenantId: string) {
@@ -209,12 +225,19 @@ export class LeavesService {
     return await this.balanceRepo.save(balance);
   }
 
+  /**
+   * طلب إجازة: من الموظف لنفسه (`self`) بعد مهلته من التحاقه، أو من الإدارة له
+   * ومعه البديل إن اختارته.
+   */
   async create(
     dto: CreateLeaveDto,
     employeeId: string,
-    tenantId: string,
-    actorUserId?: string,
+    user: CurrentUserData,
+    options: { self?: boolean } = {},
   ) {
+    const { tenantId } = user;
+    const { attachmentFileIds = [], substitute, ...fields } = dto;
+    if (options.self) await this.rules.assertCanRequest(tenantId, employeeId);
     const start = new Date(dto.startDate);
     const end = new Date(dto.endDate);
     if (end < start)
@@ -255,18 +278,37 @@ export class LeavesService {
       }
     }
 
+    // البديل يختاره من يعتمد: طلب الموظف لنفسه لا يمنح أحداً شيئاً
+    const resolved =
+      substitute && !options.self
+        ? await this.delegations.resolve(
+            user,
+            employeeId,
+            { from: toDayKey(start), to: toDayKey(end) },
+            substitute,
+          )
+        : null;
+
     const leave = this.repo.create({
-      ...dto,
+      ...fields,
       startDate: start,
       endDate: end,
       employeeId,
       tenantId,
       status: LeaveStatus.PENDING,
+      attachments: await this.files.resolve(attachmentFileIds, tenantId),
+      substituteEmployeeId: resolved?.employeeId ?? null,
+      substituteMode: resolved?.mode ?? null,
+      substitutePermissions: resolved?.permissions ?? null,
     });
     const saved = await this.repo.save(leave);
+    await this.approvals.open(
+      { tenantId, type: 'leave', requestId: saved.id, employeeId },
+      user.id,
+    );
     this.events.emit('leave.requested', {
       tenantId,
-      actorUserId,
+      actorUserId: user.id,
       leaveId: saved.id,
       employeeId,
       leaveType: saved.type,
@@ -280,7 +322,7 @@ export class LeavesService {
   async findAll(tenantId: string) {
     return await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
-      relations: ['employee'],
+      relations: LEAVE_RELATIONS,
       order: { createdAt: 'DESC' },
     });
   }
@@ -289,7 +331,7 @@ export class LeavesService {
   async findOne(id: string, tenantId: string) {
     const leave = await this.repo.findOne({
       where: { id, tenantId },
-      relations: ['employee'],
+      relations: LEAVE_RELATIONS,
     });
     if (!leave) throw new NotFoundException('طلب الإجازة غير موجود');
     return leave;
@@ -298,13 +340,17 @@ export class LeavesService {
   /**
    * اعتماد أو رفض طلب معلّق، أو إلغاء اعتماد (الرصيد يُحسب من الإجازات المعتمدة
    * فيعود تلقائياً). المرفوض لا يُعتمد بعد ذلك — يُقدَّم طلب جديد.
+   *
+   * مع الاعتماد يُختار البديل (`substitute`): يسري تفويض صلاحياته بتاريخ الإجازة
+   * وينتهي بها. في الدورة المتتابعة يبقى الطلب معلّقاً حتى آخر خطوة.
    */
   async updateStatus(
     id: string,
-    status: LeaveStatus,
-    tenantId: string,
-    actorUserId?: string,
-  ) {
+    dto: DecideLeaveDto,
+    user: CurrentUserData,
+  ): Promise<LeaveRequest> {
+    const { tenantId } = user;
+    const status = dto.status as LeaveStatus;
     const leave = await this.repo.findOne({ where: { id, tenantId } });
     if (!leave) throw new NotFoundException('طلب الإجازة غير موجود في مؤسستك');
     assertStatusTransition(
@@ -321,19 +367,124 @@ export class LeavesService {
       },
     );
 
-    if (
-      status === LeaveStatus.APPROVED &&
-      leave.status !== LeaveStatus.APPROVED &&
-      leave.type === LeaveType.ANNUAL
-    ) {
-      await this.deductBalance(leave, tenantId);
-    }
+    const period = {
+      from: toDayKey(leave.startDate),
+      to: toDayKey(leave.endDate),
+    };
+    // البديل يُتحقق منه قبل تسجيل القرار: قرار بلا بديله لا يُحفظ نصفه
+    const chosen =
+      dto.substitute !== undefined
+        ? dto.substitute
+        : leave.substituteEmployeeId
+          ? {
+              employeeId: leave.substituteEmployeeId,
+              mode: leave.substituteMode ?? 'none',
+              permissions: leave.substitutePermissions ?? [],
+            }
+          : null;
+    const substitute =
+      status === LeaveStatus.APPROVED && chosen
+        ? await this.delegations.resolve(user, leave.employeeId, period, chosen)
+        : null;
 
-    leave.status = status;
-    const saved = await this.repo.save(leave);
+    const ref = {
+      tenantId,
+      type: 'leave' as const,
+      requestId: leave.id,
+      employeeId: leave.employeeId,
+    };
+    await this.approvals.assertMayDecide(
+      ref,
+      actorOf(user),
+      PERMS.LEAVE_APPROVE.name,
+    );
+    const consumption =
+      status === LeaveStatus.APPROVED && leave.type === LeaveType.ANNUAL
+        ? await this.consumptionOf(leave, tenantId)
+        : null;
+
+    const before = leave.status;
+    const { final, saved } = await this.repo.manager.transaction(
+      async (manager) => {
+        await lockRequest(manager, LeaveRequest, {
+          id,
+          tenantId,
+          status: before,
+        });
+        const outcome = await this.approvals.decide(
+          ref,
+          actorOf(user),
+          PERMS.LEAVE_APPROVE.name,
+          {
+            status: dto.status,
+            notes: dto.notes,
+            reasonCode: dto.reasonCode,
+            reopen: before === LeaveStatus.APPROVED,
+          },
+          manager,
+        );
+        if (status === LeaveStatus.APPROVED) {
+          leave.substituteEmployeeId = substitute?.employeeId ?? null;
+          leave.substituteMode = substitute?.mode ?? null;
+          leave.substitutePermissions = substitute?.permissions ?? null;
+        }
+        if (outcome.final) {
+          leave.status = status;
+          if (consumption) await manager.save(consumption);
+        }
+        const row = await manager.save(leave);
+        if (outcome.final && status === LeaveStatus.APPROVED && substitute) {
+          await this.delegations.grant(
+            {
+              tenantId,
+              fromEmployeeId: leave.employeeId,
+              leaveRequestId: leave.id,
+              startDate: period.from,
+              endDate: period.to,
+              substitute,
+              grantedById: user.id,
+              grantedByName: null,
+            },
+            manager,
+          );
+        } else if (outcome.final && status === LeaveStatus.REJECTED) {
+          await this.delegations.revokeForLeave(
+            tenantId,
+            leave.id,
+            user.id,
+            manager,
+          );
+        }
+        return { final: outcome.final, saved: row };
+      },
+    );
+
+    // الأحداث بعد الـ commit: لا إشعار بقرار أُلغيت معاملته
+    if (!final) {
+      this.events.emit('request.step_approved', {
+        tenantId,
+        actorUserId: user.id,
+        type: 'leave',
+        requestId: leave.id,
+        employeeId: leave.employeeId,
+      });
+      return saved;
+    }
+    if (status === LeaveStatus.APPROVED && substitute) {
+      this.events.emit('leave.substitute_assigned', {
+        tenantId,
+        actorUserId: user.id,
+        leaveId: leave.id,
+        employeeId: leave.employeeId,
+        substituteEmployeeId: substitute.employeeId,
+        mode: substitute.mode,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+      });
+    }
     this.events.emit('leave.decided', {
       tenantId,
-      actorUserId,
+      actorUserId: user.id,
       leaveId: saved.id,
       employeeId: saved.employeeId,
       status,
@@ -367,7 +518,11 @@ export class LeavesService {
     return await this.balanceRepo.save(balance);
   }
 
-  private async deductBalance(leave: LeaveRequest, tenantId: string) {
+  /** سطر استهلاك الإجازة السنوية، ويُحفظ مع قرارها (يُحسب قبل المعاملة: قراءة فقط) */
+  private async consumptionOf(
+    leave: LeaveRequest,
+    tenantId: string,
+  ): Promise<LeaveBalanceHistory> {
     const diffDays = this.dateUtils.calculateDurationDays(
       leave.startDate,
       leave.endDate,
@@ -405,17 +560,15 @@ export class LeavesService {
       .toISOString()
       .split('T')[0];
 
-    await this.historyRepo.save(
-      this.historyRepo.create({
-        employeeId: leave.employeeId,
-        tenantId,
-        action: LeaveBalanceAction.CONSUMPTION,
-        daysChange: -diffDays,
-        balanceAfter: parseFloat(finalAvailable.toFixed(3)),
-        referenceId: leave.id,
-        cycleYear: year,
-        notes: `خصم إجازة سنوية من ${formattedStartDate} إلى ${formattedEndDate}`,
-      }),
-    );
+    return this.historyRepo.create({
+      employeeId: leave.employeeId,
+      tenantId,
+      action: LeaveBalanceAction.CONSUMPTION,
+      daysChange: -diffDays,
+      balanceAfter: parseFloat(finalAvailable.toFixed(3)),
+      referenceId: leave.id,
+      cycleYear: year,
+      notes: `خصم إجازة سنوية من ${formattedStartDate} إلى ${formattedEndDate}`,
+    });
   }
 }

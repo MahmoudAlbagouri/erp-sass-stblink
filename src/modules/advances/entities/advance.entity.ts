@@ -34,6 +34,20 @@ export class Advance {
   @Column({ type: 'date' })
   repaymentDate!: Date;
 
+  /** ما خُصم من رواتبه حتى الآن: حد الخصم الشهري قد يقسّمها على أكثر من مسير */
+  @Column({
+    name: 'repaid_amount',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  repaidAmount!: number;
+
+  /** باقيها رُحّل لمسير شهر هذا التاريخ أو ما بعده (بعد مسير لم يتسع لها) */
+  @Column({ name: 'carried_to', type: 'date', nullable: true })
+  carriedTo?: string | null;
+
   @Column({ name: 'employee_id' })
   employeeId!: string;
 

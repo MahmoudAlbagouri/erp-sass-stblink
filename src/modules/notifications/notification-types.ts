@@ -59,7 +59,11 @@ export const NOTIFICATION_TYPES = {
   resignation_request: type('طلب استقالة', 'requests', 'log-out'),
   resignation_decision: type('قرار طلب الاستقالة', 'requests', 'file-check'),
 
+  request_step: type('طلب وصل دورك لاعتماده', 'requests', 'clipboard-check'),
+  substitute_assigned: type('اختيارك بديلاً', 'requests', 'user-cog'),
+
   // شؤون الموظفين
+  org_change: type('تغيير في الهيكل التنظيمي', 'hr', 'network'),
   contract_expiry: type('انتهاء عقد', 'hr', 'file-text'),
   iqama_expiry: type('انتهاء إقامة', 'hr', 'id-card'),
   probation_end: type('انتهاء فترة التجربة', 'hr', 'user-check'),
@@ -72,10 +76,12 @@ export const NOTIFICATION_TYPES = {
   bonus: type('مكافأة', 'payroll', 'gift'),
   deduction: type('خصم من الراتب', 'payroll', 'circle-minus'),
   advance_paid: type('تسليم سلفة', 'payroll', 'banknote'),
+  eos_paid: type('صرف نهاية الخدمة', 'payroll', 'banknote'),
   settlement: type('تسوية رصيد إجازة', 'payroll', 'scale'),
 
   // الحضور
   attendance_change: type('تعديل الحضور', 'attendance', 'fingerprint'),
+  late_arrival: type('تأخر موظف أو لم يحضر', 'attendance', 'alarm-clock'),
   device_offline: type('جهاز بصمة منقطع', 'attendance', 'wifi-off'),
   device_security: type('أمان أجهزة البصمة', 'attendance', 'shield-alert'),
 

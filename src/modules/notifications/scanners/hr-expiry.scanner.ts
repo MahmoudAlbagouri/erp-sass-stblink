@@ -14,6 +14,7 @@ import {
   NotificationLookupService,
 } from '../notification-lookup.service';
 import type { NotificationType } from '../notification-types';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 import {
   daysBetweenKeys,
@@ -60,7 +61,7 @@ const SUBJECTS: Record<'contract' | 'iqama' | 'probation', Subject> = {
     noun: { own: 'عقدك', of: (name) => `عقد ${name}` },
     verb: { future: 'ينتهي', past: 'انتهى' },
     entity: (row) => ({ type: 'contract', id: row.contractId ?? row.id }),
-    link: () => '/dashboard/contracts',
+    link: (row) => NotificationLink.employee(row.id, 'contract'),
   },
   iqama: {
     type: 'iqama_expiry',
@@ -71,7 +72,7 @@ const SUBJECTS: Record<'contract' | 'iqama' | 'probation', Subject> = {
     noun: { own: 'إقامتك', of: (name) => `إقامة ${name}` },
     verb: { future: 'تنتهي', past: 'انتهت' },
     entity: (row) => ({ type: 'employee', id: row.id }),
-    link: (row) => `/dashboard/employees/${row.id}`,
+    link: (row) => NotificationLink.employee(row.id),
   },
   probation: {
     type: 'probation_end',
@@ -82,7 +83,7 @@ const SUBJECTS: Record<'contract' | 'iqama' | 'probation', Subject> = {
     noun: { own: 'فترة تجربتك', of: (name) => `فترة تجربة ${name}` },
     verb: { future: 'تنتهي', past: 'انتهت' },
     entity: (row) => ({ type: 'contract', id: row.contractId ?? row.id }),
-    link: (row) => `/dashboard/employees/${row.id}`,
+    link: (row) => NotificationLink.employee(row.id),
   },
 };
 
@@ -201,7 +202,7 @@ export class HrExpiryScanner implements NotificationScanner {
         ...base,
         title: `${subject.noun.own} ${verb} ${when}`,
         body: `${subject.noun.own} ${verb} ${when} (${dayText(row.due)})${expired ? '' : ' — تواصل مع الموارد البشرية للتجديد'}`,
-        link: '/dashboard/profile',
+        link: NotificationLink.profile('contract'),
         to: Audience.users(row.userId),
         dedupeKey: `${key}:employee`,
       });

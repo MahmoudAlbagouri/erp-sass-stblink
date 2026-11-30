@@ -132,7 +132,12 @@
 | ساعات العمل الفعلية | `attendance_logs` | |
 | من كان على الكاشير ومتى | `pos_shifts.openedAt` / `closedAt` / `cashierName` | |
 | الوردية المخططة | `employees.shiftId` → `shifts` | وردية ثابتة لكل موظف؛ لا جدول يومي بعد |
-| تكلفة الموظف | `salaries` | |
+| تكلفة الموظف | `salaries`، وتكلفة المنشأة الكاملة بنسبها وقت المسير: `payroll_items.insurance_employer` و`insurance_base` |
+| **تغطية الغياب** (من يحل محل من، وعبء البديل) | `leave_requests.substitute_employee_id` / `substitute_mode`، و`permission_delegations` (من، إلى، المدة، الصلاحيات) | أُضيفا 2026-11 |
+| **زمن دورة الاعتماد** (اختناق القرارات، عبء المديرين) | `request_approvals`: خطوة لكل مدير بوقت فتحها `createdAt` وقرارها `decidedAt`، وصفته (`capacity`: مدير، أعلى، بديل، صاحب صلاحية) ومن المنتظَر أصلاً، و`reasonCode` للرفض (قائمة ثابتة) | أُضيفت 2026-11 |
+| **نطاق الإشراف والمستويات** | `employees.manager_id` و`org_order`، وتاريخ تغيّرهما في `audit_logs` | أُضيفا 2026-11 |
+| **من فعل ماذا ومتى وكم استغرق** (زمن الأكشن، عبء المستخدم) | `audit_logs` (`createdAt`، `durationMs`، `module`، `action`، `targets`) | أُضيف 2026-11 |
+| **المخطط مقابل الفعلي في استرداد السلف والقروض** | `payroll_items.breakdown` (المستحق، المسدَّد، المرحَّل لكل قرض وسلفة) | أُضيف 2026-11 | |
 
 ## الفجوات المعروفة
 

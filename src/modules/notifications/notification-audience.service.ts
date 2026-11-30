@@ -2,6 +2,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { TENANT_TODAY_SQL } from '../../common/utils/payout.util';
+import { activeDelegationSql } from '../approvals/delegations.util';
 
 /**
  * من يستلم الإشعار، بلغة العمل لا بقائمة معرّفات. كل جمهور يُترجم لمستخدمين
@@ -142,7 +144,20 @@ export class NotificationAudienceService {
               AND (u."isSuperAdmin" OR EXISTS (
                     SELECT 1 FROM roles_permissions_permissions rp
                       JOIN permissions p ON p.id = rp."permissionsId"
-                     WHERE rp."rolesId" = u.role_id AND p.name = $2))
+                     WHERE rp."rolesId" = u.role_id AND p.name = $2)
+                   OR EXISTS (
+                    SELECT 1 FROM permission_delegations d
+                      JOIN tenants t ON t.id = d."tenantId"
+                      JOIN employees fe ON fe.id = d."fromEmployeeId"
+                      LEFT JOIN users fu ON fu.id = fe.user_id
+                     WHERE d."tenantId" = $1 AND d."toUserId" = u.id
+                       AND ${activeDelegationSql(TENANT_TODAY_SQL)}
+                       AND CASE WHEN d.mode = 'custom' THEN $2 = ANY(d.permissions)
+                                ELSE EXISTS (
+                                  SELECT 1 FROM roles_permissions_permissions rp
+                                    JOIN permissions p ON p.id = rp."permissionsId"
+                                   WHERE rp."rolesId" = fu.role_id AND p.name = $2)
+                           END))
               AND ($3::boolean = false OR u."isSuperAdmin"
                    OR NOT EXISTS (SELECT 1 FROM user_branches ub WHERE ub.user_id = u.id)
                    OR EXISTS (SELECT 1 FROM user_branches ub

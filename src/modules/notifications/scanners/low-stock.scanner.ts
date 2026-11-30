@@ -5,6 +5,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { PERMS } from '../../../common/constants/permissions';
 import { Audience } from '../notification-audience.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 import { AlertStatesService } from './alert-states.service';
 import { type NotificationScanner, scanAllTenants } from './scanner.util';
@@ -97,7 +98,10 @@ export class LowStockScanner implements NotificationScanner {
             : []),
         ],
         entity: { type: 'warehouse', id: warehouseId },
-        link: '/dashboard/inventory',
+        link: NotificationLink.stock(
+          warehouseId,
+          single ? items[0].sku : undefined,
+        ),
         to: [
           Audience.can(PERMS.WAREHOUSE_MANAGE.name, warehouse.branchId),
           Audience.can(PERMS.PURCHASE_MANAGE.name, warehouse.branchId),

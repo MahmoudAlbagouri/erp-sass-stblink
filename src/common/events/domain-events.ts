@@ -82,6 +82,22 @@ export interface DomainEventMap {
     employeeId: string;
   };
 
+  /** اعتمد المدير خطوته في الدورة المتتابعة: الطلب صار عند من بعده */
+  'request.step_approved': TenantEvent & {
+    type: 'leave' | 'advance' | 'loan' | 'resignation';
+    requestId: string;
+    employeeId: string;
+  };
+  /** اختير بديل لموظف في إجازته */
+  'leave.substitute_assigned': TenantEvent & {
+    leaveId: string;
+    employeeId: string;
+    substituteEmployeeId: string;
+    mode: 'none' | 'same' | 'custom';
+    startDate: DayValue;
+    endDate: DayValue;
+  };
+
   // ─── المستحقات والرواتب ───────────────────────────
   'bonus.approved': TenantEvent & {
     bonusId: string;
@@ -92,6 +108,11 @@ export interface DomainEventMap {
   };
   'bonus.disbursed': TenantEvent & {
     bonusId: string;
+    employeeId: string;
+    amount: number;
+  };
+  'eos.disbursed': TenantEvent & {
+    eosId: string;
     employeeId: string;
     amount: number;
   };
@@ -157,6 +178,12 @@ export interface DomainEventMap {
     deviceName: string;
     branchId?: string | null;
     ip: string | null;
+  };
+
+  /** تغيّر المدير المباشر لموظف في الهيكل */
+  'employee.manager_changed': TenantEvent & {
+    employeeId: string;
+    managerId: string | null;
   };
 
   // ─── المخزون ونقاط البيع ──────────────────────────

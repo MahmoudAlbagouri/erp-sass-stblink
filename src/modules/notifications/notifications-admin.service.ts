@@ -15,7 +15,8 @@ import type {
   NotificationSeverity,
 } from './notification-types';
 import { typesOfGroup } from './notifications.service';
-import { groupOf, SENDER_JOIN } from './notification-view';
+import type { StoredFile } from '../files/entities/stored-file.entity';
+import { attachmentsOf, groupOf, SENDER_JOIN } from './notification-view';
 
 /** نطاق الإدارة: الشركة، أو null لمالك النظام (كل الشركات والمنصة) */
 export type NotificationAdminScope = string | null;
@@ -38,6 +39,9 @@ export interface AdminNotificationRow {
   acknowledged: number;
   /** اسم المستلم حين يكون واحداً */
   recipientName: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  attachments: StoredFile[];
 }
 
 export interface NotificationRecipientRow {
@@ -60,6 +64,8 @@ interface AdminRaw {
   createdAt: Date;
   senderId: string | null;
   senderName: string | null;
+  entityType: string | null;
+  entityId: string | null;
   recipients: number;
   read: number;
   acknowledged: number;
@@ -112,6 +118,7 @@ export class NotificationsAdminService {
       this.dataSource.query<AdminRaw[]>(
         `SELECT n.id, n.type, n.severity, n.title, n.body, n.details, n.link,
                 n."requiresAck", n."createdAt", n."senderId",
+                n."entityType", n."entityId",
                 COALESCE(se."fullName", su.username) AS "senderName",
                 s.recipients, s.read, s.acknowledged, s."firstRecipient"
            FROM notifications n
@@ -138,9 +145,16 @@ export class NotificationsAdminService {
       ),
     ]);
 
+    const files = await attachmentsOf(
+      this.dataSource,
+      rows.map((row) => row.id),
+    );
     return paginated(
       rows.map((row) => ({
         id: row.id,
+        entityType: row.entityType,
+        entityId: row.entityId,
+        attachments: files.get(row.id) ?? [],
         type: row.type,
         group: groupOf(row.type),
         severity: row.severity,

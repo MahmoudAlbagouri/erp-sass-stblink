@@ -7,6 +7,8 @@ export const FILE_CATEGORIES = [
   'contract',
   'product',
   'expense',
+  'request',
+  'message',
 ] as const;
 export type FileCategory = (typeof FILE_CATEGORIES)[number];
 
@@ -27,6 +29,8 @@ export const ALLOWED_KINDS: Record<FileCategory, string[]> = {
   contract: DOCUMENT_KINDS,
   product: IMAGE_KINDS,
   expense: DOCUMENT_KINDS,
+  request: DOCUMENT_KINDS,
+  message: DOCUMENT_KINDS,
 };
 
 export const isFileCategory = (value: string): value is FileCategory =>

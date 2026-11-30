@@ -5,12 +5,15 @@ import {
   Entity,
   Index,
   JoinColumn,
+  JoinTable,
+  ManyToMany,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Tenant } from '../../tenants/entities/tenant.entity';
 import { User } from '../../users/entities/user.entity';
+import { StoredFile } from '../../files/entities/stored-file.entity';
 import type { NotificationSeverity } from '../notification-types';
 import { NotificationRecipient } from './notification-recipient.entity';
 
@@ -96,6 +99,15 @@ export class Notification {
   /** يُحذف بعده تلقائياً (فارغ = يبقى) */
   @Column({ type: 'timestamptz', nullable: true })
   expiresAt!: Date | null;
+
+  /** مرفقات رسالة الإدارة (صور أو PDF) */
+  @ManyToMany(() => StoredFile)
+  @JoinTable({
+    name: 'notification_attachments',
+    joinColumn: { name: 'notificationId', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'fileId', referencedColumnName: 'id' },
+  })
+  attachments?: StoredFile[];
 
   @OneToMany(() => NotificationRecipient, (r) => r.notification)
   recipients?: NotificationRecipient[];

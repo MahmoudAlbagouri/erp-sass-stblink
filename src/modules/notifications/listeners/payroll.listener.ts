@@ -9,6 +9,7 @@ import {
   dayText,
   NotificationLookupService,
 } from '../notification-lookup.service';
+import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
 
 const MONTHS_AR = [
@@ -53,7 +54,7 @@ export class PayrollListener {
           { label: 'صافي الراتب', value: item.netSalary, format: 'money' },
         ],
         entity: { type: 'payroll', id: e.payrollId },
-        link: '/dashboard/profile',
+        link: NotificationLink.profile('salary'),
         to: Audience.employee(item.employeeId),
         dedupeKey: `payroll_paid:${e.payrollId}:${item.employeeId}`,
       });
@@ -67,14 +68,14 @@ export class PayrollListener {
       type: 'bonus',
       severity: 'success',
       title: 'أُضيفت لك مكافأة',
-      body: `مكافأة بمبلغ ${await this.lookup.money(e.tenantId, e.amount)} تُصرف مع راتب ${dayText(e.payoutDate)}`,
+      body: `مكافأة بمبلغ ${await this.lookup.money(e.tenantId, e.amount)} — تاريخ صرفها ${dayText(e.payoutDate)}`,
       details: [
         { label: 'المبلغ', value: e.amount, format: 'money' },
         { label: 'تاريخ الصرف', value: dayKey(e.payoutDate), format: 'date' },
         ...(e.reason ? [{ label: 'السبب', value: e.reason }] : []),
       ],
       entity: { type: 'bonus', id: e.bonusId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('bonus', e.bonusId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `bonus_approved:${e.bonusId}`,
@@ -91,7 +92,7 @@ export class PayrollListener {
       body: `صُرفت لك مكافأة بمبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
       details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
       entity: { type: 'bonus', id: e.bonusId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('bonus', e.bonusId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `bonus_disbursed:${e.bonusId}`,
@@ -120,7 +121,7 @@ export class PayrollListener {
         ...(e.reason ? [{ label: 'السبب', value: e.reason }] : []),
       ],
       entity: { type: 'deduction', id: e.deductionId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('deduction', e.deductionId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `deduction_active:${e.deductionId}`,
@@ -139,10 +140,27 @@ export class PayrollListener {
       body: `سُجّل تسليم سلفتك بمبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
       details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
       entity: { type: 'advance', id: e.advanceId },
-      link: '/dashboard/profile',
+      link: NotificationLink.request('advance', e.advanceId),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `advance_disbursed:${e.advanceId}`,
+    });
+  }
+
+  @OnEvent('eos.disbursed', EVENT)
+  async onEosDisbursed(e: DomainEventMap['eos.disbursed']): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'eos_paid',
+      severity: 'success',
+      title: 'صُرفت مكافأة نهاية خدمتك',
+      body: `صُرف لك مبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
+      details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
+      entity: { type: 'eos', id: e.eosId },
+      link: NotificationLink.profile(),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `eos_disbursed:${e.eosId}`,
     });
   }
 
@@ -160,7 +178,7 @@ export class PayrollListener {
         { label: 'القيمة', value: e.amount, format: 'money' },
       ],
       entity: { type: 'settlement', id: e.settlementId },
-      link: '/dashboard/profile',
+      link: NotificationLink.profile('leaves'),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `settlement_confirmed:${e.settlementId}`,
@@ -179,7 +197,7 @@ export class PayrollListener {
       body: `صُرف لك مبلغ ${await this.lookup.money(e.tenantId, e.amount)} بدل رصيد إجازة`,
       details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
       entity: { type: 'settlement', id: e.settlementId },
-      link: '/dashboard/profile',
+      link: NotificationLink.profile('leaves'),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
       dedupeKey: `settlement_disbursed:${e.settlementId}`,

@@ -7,7 +7,12 @@ import {
   Min,
   IsInt,
   IsEnum,
+  IsIn,
 } from 'class-validator';
+import {
+  PAYOUT_PAYMENT_METHODS,
+  PayoutMethod,
+} from '../../../common/enums/payout.enums';
 import { DeductionStatus } from '../entities/deduction.entity';
 
 export class CreateDeductionDto {
@@ -36,4 +41,14 @@ export class CreateDeductionDto {
   @IsEnum(DeductionStatus)
   @IsOptional()
   status?: DeductionStatus;
+
+  /** payroll: مع المسير · direct: يُصرف مباشرة في تاريخ الصرف بقيده */
+  @IsOptional()
+  @IsEnum(PayoutMethod, { message: 'طريقة الصرف غير صالحة' })
+  payoutMethod?: PayoutMethod;
+
+  /** من أين يُدفع الصرف المباشر: cash أو bank_transfer */
+  @IsOptional()
+  @IsIn(PAYOUT_PAYMENT_METHODS, { message: 'طريقة الدفع غير صالحة' })
+  payoutPaymentMethod?: string;
 }

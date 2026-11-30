@@ -11,6 +11,12 @@ import { Advance, AdvanceStatus } from './entities/advance.entity';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
 import { SalariesService } from '../salaries/salaries.service';
 import { DomainEvents } from '../../common/events/domain-events';
+import type { CurrentUserData } from '../../common/types/auth.types';
+import { PERMS } from '../../common/constants/permissions';
+import { actorOf, ApprovalsService } from '../approvals/approvals.service';
+import { lockRequest } from '../approvals/request-lock';
+import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
+import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 
 const ADVANCE_STATUS_LABEL: Record<AdvanceStatus, string> = {
   [AdvanceStatus.PENDING]: 'معلّقة',
@@ -25,14 +31,18 @@ export class AdvancesService {
     @InjectRepository(Advance) private repo: Repository<Advance>,
     private salariesService: SalariesService,
     private readonly events: DomainEvents,
+    private readonly approvals: ApprovalsService,
+    private readonly rules: EmploymentRulesService,
   ) {}
 
   async create(
     dto: CreateAdvanceDto,
     employeeId: string,
-    tenantId: string,
-    actorUserId?: string,
+    user: CurrentUserData,
+    options: { self?: boolean } = {},
   ) {
+    const { tenantId } = user;
+    if (options.self) await this.rules.assertCanRequest(tenantId, employeeId);
     const salary = await this.salariesService.findByEmployee(
       employeeId,
       tenantId,
@@ -58,7 +68,7 @@ export class AdvancesService {
     });
 
     const totalPendingAdvances = existingAdvances.reduce(
-      (sum, adv) => sum + Number(adv.amount),
+      (sum, adv) => sum + Number(adv.amount) - Number(adv.repaidAmount ?? 0),
       0,
     );
 
@@ -76,9 +86,13 @@ export class AdvancesService {
     });
 
     const saved = await this.repo.save(advance);
+    await this.approvals.open(
+      { tenantId, type: 'advance', requestId: saved.id, employeeId },
+      user.id,
+    );
     this.events.emit('advance.requested', {
       tenantId,
-      actorUserId,
+      actorUserId: user.id,
       advanceId: saved.id,
       employeeId,
       amount: Number(saved.amount),
@@ -110,12 +124,9 @@ export class AdvancesService {
    * اعتماد أو رفض سلفة معلّقة، أو التراجع عن اعتماد سلفة لم تُسلَّم بعد.
    * سلفة سُلّمت للموظف لا تُرفض (المال خرج فعلاً)، و"مدفوعة" لا تُوضع يدوياً.
    */
-  async updateStatus(
-    id: string,
-    status: AdvanceStatus,
-    tenantId: string,
-    actorUserId?: string,
-  ) {
+  async updateStatus(id: string, dto: DecideRequestDto, user: CurrentUserData) {
+    const { tenantId } = user;
+    const status = dto.status as AdvanceStatus;
     const advance = await this.repo.findOne({ where: { id, tenantId } });
     if (!advance) throw new NotFoundException('السلفة غير موجودة');
     assertStatusTransition(
@@ -126,18 +137,53 @@ export class AdvancesService {
           AdvanceStatus.APPROVED,
           AdvanceStatus.REJECTED,
         ],
-        [AdvanceStatus.APPROVED]: advance.isDisbursed
-          ? []
-          : [AdvanceStatus.REJECTED],
+        [AdvanceStatus.APPROVED]:
+          advance.isDisbursed || Number(advance.repaidAmount) > 0
+            ? []
+            : [AdvanceStatus.REJECTED],
       },
       ADVANCE_STATUS_LABEL,
     );
+    const before = advance.status;
+    const { final, saved } = await this.repo.manager.transaction(
+      async (manager) => {
+        await lockRequest(manager, Advance, { id, tenantId, status: before });
+        const outcome = await this.approvals.decide(
+          {
+            tenantId,
+            type: 'advance',
+            requestId: advance.id,
+            employeeId: advance.employeeId,
+          },
+          actorOf(user),
+          PERMS.ADVANCE_APPROVE.name,
+          {
+            status: dto.status,
+            notes: dto.notes,
+            reasonCode: dto.reasonCode,
+            reopen: before === AdvanceStatus.APPROVED,
+          },
+          manager,
+        );
+        if (!outcome.final) return { final: false, saved: advance };
+        advance.status = status;
+        return { final: true, saved: await manager.save(advance) };
+      },
+    );
+    if (!final) {
+      this.events.emit('request.step_approved', {
+        tenantId,
+        actorUserId: user.id,
+        type: 'advance',
+        requestId: advance.id,
+        employeeId: advance.employeeId,
+      });
+      return advance;
+    }
 
-    advance.status = status;
-    const saved = await this.repo.save(advance);
     this.events.emit('advance.decided', {
       tenantId,
-      actorUserId,
+      actorUserId: user.id,
       advanceId: saved.id,
       employeeId: saved.employeeId,
       status,

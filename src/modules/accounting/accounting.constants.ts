@@ -55,6 +55,10 @@ export enum SystemAccount {
   BONUSES = 'bonuses',
   LEAVE_PAY = 'leave_pay',
   EOS_EXPENSE = 'eos_expense',
+  /** حصة المنشأة في التأمينات الاجتماعية (مصروف) */
+  SOCIAL_INSURANCE_EXPENSE = 'social_insurance_expense',
+  /** تأمينات مستحقة للجهة: حصة الموظفين المستقطعة + حصة المنشأة */
+  SOCIAL_INSURANCE_PAYABLE = 'social_insurance_payable',
   DELIVERY_EXPENSE = 'delivery_expense',
   CASH_OVER_SHORT = 'cash_over_short',
   COURIER_DIFFERENCES = 'courier_differences',
@@ -77,6 +81,8 @@ export const LATE_SYSTEM_ACCOUNTS: readonly SystemAccount[] = [
   SystemAccount.PRODUCTION_VARIANCE,
   SystemAccount.FARM_COSTS,
   SystemAccount.FARM_ABSORBED,
+  SystemAccount.SOCIAL_INSURANCE_EXPENSE,
+  SystemAccount.SOCIAL_INSURANCE_PAYABLE,
 ];
 
 /** من أين جاء القيد */
@@ -99,6 +105,8 @@ export enum JournalSource {
   LOAN = 'loan',
   BONUS = 'bonus',
   LEAVE_SETTLEMENT = 'leave_settlement',
+  EOS_PAYOUT = 'eos_payout',
+  DEDUCTION_COLLECTION = 'deduction_collection',
   CUSTOMER_OPENING = 'customer_opening',
   SUPPLIER_OPENING = 'supplier_opening',
   EXPENSE_VOUCHER = 'expense_voucher',
@@ -126,6 +134,8 @@ export const JOURNAL_SOURCE_LABEL: Record<JournalSource, string> = {
   [JournalSource.LOAN]: 'قرض موظف',
   [JournalSource.BONUS]: 'مكافأة مصروفة',
   [JournalSource.LEAVE_SETTLEMENT]: 'بدل إجازة مصروف',
+  [JournalSource.EOS_PAYOUT]: 'نهاية خدمة مصروفة',
+  [JournalSource.DEDUCTION_COLLECTION]: 'خصم محصَّل من موظف',
   [JournalSource.CUSTOMER_OPENING]: 'رصيد افتتاحي لعميل',
   [JournalSource.SUPPLIER_OPENING]: 'رصيد افتتاحي لمورد',
   [JournalSource.EXPENSE_VOUCHER]: 'سند صرف',

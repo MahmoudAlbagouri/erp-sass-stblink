@@ -6,6 +6,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseUUIDPipe,
   UseGuards,
   NotFoundException,
   Res,
@@ -15,7 +16,7 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { LoansService } from './loans.service';
 import { CreateLoanDto } from './dto/create-loan.dto';
-import { LoanStatus } from './entities/loan.entity';
+import { DecideRequestDto } from '../approvals/dto/approvals.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
@@ -49,6 +50,32 @@ export class LoansController {
     private readonly reportService: ReportService,
   ) {}
 
+  /** سقف قرضي: نهاية خدمتي المستحقة، وما يتسع له راتبي شهرياً */
+  @Get('my-limits')
+  @Permissions(PERMS.LOAN_REQUEST_SELF)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  myLimits(
+    @CurrentUser() user: CurrentUserData,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    if (!user.employeeId)
+      throw new NotFoundException('حسابك غير مرتبط بملف موظف');
+    return this.loansService.limits(tenantId, user.employeeId);
+  }
+
+  /** سقف قرض موظف: نهاية خدمته المستحقة، وما يتسع له راتبه شهرياً */
+  @Get('limits/:employeeId')
+  @Permissions(PERMS.LOAN_CREATE_ADMIN)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  limits(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.loansService.limits(tenantId, employeeId);
+  }
+
   /** طلب قرض للموظف الحالي */
   @Post('my-loans')
   @Permissions(PERMS.LOAN_REQUEST_SELF)
@@ -63,7 +90,12 @@ export class LoansController {
       throw new NotFoundException(
         'حسابك غير مرتبط بملف موظف، لا يمكنك طلب قرض',
       );
-    return this.loansService.create(dto, user.employeeId, tenantId, user.id);
+    return this.loansService.create(
+      dto,
+      user.employeeId,
+      { ...user, tenantId },
+      { self: true },
+    );
   }
 
   // ✅ مسار جديد: إنشاء قرض لموظف من قبل المدير
@@ -78,7 +110,7 @@ export class LoansController {
     @Body() dto: CreateLoanDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.loansService.create(dto, employeeId, tenantId, user.id);
+    return this.loansService.create(dto, employeeId, { ...user, tenantId });
   }
 
   // ✅ مسار التصدير الجماعي للقروض
@@ -214,10 +246,10 @@ export class LoansController {
   @UseGuards(PermissionsGuard)
   updateStatus(
     @Param('id') id: string,
-    @Body('status') status: LoanStatus,
+    @Body() dto: DecideRequestDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.loansService.updateStatus(id, status, tenantId, user.id);
+    return this.loansService.updateStatus(id, dto, { ...user, tenantId });
   }
 }

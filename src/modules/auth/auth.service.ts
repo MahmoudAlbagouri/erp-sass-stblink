@@ -40,6 +40,12 @@ import {
   revokeUserSessions,
 } from './auth-sessions';
 import { DomainEvents } from '../../common/events/domain-events';
+import { AuditService } from '../audit/audit.service';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
+import {
+  type DelegatedAccess,
+  delegatedAccess,
+} from '../approvals/delegations.util';
 
 @Injectable()
 export class AuthService {
@@ -52,6 +58,7 @@ export class AuthService {
     private readonly mailerService: MailerService,
     @InjectEntityManager() private readonly entityManager: EntityManager,
     private readonly events: DomainEvents,
+    private readonly audit: AuditService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -177,6 +184,17 @@ export class AuthService {
       user.id,
       dto.client,
     );
+    await this.audit.record({
+      tenantId: user.tenantId ?? null,
+      userId: user.id,
+      action: 'login',
+      module: 'auth',
+      label: dto.client === 'mobile' ? 'دخول من التطبيق' : 'تسجيل الدخول',
+      entityType: 'user',
+      entityId: user.id,
+      entityName: user.username,
+      targets: [`user:${user.id}`],
+    });
     return { userId: user.id, ...(await this.getTokens(user.id, sessionId)) };
   }
 
@@ -305,12 +323,29 @@ export class AuthService {
     return { message: 'تم تغيير كلمة المرور بنجاح' };
   }
 
+  private async delegatedAccess(user: User): Promise<DelegatedAccess> {
+    if (!user.tenantId || user.isSuperAdmin || user.isSystemAdmin) {
+      return { permissions: [], branchIds: [] };
+    }
+    const { today } = await tenantCalendarOf(
+      this.entityManager,
+      user.tenantId,
+    );
+    return delegatedAccess(this.entityManager, user.tenantId, user.id, today);
+  }
+
   private async getTokens(userId: string, sessionId: string) {
     const user = await this.usersService.findOne(userId);
     // مالك النظام بلا شركة: لا دولة ولا عملة في توكنه
     const locale = user.tenantId
       ? await this.tenantsService.findLocale(user.tenantId)
       : {};
+    // صلاحيات فُوِّضت له اليوم (بديل عن موظف في إجازة): تدخل مع صلاحيات دوره
+    const delegated = await this.delegatedAccess(user);
+    const ownPermissions = user.role?.permissions?.map((p) => p.name) ?? [];
+    const ownBranches = (user.branches ?? [])
+      .filter((b) => !b.deletedAt)
+      .map((b) => b.id);
     const jwtPayload: JwtPayload = {
       ...locale,
       sub: user.id,
@@ -320,16 +355,20 @@ export class AuthService {
       isDisclaimerAccepted: user.isDisclaimerAccepted, // ✅ حالة الإقرار داخل التوكن
       employeeId: user.employee?.id,
       // مدير الشركة لا يُقيَّد بفروع
-      branchIds: user.isSuperAdmin
-        ? []
-        : (user.branches ?? []).filter((b) => !b.deletedAt).map((b) => b.id),
-      role: user.role
-        ? {
-            id: user.role.id,
-            name: user.role.name,
-            permissions: user.role.permissions?.map((p) => ({ name: p.name })),
-          }
-        : null,
+      branchIds:
+        user.isSuperAdmin || !ownBranches.length
+          ? []
+          : [...new Set([...ownBranches, ...delegated.branchIds])],
+      role:
+        user.role || delegated.permissions.length
+          ? {
+              id: user.role?.id ?? 'delegated',
+              name: user.role?.name ?? 'بديل',
+              permissions: [
+                ...new Set([...ownPermissions, ...delegated.permissions]),
+              ].map((name) => ({ name })),
+            }
+          : null,
       sid: sessionId,
     };
 

@@ -34,6 +34,29 @@ export class Salary {
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   totalSalary!: number;
 
+  /** خاضع للتأمينات الاجتماعية (تُخصم حصته من الأساسي وبدل السكن) */
+  @Column({ name: 'insurance_enrolled', default: true })
+  insuranceEnrolled!: boolean;
+
+  /** نسبة خاصة بهذا الموظف بدل نسبة جنسيته في الإعدادات (%) */
+  @Column({
+    name: 'insurance_employee_rate',
+    type: 'decimal',
+    precision: 6,
+    scale: 3,
+    nullable: true,
+  })
+  insuranceEmployeeRate?: number | null;
+
+  @Column({
+    name: 'insurance_employer_rate',
+    type: 'decimal',
+    precision: 6,
+    scale: 3,
+    nullable: true,
+  })
+  insuranceEmployerRate?: number | null;
+
   // ✅ طريقة الدفع (نقدي / بنكي)
   @Column({
     type: 'enum',

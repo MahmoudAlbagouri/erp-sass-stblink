@@ -14,6 +14,9 @@ import {
   IsArray,
   Matches,
   ArrayMaxSize,
+  IsBoolean,
+  IsInt,
+  Max,
   MaxLength,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
@@ -123,6 +126,24 @@ export class OnboardSalaryDto {
   @IsOptional()
   otherAllowances?: number;
 
+  /** خاضع للتأمينات الاجتماعية (الافتراضي نعم) */
+  @IsOptional()
+  @IsBoolean()
+  insuranceEnrolled?: boolean;
+
+  /** نسبة خاصة بالموظف % بدل نسبة جنسيته (null = نسبة جنسيته) */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  insuranceEmployeeRate?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  insuranceEmployerRate?: number | null;
+
   @IsEnum(PaymentMethodEnum, { message: 'طريقة الدفع غير صالحة' })
   @IsNotEmpty({ message: 'طريقة الدفع مطلوبة' })
   paymentMethod!: PaymentMethodEnum;
@@ -173,6 +194,26 @@ export class OnboardEmployeeDto {
   @IsOptional()
   @IsUUID('4', { message: 'ملف الهوية غير صالح' })
   nationalIdCardFileId?: string | null;
+
+  /** معرّف ملف صورة الموظف (من POST /files/employee)؛ null لإزالتها */
+  @IsOptional()
+  @IsUUID('4', { message: 'ملف الصورة غير صالح' })
+  photoFileId?: string | null;
+
+  /** المدير المباشر في الهيكل التنظيمي؛ null = قمة الهيكل */
+  @IsOptional()
+  @IsUUID('all', { message: 'المدير المباشر غير صالح' })
+  managerId?: string | null;
+
+  /**
+   * بعد كم يوم من التحاقه يقدّم طلبات (إجازة، سلفة، قرض…). null = المدة العامة في
+   * إعدادات الموارد البشرية (5 أيام ما لم تُغيَّر).
+   */
+  @IsOptional()
+  @IsInt({ message: 'مهلة الطلبات عدد أيام صحيح' })
+  @Min(0)
+  @Max(365)
+  requestEligibilityDays?: number | null;
 
   @IsString()
   @IsOptional()

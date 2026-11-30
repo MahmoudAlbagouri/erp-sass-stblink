@@ -9,6 +9,15 @@ import {
 import { Employee } from '../../employees/entities/employee.entity';
 import { Payroll } from './payroll.entity';
 
+/** سطر سداد في قسيمة: قرض أو سلفة، وما خُصم منه هذا الشهر */
+export interface PayrollDebtLine {
+  kind: 'loan' | 'advance';
+  id: string;
+  amount: number;
+  /** ما بقي من المستحق هذا الشهر ورُحّل (حد الخصم) */
+  deferred: number;
+}
+
 @Entity('payroll_items')
 export class PayrollItem {
   @PrimaryGeneratedColumn('uuid')
@@ -121,7 +130,57 @@ export class PayrollItem {
   })
   prepaidAllowances!: number;
 
+  /** نهاية خدمة صُرفت مباشرة (تظهر وتُخصم من الصافي) */
+  @Column({
+    name: 'prepaid_eos',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  prepaidEos!: number;
+
   // ===================== الخصومات (Deductions) =====================
+  /** وعاء التأمينات: الأساسي + بدل السكن (ضمن حدّيه) */
+  @Column({
+    name: 'insurance_base',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  insuranceBase!: number;
+
+  /** حصة الموظف في التأمينات (تُخصم من الصافي) */
+  @Column({
+    name: 'insurance_deduction',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  insuranceDeduction!: number;
+
+  /** حصة المنشأة (مصروف عليها، لا تمسّ الصافي) */
+  @Column({
+    name: 'insurance_employer',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  insuranceEmployer!: number;
+
+  /** أقساط وسلف لم يتسع لها حد الخصم فرُحّلت لمسير قادم */
+  @Column({
+    name: 'deferred_debt',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  deferredDebt!: number;
+
   @Column({
     name: 'loan_deduction',
     type: 'decimal',
@@ -188,6 +247,10 @@ export class PayrollItem {
   /** دقائق العمل الإضافي (أجرها في overtimeAmount) */
   @Column({ name: 'overtime_minutes', type: 'int', default: 0 })
   overtimeMinutes!: number;
+
+  /** ما خُصم من كل قرض وسلفة بالتفصيل: به يُرقَّم السداد عند تأكيد الصرف */
+  @Column({ type: 'jsonb', nullable: true })
+  breakdown?: PayrollDebtLine[] | null;
 
   // ===================== الصافي =====================
   @Column({ type: 'decimal', precision: 13, scale: 3 })

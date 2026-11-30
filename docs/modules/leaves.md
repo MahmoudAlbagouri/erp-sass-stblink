@@ -23,6 +23,14 @@
 - **سجلّان للتدقيق**: `leave_audit_logs` (من غيّر حالة ماذا) و
   `leave_balance_history` (كل حركة على الرصيد، ومفتاح يمنع تكرار الدورة).
 - **من يطلب**: الموظف لنفسه (`my-leaves`) أو الإدارة له (`admin/:employeeId`).
+- **المرفقات**: حتى 5 ملفات (صورة أو PDF) مع الطلب (`POST /files/request` ثم
+  `attachmentFileIds`)، يراها من يقرر.
+- **الموظف البديل**: يُختار عند الاعتماد (`PATCH /:id/status` أو درج الطلب) أو عند
+  تسجيل الإدارة للإجازة، بنفس الصلاحيات أو بصلاحيات محددة أو بلا صلاحيات. القواعد
+  في [approvals.md](approvals.md). رفض إجازة معتمدة يلغي التفويض.
+- **من يعتمد**: المدير في الهيكل أو صاحب `approve_leaves` (انظر
+  [approvals.md](approvals.md))، ولا أحد يعتمد لنفسه.
+- **مهلة الالتحاق**: الموظف لا يطلب قبل انقضاء مهلته (5 أيام افتراضياً).
 
 ## علاقته بباقي النظام
 
@@ -67,6 +75,6 @@
 | GET | `/leaves/export/:type` | تصدير الإجازات (excel أو pdf) | عرض الإجازات `view_leaves` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/leaves/:id/export/:type` | تصدير إجازة واحدة (excel أو pdf) | عرض الإجازات `view_leaves` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/leaves` | قائمة طلبات الإجازة | عرض الإجازات `view_leaves` | موديول الإجازات `leaves_module` |
-| PATCH | `/leaves/:id/status` | تغيير حالة طلب إجازة (اعتماد أو رفض) | اعتماد الإجازات `approve_leave` | موديول الإجازات `leaves_module` |
+| PATCH | `/leaves/:id/status` | البتّ في طلب إجازة: اعتماد (ومعه الموظف البديل وصلاحياته) أو رفض | اعتماد الإجازات `approve_leave` | موديول الإجازات `leaves_module` |
 
 <!-- AUTO:END -->

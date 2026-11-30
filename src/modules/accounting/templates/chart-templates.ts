@@ -274,6 +274,7 @@ export function buildChartTemplate(
   add('210202', 'مصروفات مستحقة', 'Accrued expenses', { parent: '2102' });
   add('210203', `${p.socialInsurance} المستحقة`, 'Social insurance payable', {
     parent: '2102',
+    key: SystemAccount.SOCIAL_INSURANCE_PAYABLE,
   });
 
   group(
@@ -431,7 +432,7 @@ export function buildChartTemplate(
     '5206',
     `${p.socialInsurance} — حصة المنشأة`,
     'Social insurance — employer share',
-    { parent: '52' },
+    { parent: '52', key: SystemAccount.SOCIAL_INSURANCE_EXPENSE },
   );
   add('5207', 'الإيجارات', 'Rent', { parent: '52' });
   add('5208', 'الكهرباء والمياه', 'Electricity and water', { parent: '52' });

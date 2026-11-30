@@ -12,6 +12,8 @@ import { moneyDecimalsOf } from '../../common/utils/money.util';
 import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import { Advance } from '../advances/entities/advance.entity';
 import { Bonus } from '../bonuses/entities/bonus.entity';
+import { Deduction } from '../deduction/entities/deduction.entity';
+import { EndOfService } from '../eos/entities/eos.entity';
 import { DELIVERY_FEE_SKU } from '../delivery/delivery.service';
 import {
   DeliveryOrder,
@@ -157,6 +159,8 @@ export class PostingService {
       this.advances(),
       this.loans(),
       this.bonuses(),
+      this.eosPayouts(),
+      this.deductionCollections(),
       this.leaveSettlements(),
       this.customerOpenings(),
       this.supplierOpenings(),
@@ -1142,7 +1146,12 @@ export class PostingService {
               SystemAccount.LEAVE_PAY,
               n(item.settlementsAmount).minus(n(item.prepaidSettlements)),
             ],
-            [SystemAccount.EOS_EXPENSE, n(item.eosAmount)],
+            [
+              SystemAccount.EOS_EXPENSE,
+              n(item.eosAmount).minus(n(item.prepaidEos)),
+            ],
+            // حصة المنشأة: مصروف عليها يقابله المستحق للتأمينات
+            [SystemAccount.SOCIAL_INSURANCE_EXPENSE, n(item.insuranceEmployer)],
           ];
           let balance = new Decimal(0);
           for (const [key, amount] of amounts) {
@@ -1153,6 +1162,11 @@ export class PostingService {
             [SystemAccount.EMPLOYEE_LOANS, n(item.loanDeduction), party],
             [SystemAccount.EMPLOYEE_ADVANCES, n(item.advanceDeduction), party],
             [SystemAccount.EMPLOYEE_PENALTIES, n(item.otherDeductions), null],
+            [
+              SystemAccount.SOCIAL_INSURANCE_PAYABLE,
+              n(item.insuranceDeduction).plus(n(item.insuranceEmployer)),
+              null,
+            ],
           ];
           for (const [key, amount, who] of credits) {
             e.add(key, amount.neg(), { branchId, party: who });
@@ -1266,6 +1280,66 @@ export class PostingService {
           debit: SystemAccount.BONUSES,
           description: 'صرف مكافأة مباشرة',
           withParty: false,
+          method: b.payoutPaymentMethod,
+        };
+      },
+    });
+  }
+
+  /** مكافأة نهاية خدمة صُرفت مباشرة خارج المسير */
+  private eosPayouts(): SourceHandler {
+    return this.employeeCash({
+      type: JournalSource.EOS_PAYOUT,
+      entity: EndOfService,
+      event: 'disburse',
+      where: (qb) =>
+        qb
+          .andWhere('x.eosAmount > 0')
+          .andWhere('x.isDisbursed = true')
+          .andWhere('x.disbursedAt >= :activatedAt')
+          .orderBy('x.disbursedAt', 'ASC'),
+      load: async (manager, id, tenantId) => {
+        const eos = await manager.findOneOrFail(EndOfService, {
+          where: { id, tenantId },
+        });
+        return {
+          employeeId: eos.employeeId,
+          amount: eos.eosAmount,
+          at: eos.disbursedAt ?? new Date(),
+          debit: SystemAccount.EOS_EXPENSE,
+          description: 'صرف مكافأة نهاية خدمة',
+          withParty: false,
+          method: eos.payoutPaymentMethod,
+        };
+      },
+    });
+  }
+
+  /** خصم حُصّل من الموظف مباشرة: نقدية واردة مقابل إيراد الجزاءات */
+  private deductionCollections(): SourceHandler {
+    return this.employeeCash({
+      type: JournalSource.DEDUCTION_COLLECTION,
+      entity: Deduction,
+      event: 'collect',
+      where: (qb) =>
+        qb
+          .andWhere('x.totalAmount > 0')
+          .andWhere('x.isDisbursed = true')
+          .andWhere('x.disbursedAt >= :activatedAt')
+          .orderBy('x.disbursedAt', 'ASC'),
+      load: async (manager, id, tenantId) => {
+        const d = await manager.findOneOrFail(Deduction, {
+          where: { id, tenantId },
+        });
+        return {
+          employeeId: d.employeeId,
+          // سالب: القيد معكوس الاتجاه (مدين النقدية، دائن الجزاءات)
+          amount: -Number(d.totalAmount),
+          at: d.disbursedAt ?? new Date(),
+          debit: SystemAccount.EMPLOYEE_PENALTIES,
+          description: `تحصيل خصم «${d.name}»`,
+          withParty: false,
+          method: d.payoutPaymentMethod,
         };
       },
     });
@@ -1294,6 +1368,7 @@ export class PostingService {
           debit: SystemAccount.LEAVE_PAY,
           description: `صرف بدل إجازة (${Number(s.unusedLeaveDays)} يوم)`,
           withParty: false,
+          method: s.payoutPaymentMethod,
         };
       },
     });
@@ -1347,6 +1422,8 @@ export class PostingService {
       debit: SystemAccount;
       description: string;
       withParty?: boolean;
+      /** cash (الافتراضي) أو bank_transfer */
+      method?: string | null;
     }>;
   }): SourceHandler {
     const { type, event } = config;
@@ -1372,7 +1449,7 @@ export class PostingService {
               ? null
               : { type: PartyType.EMPLOYEE, id: doc.employeeId },
         });
-        e.addId(this.paymentAccount(ctx, 'cash'), -Number(doc.amount), {
+        e.addId(this.paymentAccount(ctx, doc.method ?? 'cash'), -Number(doc.amount), {
           branchId,
         });
         return {

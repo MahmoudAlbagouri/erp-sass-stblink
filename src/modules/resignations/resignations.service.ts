@@ -14,6 +14,11 @@ import { CreateResignationDto } from './dto/create-resignation.dto';
 import { DecisionResignationDto } from './dto/decision-resignation.dto';
 import { Employee } from '../employees/entities/employee.entity';
 import { DomainEvents } from '../../common/events/domain-events';
+import type { CurrentUserData } from '../../common/types/auth.types';
+import { PERMS } from '../../common/constants/permissions';
+import { actorOf, ApprovalsService } from '../approvals/approvals.service';
+import { lockRequest } from '../approvals/request-lock';
+import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 
 @Injectable()
 export class ResignationsService {
@@ -22,6 +27,8 @@ export class ResignationsService {
     private reqRepo: Repository<ResignationRequest>,
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
     private readonly events: DomainEvents,
+    private readonly approvals: ApprovalsService,
+    private readonly rules: EmploymentRulesService,
   ) {}
 
   // ✅ دالة جديدة لجلب طلبات الموظف الحالي
@@ -46,6 +53,7 @@ export class ResignationsService {
       where: { id: employeeId, tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
+    await this.rules.assertCanRequest(tenantId, employeeId);
 
     const pendingReq = await this.reqRepo.findOne({
       where: { employeeId, tenantId, status: ResignationStatus.PENDING },
@@ -69,6 +77,10 @@ export class ResignationsService {
     });
 
     const saved = await this.reqRepo.save(request);
+    await this.approvals.open(
+      { tenantId, type: 'resignation', requestId: saved.id, employeeId },
+      actorUserId,
+    );
     this.events.emit('resignation.submitted', {
       tenantId,
       actorUserId,
@@ -83,9 +95,9 @@ export class ResignationsService {
   async makeDecision(
     id: string,
     dto: DecisionResignationDto,
-    tenantId: string,
-    actorUserId?: string,
+    user: CurrentUserData,
   ): Promise<ResignationRequest> {
+    const { tenantId } = user;
     const request = await this.reqRepo.findOne({ where: { id, tenantId } });
     if (!request) throw new NotFoundException('طلب الاستقالة غير موجود');
 
@@ -95,14 +107,50 @@ export class ResignationsService {
       );
     }
 
-    request.status = dto.newStatus;
-    request.managerNotes = dto.managerNotes;
-    request.decisionDate = new Date();
+    const { final, saved } = await this.reqRepo.manager.transaction(
+      async (manager) => {
+        await lockRequest(manager, ResignationRequest, {
+          id,
+          tenantId,
+          status: ResignationStatus.PENDING,
+        });
+        const outcome = await this.approvals.decide(
+          {
+            tenantId,
+            type: 'resignation',
+            requestId: request.id,
+            employeeId: request.employeeId,
+          },
+          actorOf(user),
+          PERMS.RESIGNATION_APPROVE.name,
+          {
+            status: dto.newStatus,
+            notes: dto.managerNotes,
+            reasonCode: dto.reasonCode,
+          },
+          manager,
+        );
+        if (!outcome.final) return { final: false, saved: request };
+        request.status = dto.newStatus;
+        request.managerNotes = dto.managerNotes;
+        request.decisionDate = new Date();
+        return { final: true, saved: await manager.save(request) };
+      },
+    );
+    if (!final) {
+      this.events.emit('request.step_approved', {
+        tenantId,
+        actorUserId: user.id,
+        type: 'resignation',
+        requestId: request.id,
+        employeeId: request.employeeId,
+      });
+      return request;
+    }
 
-    const saved = await this.reqRepo.save(request);
     this.events.emit('resignation.decided', {
       tenantId,
-      actorUserId,
+      actorUserId: user.id,
       requestId: saved.id,
       employeeId: saved.employeeId,
       status: saved.status,
@@ -122,8 +170,21 @@ export class ResignationsService {
     if (!request)
       throw new NotFoundException('لا يوجد طلب استقالة معلق لإلغائه');
 
-    request.status = ResignationStatus.CANCELLED;
-    const saved = await this.reqRepo.save(request);
+    // سحب وقرار في اللحظة نفسها: أيهما سبق، والثاني يُخبَر
+    const saved = await this.reqRepo.manager.transaction(async (manager) => {
+      await lockRequest(manager, ResignationRequest, {
+        id: request.id,
+        tenantId,
+        status: ResignationStatus.PENDING,
+      });
+      request.status = ResignationStatus.CANCELLED;
+      const row = await manager.save(request);
+      await this.approvals.withdraw(
+        { tenantId, type: 'resignation', requestId: row.id },
+        manager,
+      );
+      return row;
+    });
     this.events.emit('resignation.cancelled', {
       tenantId,
       actorUserId,
