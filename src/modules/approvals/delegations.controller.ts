@@ -20,7 +20,8 @@ import {
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { managerChain } from './org.util';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
+import { managerChain, substitutedBy } from './org.util';
 import { canPickSubstitute, DelegationsService } from './delegations.service';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -57,16 +58,9 @@ export class DelegationsController {
     @Param('employeeId', ParseUUIDPipe) employeeId: string,
     @Query() query: SubstituteOptionsQueryDto,
   ) {
-    // صاحب صلاحية الاعتماد أو التسجيل، أو مدير الموظف في الهيكل
-    if (!canPickSubstitute(user)) {
-      const chain = await managerChain(
-        this.dataSource.manager,
-        user.tenantId,
-        employeeId,
-      );
-      if (!chain.some((m) => m.employeeId === user.employeeId)) {
-        throw new ForbiddenException('اختيار البديل لمن يعتمد الإجازة');
-      }
+    // صاحب صلاحية الاعتماد أو التسجيل، أو مدير الموظف في الهيكل، أو من ينوب عنه
+    if (!canPickSubstitute(user) && !(await this.leads(user, employeeId))) {
+      throw new ForbiddenException('اختيار البديل لمن يعتمد الإجازة');
     }
     return this.delegations.options(
       user,
@@ -74,6 +68,25 @@ export class DelegationsController {
       query.from.slice(0, 10),
       query.to.slice(0, 10),
     );
+  }
+
+  /** فوقه في الهيكل، أو بديل اليوم عمّن فوقه (له القرار في طلبات فريقه) */
+  private async leads(
+    user: CurrentUserData,
+    employeeId: string,
+  ): Promise<boolean> {
+    if (!user.employeeId) return false;
+    const { manager } = this.dataSource;
+    const { today } = await tenantCalendarOf(manager, user.tenantId);
+    const [chain, absent] = await Promise.all([
+      managerChain(manager, user.tenantId, employeeId),
+      substitutedBy(manager, user.tenantId, user.employeeId, today),
+    ]);
+    const leaders = new Set([
+      user.employeeId,
+      ...absent.map((a) => a.employeeId),
+    ]);
+    return chain.some((m) => leaders.has(m.employeeId));
   }
 
   /** كل تفويضات الشركة: الجارية والقادمة والمنتهية */

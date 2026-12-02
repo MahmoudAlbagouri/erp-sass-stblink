@@ -65,7 +65,7 @@ export const NOTIFICATION_TYPES = {
   // شؤون الموظفين
   org_change: type('تغيير في الهيكل التنظيمي', 'hr', 'network'),
   contract_expiry: type('انتهاء عقد', 'hr', 'file-text'),
-  iqama_expiry: type('انتهاء إقامة', 'hr', 'id-card'),
+  iqama_expiry: type('انتهاء إقامة أو تصريح عمل', 'hr', 'id-card'),
   probation_end: type('انتهاء فترة التجربة', 'hr', 'user-check'),
   contract_renewed: type('تجديد عقد', 'hr', 'file-check'),
   employee_onboarded: type('موظف جديد', 'hr', 'user-plus'),

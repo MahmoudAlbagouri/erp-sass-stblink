@@ -10,7 +10,7 @@ import { EntityManager, Repository } from 'typeorm';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
 import { Loan, LoanStatus } from './entities/loan.entity';
-import { CreateLoanDto } from './dto/create-loan.dto';
+import { CreateLoanDto, MIN_LOAN_INSTALLMENTS } from './dto/create-loan.dto';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { PERMS } from '../../common/constants/permissions';
@@ -18,7 +18,7 @@ import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockEmployee, lockRequest } from '../approvals/request-lock';
 import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
-import { EOSService } from '../eos/eos.service';
+import { type EosEstimate, EOSService } from '../eos/eos.service';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { monthsToRepay } from '../hr-settings/debt-cap.util';
@@ -38,14 +38,19 @@ export interface LoanLimits {
   outstanding: number;
   /** ما بقي من السقف لقرض جديد */
   available: number;
-  /** السقف مفعّل في إعدادات الموارد البشرية */
+  /** السقف مفعّل في إعدادات الموارد البشرية، وقانون الدولة يُراكم له مكافأة */
   enforced: boolean;
+  /** قانون دولة الشركة يُراكم لهذا الموظف مكافأة نهاية خدمة على المنشأة */
+  eosApplies: boolean;
   totalSalary: number;
   debtPercent: number;
   /** أقصى خصم شهري للسلف والقروض معاً */
   monthlyCap: number;
   /** ما بقي منه لقسط جديد */
   monthlyRoom: number;
+  /** أقل قيمة لقرض (إعداد الشركة؛ 0 = بلا حد) وأقل عدد لأقساطه */
+  minAmount: number;
+  minInstallments: number;
 }
 
 @Injectable()
@@ -66,31 +71,33 @@ export class LoansService {
     options: {
       excludeLoanId?: string;
       /** نهاية خدمته محسوبة من قبل (لا تتأثر بقروضه) */
-      eosAccrued?: number;
+      eos?: EosEstimate;
       manager?: EntityManager;
     } = {},
   ): Promise<LoanLimits> {
     const manager = options.manager ?? this.repo.manager;
-    const eosAccrued =
-      options.eosAccrued ??
-      (await this.eos.estimate(tenantId, employeeId)).amount;
+    const eos = options.eos ?? (await this.eos.estimate(tenantId, employeeId));
     const policy = await this.settings.get(tenantId, manager);
     const capacity = await this.rules.debtCapacity(tenantId, employeeId, {
       excludeLoanId: options.excludeLoanId,
       manager,
     });
     return {
-      eosAccrued,
+      eosAccrued: eos.amount,
       outstanding: capacity.outstandingLoans,
       available: Decimal.max(
-        new Decimal(eosAccrued).minus(capacity.outstandingLoans),
+        new Decimal(eos.amount).minus(capacity.outstandingLoans),
         0,
       ).toNumber(),
-      enforced: policy.loanEosLimit,
+      // دولة لا يُراكم قانونها مكافأة: لا سقف يُقاس عليه، ويبقى حد الخصم الشهري
+      enforced: policy.loanEosLimit && eos.accrues,
+      eosApplies: eos.accrues,
       totalSalary: capacity.totalSalary,
       debtPercent: capacity.percent,
       monthlyCap: capacity.cap,
       monthlyRoom: capacity.room,
+      minAmount: policy.minLoan,
+      minInstallments: MIN_LOAN_INSTALLMENTS,
     };
   }
 
@@ -104,7 +111,7 @@ export class LoansService {
     loan: { employeeId: string; total: Decimal; installment: Decimal },
     options: {
       excludeLoanId?: string;
-      eosAccrued: number;
+      eos: EosEstimate;
       manager: EntityManager;
     },
   ): Promise<{ limits: LoanLimits; exceeds: boolean }> {
@@ -112,6 +119,11 @@ export class LoansService {
     if (limits.totalSalary <= 0) {
       throw new BadRequestException(
         'لا راتب مسجّل لهذا الموظف: سجّل راتبه قبل القرض',
+      );
+    }
+    if (loan.total.lt(limits.minAmount)) {
+      throw new BadRequestException(
+        `أقل قيمة لقرض في شركتك ${limits.minAmount}`,
       );
     }
     if (loan.installment.gt(limits.monthlyRoom)) {
@@ -154,10 +166,7 @@ export class LoansService {
     const installment = total
       .div(dto.installmentsCount)
       .toDecimalPlaces(decimals, Decimal.ROUND_UP);
-    const { amount: eosAccrued } = await this.eos.estimate(
-      tenantId,
-      employeeId,
-    );
+    const eos = await this.eos.estimate(tenantId, employeeId);
 
     const saved = await this.repo.manager.transaction(async (manager) => {
       // طلبان معاً لا يمرّان من سقف يتسع لواحد
@@ -165,7 +174,7 @@ export class LoansService {
       const { exceeds } = await this.assertWithinLimits(
         user,
         { employeeId, total, installment },
-        { eosAccrued, manager },
+        { eos, manager },
       );
       const loan = await manager.save(
         this.repo.create({
@@ -176,7 +185,7 @@ export class LoansService {
           startDate: new Date(dto.startDate),
           paidInstallments: 0, // تهيئة القيمة افتراضياً
           paidAmount: 0,
-          eosAtRequest: eosAccrued,
+          eosAtRequest: eos.accrues ? eos.amount : null,
           exceedsEos: exceeds,
         }),
       );
@@ -232,10 +241,7 @@ export class LoansService {
     );
 
     const before = loan.status;
-    const { amount: eosAccrued } = await this.eos.estimate(
-      tenantId,
-      loan.employeeId,
-    );
+    const eos = await this.eos.estimate(tenantId, loan.employeeId);
     const { final, saved } = await this.repo.manager.transaction(
       async (manager) => {
         await lockEmployee(manager, tenantId, loan.employeeId);
@@ -248,7 +254,7 @@ export class LoansService {
               total: new Decimal(loan.totalAmount),
               installment: new Decimal(loan.monthlyInstallment),
             },
-            { excludeLoanId: loan.id, eosAccrued, manager },
+            { excludeLoanId: loan.id, eos, manager },
           );
           loan.exceedsEos = exceeds;
         }

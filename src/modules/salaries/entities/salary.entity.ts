@@ -10,6 +10,18 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { PaymentMethodEnum } from '../../../common/enums/salary.enums';
+import type { TaxCategory } from '../../hr-settings/income-tax.util';
+
+/** رصيد ضريبي أول المدة: شركة بدأت النظام في منتصف السنة */
+export interface TaxOpening {
+  year: number;
+  /** أيام خدمته في السنة قبل النظام (30 للشهر) */
+  days: number;
+  /** وعاؤه فيها بعد حصة التأمينات */
+  base: number;
+  /** ما خُصم منه */
+  tax: number;
+}
 
 @Entity('salaries')
 export class Salary {
@@ -34,7 +46,7 @@ export class Salary {
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   totalSalary!: number;
 
-  /** خاضع للتأمينات الاجتماعية (تُخصم حصته من الأساسي وبدل السكن) */
+  /** خاضع للتأمينات الاجتماعية (تُحسب حصته بقانون دولة الشركة) */
   @Column({ name: 'insurance_enrolled', default: true })
   insuranceEnrolled!: boolean;
 
@@ -56,6 +68,48 @@ export class Salary {
     nullable: true,
   })
   insuranceEmployerRate?: number | null;
+
+  /** نظامه في تأمينات دولته (قديم/جديد)؛ فارغ = نظام الدولة الافتراضي */
+  @Column({
+    name: 'insurance_cohort',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  insuranceCohort?: string | null;
+
+  /** أجر الاشتراك المسجّل إن اختلف عن راتبه (فارغ = يُحسب من الراتب) */
+  @Column({
+    name: 'insurance_wage',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    nullable: true,
+  })
+  insuranceWage?: number | null;
+
+  /** معاملته في ضريبة الدخل: جهته الأصلية، ذو إعاقة، جهة غير أصلية، أو معفى */
+  @Column({
+    name: 'tax_category',
+    type: 'varchar',
+    length: 12,
+    default: 'main',
+  })
+  taxCategory!: TaxCategory;
+
+  /** ما يدفعه شهرياً في تأمين خاص (حياة، صحي، صندوق): يُطرح من وعاء الضريبة */
+  @Column({
+    name: 'tax_private_insurance',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    nullable: true,
+  })
+  taxPrivateInsurance?: number | null;
+
+  /** ما مضى من سنته الضريبية قبل النظام (أيام، وعاء، وضريبة خُصمت) */
+  @Column({ name: 'tax_opening', type: 'jsonb', nullable: true })
+  taxOpening?: TaxOpening | null;
 
   // ✅ طريقة الدفع (نقدي / بنكي)
   @Column({

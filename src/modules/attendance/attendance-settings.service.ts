@@ -27,6 +27,7 @@ import {
   HolidayQueryDto,
   UpdateHolidayDto,
 } from './dto/holiday.dto';
+import { getLabor } from '../../common/constants/labor';
 import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import {
   type AttendanceCalendar,
@@ -101,7 +102,7 @@ export class AttendanceSettingsService {
       deductAbsence: false,
       deductLateness: false,
       payOvertime: false,
-      overtimeRatePercent: 150,
+      overtimeRatePercent: getLabor(tenant?.country).overtimePercent,
       overtimeMinMinutes: 30,
       syncBiometrics: false,
     };

@@ -327,10 +327,7 @@ export class AuthService {
     if (!user.tenantId || user.isSuperAdmin || user.isSystemAdmin) {
       return { permissions: [], branchIds: [] };
     }
-    const { today } = await tenantCalendarOf(
-      this.entityManager,
-      user.tenantId,
-    );
+    const { today } = await tenantCalendarOf(this.entityManager, user.tenantId);
     return delegatedAccess(this.entityManager, user.tenantId, user.id, today);
   }
 

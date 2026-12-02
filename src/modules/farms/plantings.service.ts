@@ -83,6 +83,9 @@ export interface PlantStatusChange {
   userId?: string | null;
 }
 
+/** الوسم بأرقامه ست خانات: R2 قبل R10 في ترتيب النص */
+const TAG_ORDER_SQL = String.raw`regexp_replace(regexp_replace(pl.tag, '(\d+)', '00000\1', 'g'), '\d*(\d{6})', '\1', 'g')`;
+
 @Injectable()
 export class PlantingsService {
   constructor(
@@ -549,9 +552,11 @@ export class PlantingsService {
     if (query.search) {
       qb.andWhere('pl.tag ILIKE :s', { s: `%${query.search.trim()}%` });
     }
+    // الوسم يُبنى من أكواد المكان (A-B1-R2-07) فترتيبه ترتيب الأرض، وأرقامه تُقارن
+    // أرقاماً (R2 قبل R10). مسار الوحدة معرّفات عشوائية لا ترتيب لها
     const [data, total] = await qb
-      .orderBy('unit.path', 'ASC')
-      .addOrderBy('pl.position', 'ASC', 'NULLS LAST')
+      .addSelect(TAG_ORDER_SQL, 'tag_order')
+      .orderBy('tag_order', 'ASC')
       .addOrderBy('pl.tag', 'ASC')
       .skip(skip)
       .take(limit)

@@ -48,7 +48,7 @@ export class RequestsController {
     return this.requests.mine(user, query);
   }
 
-  /** عدد ما ينتظر قراري وعدد طلباتي المعلّقة */
+  /** عدد ما ينتظر قراري، وطلباتي المعلّقة، ومن تحتي في الهيكل (ومن أنوب عنهم) */
   @Get('counts')
   counts(@CurrentUser() user: CurrentUserData) {
     return this.requests.counts(user);

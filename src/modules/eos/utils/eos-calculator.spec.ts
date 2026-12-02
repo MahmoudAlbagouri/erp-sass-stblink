@@ -1,32 +1,183 @@
 import Decimal from 'decimal.js';
+import {
+  getLabor,
+  type NationalityGroup,
+} from '../../../common/constants/labor';
 import { EOSReason } from '../entities/eos.entity';
-import { eosAmountOf, serviceYearsBetween } from './eos-calculator';
+import { type EosInput, eosOf, serviceYearsBetween } from './eos-calculator';
 
-const years = (n: number) => new Decimal(n);
-const amount = (n: number, reason: EOSReason) =>
-  eosAmountOf(years(n), 6000, reason).toDecimalPlaces(2).toNumber();
+const { RESIGNATION, CONTRACT_END, RETIREMENT, OTHER } = EOSReason;
 
-describe('مكافأة نهاية الخدمة (المادتان 84 و85)', () => {
-  it('نصف راتب لكل سنة من الخمس الأولى، ثم راتب كامل', () => {
-    expect(amount(1, EOSReason.CONTRACT_END)).toBe(3000);
-    expect(amount(5, EOSReason.CONTRACT_END)).toBe(15000);
-    expect(amount(8, EOSReason.CONTRACT_END)).toBe(33000);
+interface Case {
+  years?: number;
+  months?: number;
+  reason?: EOSReason;
+  group?: NationalityGroup | null;
+  insured?: boolean;
+  start?: string;
+}
+
+/** أساسي 4000، سكن 1000، إجمالي 6000 — وافد غير مؤمَّن فُسخ عقده ما لم يُذكر */
+const eos = (country: string, c: Case = {}) => {
+  const start = new Date(`${c.start ?? '2010-01-01'}T00:00:00`);
+  const end = new Date(start);
+  end.setFullYear(end.getFullYear() + (c.years ?? 0));
+  end.setMonth(end.getMonth() + (c.months ?? 0));
+  const input: EosInput = {
+    startDate: start,
+    endDate: end,
+    reason: c.reason ?? EOSReason.TERMINATION,
+    basicSalary: 4000,
+    housingAllowance: 1000,
+    totalSalary: 6000,
+    group: c.group === undefined ? 'expat' : c.group,
+    insured: c.insured ?? false,
+  };
+  const result = eosOf(getLabor(country).eos, input);
+  return { ...result, value: result.amount.toDecimalPlaces(2).toNumber() };
+};
+
+const value = (country: string, c: Case = {}) => eos(country, c).value;
+
+describe('نهاية الخدمة بقانون الدولة', () => {
+  describe('السعودية (84 و85): الإجمالي، وللكل', () => {
+    it('نصف شهر لكل سنة من الخمس الأولى، ثم شهر', () => {
+      expect(value('SA', { years: 1 })).toBe(3000);
+      expect(value('SA', { years: 5 })).toBe(15_000);
+      expect(value('SA', { years: 8, group: 'citizen' })).toBe(33_000);
+      expect(value('SA', { years: 8, insured: true })).toBe(33_000);
+      expect(value('SA', { years: 8, group: null })).toBe(33_000);
+    });
+
+    it.each([
+      [1, 0],
+      [2, 2000],
+      [4, 4000],
+      [5, 10_000],
+      [9, 26_000],
+      [10, 45_000],
+    ])('الاستقالة بعد %i سنوات', (years, amount) => {
+      expect(value('SA', { years, reason: RESIGNATION })).toBe(amount);
+    });
   });
 
-  it('الاستقالة: لا شيء، ثلث، ثلثان، ثم كاملة', () => {
-    expect(amount(1.99, EOSReason.RESIGNATION)).toBe(0);
-    expect(amount(2, EOSReason.RESIGNATION)).toBe(2000);
-    expect(amount(5, EOSReason.RESIGNATION)).toBe(10000);
-    expect(amount(10, EOSReason.RESIGNATION)).toBe(45000);
+  it('الإمارات: 21 يوماً أساسي ثم 30، سنة على الأقل، وسقف سنتين، والمواطن معاشه', () => {
+    expect(value('AE', { months: 11 })).toBe(0);
+    expect(value('AE', { years: 1 })).toBe(2800);
+    expect(value('AE', { years: 10 })).toBe(34_000);
+    expect(value('AE', { years: 10, reason: RESIGNATION })).toBe(34_000);
+    expect(eos('AE', { years: 40 })).toMatchObject({
+      value: 96_000,
+      note: 'بلغت سقفها 24 شهراً',
+    });
+    expect(value('AE', { years: 10, group: 'citizen' })).toBe(0);
+  });
+
+  it('الكويت: 15 يوماً من 26 بالإجمالي ثم شهر، سقف سنة ونصف، والاستقالة', () => {
+    expect(value('KW', { years: 5 })).toBe(17_307.69);
+    expect(value('KW', { years: 7 })).toBe(29_307.69);
+    expect(value('KW', { years: 40, group: 'citizen' })).toBe(108_000);
+    const resigned = (years: number) =>
+      value('KW', { years, reason: RESIGNATION });
+    expect(resigned(2)).toBe(0);
+    expect(resigned(4)).toBe(6923.08);
+    expect(resigned(5)).toBe(11_538.46);
+    expect(resigned(10)).toBe(47_307.69);
+  });
+
+  it('قطر: ثلاثة أسابيع أساسي بعد سنة', () => {
+    expect(value('QA', { months: 11 })).toBe(0);
+    expect(value('QA', { years: 4 })).toBe(11_200);
+  });
+
+  it('البحرين: على المنشأة ما قبل مارس 2024 وحده', () => {
+    // 2020-03 حتى 2024-03 أربع سنوات: 3×½ + 1
+    expect(value('BH', { start: '2020-03-01', years: 6 })).toBe(10_000);
+    expect(value('BH', { start: '2025-01-01', years: 2 })).toBe(0);
+  });
+
+  it('عُمان: شهر أساسي لكل سنة، حتى نظام الادخار', () => {
+    expect(value('OM', { years: 6 })).toBe(24_000);
+    expect(value('OM', { years: 6, group: 'citizen' })).toBe(0);
+    const late = eos('OM', { start: '2024-07-19', years: 5 });
+    expect(late.countedYears.toNumber()).toBe(3);
+    expect(late.value).toBe(12_000);
+  });
+
+  it.each(['JO', 'YE', 'SY', 'LB'])(
+    '%s: شهر لكل سنة لغير المشمول بالضمان فقط',
+    (code) => {
+      expect(value(code, { years: 3 })).toBe(18_000);
+      expect(value(code, { years: 3, insured: true })).toBe(0);
+    },
+  );
+
+  it('العراق: أسبوعان لكل سنة', () => {
+    expect(value('IQ', { years: 3 })).toBe(8400);
+  });
+
+  it('فلسطين: شهر بعد سنة، والاستقالة ثلث فثلثان فكاملة', () => {
+    expect(value('PS', { months: 11 })).toBe(0);
+    expect(value('PS', { years: 3, group: 'citizen' })).toBe(18_000);
+    expect(value('PS', { years: 3, reason: RESIGNATION })).toBe(6000);
+    expect(value('PS', { years: 6, reason: RESIGNATION })).toBe(24_000);
+    expect(value('PS', { years: 10, reason: RESIGNATION })).toBe(60_000);
+  });
+
+  it('مصر: بالسبب، والمؤمَّن عليه معاشه من التأمينات', () => {
+    const insured = { group: 'citizen' as const, insured: true };
+    expect(value('EG', { ...insured, years: 4 })).toBe(48_000);
+    const ended = { ...insured, reason: CONTRACT_END };
+    expect(value('EG', { ...ended, years: 4 })).toBe(0);
+    expect(value('EG', { ...ended, years: 6 })).toBe(36_000);
+    for (const reason of [RESIGNATION, OTHER]) {
+      expect(value('EG', { ...insured, years: 6, reason })).toBe(0);
+    }
+    const retired = { ...insured, years: 8, reason: RETIREMENT };
+    expect(value('EG', retired)).toBe(0);
+    expect(value('EG', { ...retired, insured: false })).toBe(33_000);
+  });
+
+  it('المغرب: ساعات من 191 بالفصل وحده، بعد ستة أشهر', () => {
+    expect(value('MA', { months: 5 })).toBe(0);
+    // 5×96 + 5×144 + 2×192 = 1584 ساعة
+    expect(value('MA', { years: 12 })).toBe(49_759.16);
+    expect(value('MA', { years: 12, reason: RESIGNATION })).toBe(0);
+  });
+
+  it('تونس: يوم عن كل شهر بالفصل وحده، وسقف ثلاثة أشهر', () => {
+    expect(value('TN', { years: 5 })).toBe(12_000);
+    expect(value('TN', { years: 20 })).toBe(18_000);
+    expect(value('TN', { years: 5, reason: CONTRACT_END })).toBe(0);
+  });
+
+  it('السودان: شرائح الأساسي، وسقف 36 شهراً، والاستقالة', () => {
+    expect(value('SD', { years: 2 })).toBe(0);
+    expect(value('SD', { years: 10 })).toBe(40_000);
+    // 10 + 5×1.5 + 1×1.75
+    expect(value('SD', { years: 16 })).toBe(77_000);
+    expect(value('SD', { years: 40 })).toBe(144_000);
+    expect(value('SD', { years: 4, reason: RESIGNATION })).toBe(4000);
+    expect(value('SD', { years: 10, reason: RESIGNATION })).toBe(20_000);
+  });
+
+  it('ليبيا: الوافد غير المشمول بالضمان', () => {
+    expect(value('LY', { years: 7 })).toBe(27_000);
+    expect(value('LY', { years: 7, insured: true })).toBe(0);
+    expect(value('LY', { years: 7, group: 'citizen' })).toBe(0);
+  });
+
+  it('الجزائر: لا صيغة نظامية، ويُقال لماذا', () => {
+    const none = eos('DZ', { years: 7 });
+    expect(none.value).toBe(0);
+    expect(none.note).toContain('لا يفرض');
   });
 
   it('المدة تقويمية لا قسمة على 365', () => {
     const at = (day: string) => new Date(`${day}T00:00:00`);
-    expect(serviceYearsBetween(at('2020-02-29'), at('2025-02-28')).lt(5)).toBe(
-      true,
-    );
-    expect(
-      serviceYearsBetween(at('2020-03-01'), at('2025-03-01')).toNumber(),
-    ).toBe(5);
+    const almost = serviceYearsBetween(at('2020-02-29'), at('2025-02-28'));
+    expect(almost.lt(new Decimal(5))).toBe(true);
+    const exact = serviceYearsBetween(at('2020-03-01'), at('2025-03-01'));
+    expect(exact.toNumber()).toBe(5);
   });
 });

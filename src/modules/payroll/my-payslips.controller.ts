@@ -4,9 +4,11 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { FEATURES } from '../../common/constants/features';
 import {
   CurrentUser,
@@ -14,6 +16,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
+import { ReportService } from '../../common/reports/report.service';
 import { apiTag } from '../../config/swagger.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { MyPayslipsService } from './my-payslips.service';
@@ -29,7 +32,10 @@ import { MyPayslipsService } from './my-payslips.service';
 @UseGuards(JwtAuthGuard, SubscriptionGuard)
 @RequiresFeature(FEATURES.PAYROLL_MODULE)
 export class MyPayslipsController {
-  constructor(private readonly payslips: MyPayslipsService) {}
+  constructor(
+    private readonly payslips: MyPayslipsService,
+    private readonly reports: ReportService,
+  ) {}
 
   /** قسائم راتبي بعد تأكيد الصرف، الأحدث أولاً */
   @Get()
@@ -44,5 +50,16 @@ export class MyPayslipsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.payslips.detail(user, id);
+  }
+
+  /** قسيمة راتبي ملف PDF بشعار الشركة (للبنك أو السفارة) */
+  @Get(':id/pdf')
+  async pdf(
+    @CurrentUser() user: CurrentUserData,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const report = await this.payslips.report(user, id);
+    await this.reports.sendReport(res, 'pdf', report);
   }
 }

@@ -8,12 +8,14 @@ import {
   Param,
   ParseUUIDPipe,
   Delete,
+  HttpCode,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import { EOSService } from './eos.service';
-import { CreateEOSDto } from './dto/create-eos.dto';
+import { NoAudit } from '../audit/audit.decorator';
+import { CreateEOSDto, PreviewEOSDto } from './dto/create-eos.dto';
 import { UpdateEOSDto } from './dto/update-eos.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -46,6 +48,17 @@ export class EOSController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.eosService.create(dto, tenantId, user.id);
+  }
+
+  /** حساب المكافأة بقانون دولة الشركة قبل تسجيلها: المبلغ وكيف وصل إليه (لا يُحفظ شيء) */
+  @Post('preview')
+  @HttpCode(200)
+  @NoAudit()
+  @Permissions(PERMS.EOS_CREATE)
+  @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
+  @UseGuards(PermissionsGuard)
+  preview(@Body() dto: PreviewEOSDto, @CurrentTenantId() tenantId: string) {
+    return this.eosService.preview(tenantId, dto);
   }
 
   /** مكافأة نهاية خدمة موظف لو انتهت خدمته اليوم (تقدير بلا حفظ) */

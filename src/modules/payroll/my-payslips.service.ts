@@ -5,6 +5,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import Decimal from 'decimal.js';
 import { Repository } from 'typeorm';
 import { type CurrentUserData } from '../../common/decorators/current-user.decorator';
+import { getLabor } from '../../common/constants/labor';
+import type { ReportDefinition } from '../../common/reports/report.service';
+import { moneyDecimalsOf } from '../../common/utils/money.util';
+import { Employee } from '../employees/entities/employee.entity';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { PayrollItem } from './entities/payroll-item.entity';
 
 const EARNINGS: [keyof PayrollItem, string][] = [
@@ -20,6 +25,8 @@ const EARNINGS: [keyof PayrollItem, string][] = [
 
 const DEDUCTIONS: [keyof PayrollItem, string][] = [
   ['insuranceDeduction', 'التأمينات الاجتماعية'],
+  ['incomeTax', 'ضريبة الدخل'],
+  ['leviesDeduction', 'استقطاعات قانونية'],
   ['loanDeduction', 'قسط القرض'],
   ['advanceDeduction', 'سداد السلفة'],
   ['unpaidLeaveDeduction', 'إجازة بدون راتب'],
@@ -37,6 +44,7 @@ export class MyPayslipsService {
   constructor(
     @InjectRepository(PayrollItem)
     private readonly items: Repository<PayrollItem>,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   private employeeIdOf(user: CurrentUserData): string {
@@ -82,7 +90,20 @@ export class MyPayslipsService {
     if (!item) throw new NotFoundException('القسيمة غير موجودة');
 
     const earnings = this.linesOf(item, EARNINGS);
-    const deductions = this.linesOf(item, DEDUCTIONS);
+    const insuranceName =
+      getLabor(await this.hrSettings.countryOf(user.tenantId)).insurance
+        ?.name ?? 'التأمينات الاجتماعية';
+    const deductions = this.linesOf(
+      item,
+      DEDUCTIONS.map(([column, label]) => [
+        column,
+        {
+          insuranceDeduction: insuranceName,
+          incomeTax: item.incomeTaxCalc?.name,
+          leviesDeduction: item.levyLines?.map((l) => l.name).join('، '),
+        }[column as string] ?? label,
+      ]),
+    );
     return {
       ...this.summaryOf(item),
       earnings,
@@ -94,7 +115,53 @@ export class MyPayslipsService {
       overtimeMinutes: item.overtimeMinutes,
       insuranceBase: item.insuranceBase,
       insuranceEmployer: item.insuranceEmployer,
+      insuranceName,
+      insuranceLines: item.insuranceLines ?? [],
+      /** كيف حُسبت ضريبة الشهر (null = لا ضريبة) */
+      incomeTax: item.incomeTaxCalc ?? null,
       notes: item.notes ?? null,
+    };
+  }
+
+  /** القسيمة جدولاً للطباعة: المستحقات، ثم الخصومات، ثم الصافي */
+  async report(
+    user: CurrentUserData,
+    id: string,
+  ): Promise<ReportDefinition & { filename: string }> {
+    const slip = await this.detail(user, id);
+    const { manager } = this.items;
+    const [employee, decimals] = await Promise.all([
+      manager.findOneOrFail(Employee, {
+        where: { id: this.employeeIdOf(user), tenantId: user.tenantId },
+        withDeleted: true,
+      }),
+      moneyDecimalsOf(manager, user.tenantId),
+    ]);
+    const text = (amount: Decimal.Value) =>
+      new Decimal(amount).toFixed(decimals);
+    const row = (item: string, earning = '', deduction = '') => ({
+      item,
+      earning,
+      deduction,
+    });
+    const employer = new Decimal(slip.insuranceEmployer ?? 0);
+    return {
+      title: `قسيمة راتب ${slip.month}/${slip.year} — ${employee.fullName} (${employee.employeeCode})`,
+      columns: [
+        { header: 'البند', key: 'item' },
+        { header: 'المستحق', key: 'earning' },
+        { header: 'الخصم', key: 'deduction' },
+      ],
+      rows: [
+        ...slip.earnings.map((l) => row(l.label, text(l.amount))),
+        ...slip.deductions.map((l) => row(l.label, '', text(l.amount))),
+        row('الإجمالي', text(slip.totalEarnings), text(slip.totalDeductions)),
+        row('صافي الراتب', text(slip.netSalary)),
+        ...(employer.gt(0)
+          ? [row(`${slip.insuranceName} — على المنشأة`, text(employer))]
+          : []),
+      ],
+      filename: `payslip_${slip.year}_${slip.month}`,
     };
   }
 

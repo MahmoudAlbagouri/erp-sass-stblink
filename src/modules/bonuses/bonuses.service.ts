@@ -192,10 +192,7 @@ export class BonusesService {
     Object.assign(bonus, dto);
     if (dto.payoutDate) bonus.payoutDate = new Date(dto.payoutDate);
 
-    return this.payIfDue(
-      await this.bonusRepo.save(bonus),
-      actorUserId ?? null,
-    );
+    return this.payIfDue(await this.bonusRepo.save(bonus), actorUserId ?? null);
   }
 
   // ✅ دالة جديدة لتحديث حالة المكافأة (موافقة / رفض)

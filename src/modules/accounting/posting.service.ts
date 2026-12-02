@@ -56,7 +56,9 @@ import {
 } from '../sales/entities/sales-return.entity';
 import { dateOnly } from '../sales/utils/payment-recorder';
 import { Settlement } from '../settlements/entities/settlement.entity';
+import { getLabor } from '../../common/constants/labor';
 import {
+  COUNTRY_SYSTEM_ACCOUNTS,
   DEFAULT_PAYMENT_ACCOUNTS,
   DEFAULT_RECEIPT_ACCOUNTS,
   JournalSource,
@@ -294,7 +296,18 @@ export class PostingService {
       if (account.systemKey) keys.set(account.systemKey, account.id);
     }
     // حسابات أُضيفت للشجرة بعد تفعيل الشركة (الإنتاج): تُنشأ مرة واحدة
-    if (LATE_SYSTEM_ACCOUNTS.some((key) => !keys.has(key))) {
+    const missing = LATE_SYSTEM_ACCOUNTS.filter((key) => !keys.has(key));
+    // حسابات ضريبة الرواتب في شجرة دولها فقط: غيابها في غيرها ليس نقصاً
+    const [tenant] = missing.length
+      ? await manager.query<{ country: string | null }[]>(
+          `SELECT "country" FROM tenants WHERE "id" = $1`,
+          [tenantId],
+        )
+      : [];
+    const taxed = !!getLabor(tenant?.country).incomeTax;
+    if (
+      missing.some((key) => taxed || !COUNTRY_SYSTEM_ACCOUNTS.includes(key))
+    ) {
       for (const [key, id] of await ensureLateSystemAccounts(
         manager,
         tenantId,
@@ -1167,6 +1180,13 @@ export class PostingService {
               n(item.insuranceDeduction).plus(n(item.insuranceEmployer)),
               null,
             ],
+            // سالبة في ديسمبر: ردُّ ما زاد خصمه ينقص المستحق للمصلحة
+            [SystemAccount.PAYROLL_TAX_PAYABLE, n(item.incomeTax), null],
+            [
+              SystemAccount.PAYROLL_LEVIES_PAYABLE,
+              n(item.leviesDeduction),
+              null,
+            ],
           ];
           for (const [key, amount, who] of credits) {
             e.add(key, amount.neg(), { branchId, party: who });
@@ -1449,9 +1469,13 @@ export class PostingService {
               ? null
               : { type: PartyType.EMPLOYEE, id: doc.employeeId },
         });
-        e.addId(this.paymentAccount(ctx, doc.method ?? 'cash'), -Number(doc.amount), {
-          branchId,
-        });
+        e.addId(
+          this.paymentAccount(ctx, doc.method ?? 'cash'),
+          -Number(doc.amount),
+          {
+            branchId,
+          },
+        );
         return {
           ...base(ctx, type, id, event, null),
           date: dateOnly(doc.at, ctx.timezone),

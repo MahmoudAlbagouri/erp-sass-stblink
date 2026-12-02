@@ -7,6 +7,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { WageBase } from '../../../common/constants/labor';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { User } from '../../users/entities/user.entity';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -18,6 +19,18 @@ export enum EOSReason {
   CONTRACT_END = 'انتهاء عقد',
   RETIREMENT = 'تقاعد',
   OTHER = 'أخرى',
+}
+
+export interface EosCalculation {
+  country: string;
+  basis: WageBase | null;
+  wage: number;
+  serviceYears: number;
+  countedYears: number;
+  /** أشهر الأجر المستحقة قبل أثر السبب */
+  months: number;
+  factor: number;
+  note: string | null;
 }
 
 @Entity('end_of_service')
@@ -48,7 +61,21 @@ export class EndOfService {
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   eosAmount!: number;
 
-  // الراتب الأساسي الأخير المستخدم في الحساب
+  /** ما حسبه قانون الدولة؛ يختلف عن المصروف إن عدّلته الإدارة (null = سجل قديم) */
+  @Column({
+    name: 'calculated_amount',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    nullable: true,
+  })
+  calculatedAmount!: number | null;
+
+  /** كيف حُسبت وقتها: الدولة وأساس الأجر والمدة والأشهر وأثر السبب */
+  @Column({ type: 'jsonb', nullable: true })
+  calculation?: EosCalculation | null;
+
+  // الأجر الذي حُسبت به المكافأة
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   lastBasicSalary!: number;
 

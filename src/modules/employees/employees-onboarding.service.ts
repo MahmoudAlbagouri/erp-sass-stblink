@@ -19,7 +19,11 @@ import { OnboardEmployeeDto } from './dto/onboard-employee.dto';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { UserStatus } from '../../common/enums/user.enums';
 import { PaymentMethodEnum } from '../../common/enums/salary.enums';
-import { normalizeIban } from '../../common/utils/iban.util';
+import { getLabor } from '../../common/constants/labor';
+import { assertBankAccount } from '../../common/utils/iban.util';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { assertCohort } from '../hr-settings/insurance.util';
+import { assertResidency } from './residency.util';
 import { PermissionScope } from '../permissions/entities/permission.entity';
 import {
   calculateContractEndDate,
@@ -59,6 +63,7 @@ export class EmployeesOnboardingService {
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly events: DomainEvents,
     private readonly files: FilesService,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   async onboard(
@@ -94,6 +99,11 @@ export class EmployeesOnboardingService {
       dto.contract?.attachmentFileIds ?? [],
       tenantId,
     );
+
+    // قانون دولة الشركة: الإقامة، نظام التأمينات، وصيغة الحساب البنكي
+    const country = await this.hrSettings.countryOf(tenantId);
+    assertResidency(country, dto.nationalityType, dto.iqamaExpiryDate);
+    assertCohort(country, dto.salary?.insuranceCohort);
 
     // ✅ تنفيذ الـ Transaction وحفظ النتيجة
     const result = await this.dataSource.transaction(
@@ -225,7 +235,10 @@ export class EmployeesOnboardingService {
             contractType: dto.contract.contractType,
             startDate,
             endDate: calculatedEndDate,
-            annualLeaveDays: dto.contract.annualLeaveDays ?? 30,
+            annualLeaveDays:
+              dto.contract.annualLeaveDays ??
+              getLabor(country).annualLeave.suggested ??
+              getLabor(country).annualLeave.days,
             contractDurationYears: dto.contract.contractDurationMonths
               ? Math.floor(dto.contract.contractDurationMonths / 12)
               : undefined,
@@ -267,8 +280,13 @@ export class EmployeesOnboardingService {
             insuranceEnrolled: dto.salary.insuranceEnrolled ?? true,
             insuranceEmployeeRate: dto.salary.insuranceEmployeeRate ?? null,
             insuranceEmployerRate: dto.salary.insuranceEmployerRate ?? null,
+            insuranceCohort: dto.salary.insuranceCohort ?? null,
+            insuranceWage: dto.salary.insuranceWage ?? null,
+            taxCategory: dto.salary.taxCategory ?? 'main',
+            taxPrivateInsurance: dto.salary.taxPrivateInsurance ?? null,
+            taxOpening: dto.salary.taxOpening ?? null,
             paymentMethod: dto.salary.paymentMethod,
-            iban: isBank ? normalizeIban(dto.salary.iban) : null,
+            iban: isBank ? assertBankAccount(dto.salary.iban, country) : null,
             tenantId,
           });
           result.salary = await manager.save(Salary, newSalary);

@@ -55,10 +55,9 @@ export class CreateEmployeeDto {
   @IsOptional()
   educations?: EducationDto[];
 
-  @ValidateIf(
-    (o: CreateEmployeeDto) => o.nationalityType === NationalityType.NON_SAUDI,
-  )
-  @IsDateString({}, { message: 'تاريخ انتهاء الإقامة مطلوب لغير السعوديين' })
+  // إلزامه للوافد حسب دولة الشركة (دول الكفالة): تتحقق منه الخدمة
+  @IsOptional()
+  @IsDateString({}, { message: 'تاريخ انتهاء الإقامة غير صالح' })
   iqamaExpiryDate?: string;
 
   @IsString()

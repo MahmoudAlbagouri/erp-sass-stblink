@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { getLabor, residencyNoun } from '../../../common/constants/labor';
 import { PERMS } from '../../../common/constants/permissions';
 import { dayKeyInZone } from '../../../common/utils/timezone.util';
 import type { NotificationDetail } from '../entities/notification.entity';
@@ -115,7 +116,10 @@ export class HrExpiryScanner implements NotificationScanner {
   }
 
   async scanTenant(tenantId: string, now = new Date()): Promise<void> {
-    const { zone } = await this.lookup.locale(tenantId);
+    const { zone, country } = await this.lookup.locale(tenantId);
+    // وثيقة الوافد باسمها في دولة الشركة: إقامة، تصريح عمل، رخصة عمل…
+    const { verb, ...noun } = residencyNoun(getLabor(country));
+    const iqama: Subject = { ...SUBJECTS.iqama, noun, verb };
     const today = dayKeyInZone(now, zone);
     const contracts = await this.dataSource.query<DueRow[]>(
       `SELECT ${EMPLOYEE_COLUMNS}, c.id AS "contractId", c."endDate"::text AS due
@@ -143,7 +147,7 @@ export class HrExpiryScanner implements NotificationScanner {
       await this.alert(tenantId, SUBJECTS.contract, row, today);
     }
     for (const row of iqamas) {
-      await this.alert(tenantId, SUBJECTS.iqama, row, today);
+      await this.alert(tenantId, iqama, row, today);
     }
     for (const row of probations) {
       await this.alert(tenantId, SUBJECTS.probation, row, today);

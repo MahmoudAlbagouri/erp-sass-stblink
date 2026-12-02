@@ -27,6 +27,8 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { ReportService } from '../../common/reports/report.service';
+import { getLabor } from '../../common/constants/labor';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
 
@@ -37,6 +39,7 @@ export class PayrollController {
   constructor(
     private readonly payrollService: PayrollService,
     private readonly reportService: ReportService,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   /** قائمة مسيرات الرواتب */
@@ -139,21 +142,31 @@ export class PayrollController {
       throw new BadRequestException('لم يتم العثور على بيانات للتصدير');
     }
 
+    const labor = getLabor(await this.hrSettings.countryOf(tenantId));
+    const insuranceName = labor.insurance?.name ?? 'التأمينات';
+    const taxName = payroll.items.find((i) => i.incomeTaxCalc)?.incomeTaxCalc
+      ?.name;
     const columns = [
       { header: 'الرقم الوظيفي', key: 'employeeCode' },
-      { header: 'رقم الهوية', key: 'nationalId' },
+      { header: labor.nationalIdLabel, key: 'nationalId' },
       { header: 'اسم الموظف', key: 'fullName' },
       { header: 'الراتب الأساسي', key: 'basicSalary' },
       { header: 'بدل السكن', key: 'housingAllowance' },
       { header: 'بدلات أخرى', key: 'otherAllowances' },
       { header: 'إضافي ومكافآت', key: 'additions' },
       { header: 'إجمالي المستحق', key: 'totalGross' },
-      { header: 'التأمينات', key: 'insurance' },
+      { header: insuranceName, key: 'insurance' },
+      ...(taxName
+        ? [
+            { header: taxName, key: 'incomeTax' },
+            { header: 'استقطاعات قانونية', key: 'levies' },
+          ]
+        : []),
       { header: 'القروض والسلف', key: 'debt' },
       { header: 'خصومات أخرى', key: 'deductions' },
       { header: 'صُرف مسبقاً', key: 'prepaid' },
       { header: 'الصافي', key: 'netSalary' },
-      { header: 'تأمينات المنشأة', key: 'insuranceEmployer' },
+      { header: `${insuranceName} — المنشأة`, key: 'insuranceEmployer' },
       { header: 'ملاحظات', key: 'notes' },
     ];
 
@@ -176,6 +189,8 @@ export class PayrollController {
         item.eosAmount,
       ),
       insurance: sum(item.insuranceDeduction),
+      incomeTax: sum(item.incomeTax),
+      levies: sum(item.leviesDeduction),
       debt: sum(item.loanDeduction, item.advanceDeduction),
       deductions: sum(
         item.unpaidLeaveDeduction,
@@ -202,6 +217,8 @@ export class PayrollController {
         f.basic.plus(f.housing).plus(f.other).plus(f.additions),
       ),
       insurance: money(f.insurance),
+      incomeTax: money(f.incomeTax),
+      levies: money(f.levies),
       debt: money(f.debt),
       deductions: money(f.deductions),
       prepaid: money(f.prepaid),
@@ -229,6 +246,8 @@ export class PayrollController {
         other: total((f) => f.other),
         additions: total((f) => f.additions),
         insurance: total((f) => f.insurance),
+        incomeTax: total((f) => f.incomeTax),
+        levies: total((f) => f.levies),
         debt: total((f) => f.debt),
         deductions: total((f) => f.deductions),
         prepaid: total((f) => f.prepaid),

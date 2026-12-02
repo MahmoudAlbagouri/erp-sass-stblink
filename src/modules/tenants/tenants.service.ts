@@ -83,7 +83,8 @@ export class TenantsService {
     Object.assign(tenant, rest);
 
     // تغيير الدولة ينقل معها العملة والمنطقة الزمنية
-    if (countryCode && countryCode !== tenant.country) {
+    const moved = !!countryCode && countryCode !== tenant.country;
+    if (moved) {
       const next = getCountry(countryCode);
       tenant.country = next.code;
       tenant.currency = next.currency;
@@ -93,7 +94,36 @@ export class TenantsService {
       tenant.phone = this.normalizePhone(phone, getCountry(tenant.country));
     }
 
-    return this.tenantRepository.save(tenant);
+    const saved = await this.tenantRepository.save(tenant);
+    if (moved) await this.followNewLaborLaw(saved.id);
+    return saved;
+  }
+
+  /**
+   * قانون العمل (التأمينات، نهاية الخدمة، المسميات) يتبع الدولة تلقائياً؛ أما
+   * النسب المخصصة ونظام كل موظف (قديم/جديد) فكانت لدولتها السابقة. ومن قفل
+   * التأمينات بيده تبقى مقفولة: الانتقال لا يبدأ خصماً لم تقرره الشركة.
+   */
+  private async followNewLaborLaw(tenantId: string): Promise<void> {
+    await this.tenantRepository.manager.transaction(async (manager) => {
+      await manager.query(
+        `UPDATE hr_settings
+            SET "insuranceMode" = 'law', "insuranceBase" = NULL,
+                "insuranceMinBase" = NULL, "insuranceMaxBase" = NULL,
+                "insuranceEnabled" = CASE WHEN "insuranceEnabled" = false
+                                          THEN false END,
+                "incomeTaxEnabled" = CASE WHEN "incomeTaxEnabled" = false
+                                          THEN false END,
+                "minLoanAmount" = NULL
+          WHERE "tenantId" = $1`,
+        [tenantId],
+      );
+      await manager.query(
+        `UPDATE salaries SET insurance_cohort = NULL, tax_opening = NULL
+          WHERE tenant_id = $1`,
+        [tenantId],
+      );
+    });
   }
 
   /** اسم الشركة وشعارها كما يُطبعان على الفواتير والتقارير */

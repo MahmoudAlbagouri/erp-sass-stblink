@@ -12,6 +12,7 @@ import {
   Between,
   In,
   IsNull,
+  LessThan,
   LessThanOrEqual,
   MoreThanOrEqual,
   FindOptionsWhere,
@@ -58,7 +59,16 @@ import {
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import {
+  incomeTaxOf,
+  leviesOf,
+  NO_YTD,
+  taxDaysIn,
+  type TaxYearToDate,
+} from '../hr-settings/income-tax.util';
 import { insuranceShares } from '../hr-settings/insurance.util';
+import { Contract } from '../contracts/entities/contract.entity';
+import { serviceYearsBetween } from '../eos/utils/eos-calculator';
 import { AttendanceService } from '../attendance/attendance.service';
 import {
   type AttendancePolicy,
@@ -221,6 +231,60 @@ export class PayrollService {
   }
 
   /**
+   * ما مضى من السنة الضريبية لكل موظف قبل هذا الشهر: من قسائم أشهرها السابقة
+   * المحسوبة ضريبتها، وما سُجّل له أول المدة (شركة بدأت النظام في منتصف السنة).
+   * جهة غير أصلية أو معفى لا يدخلان الوعاء المجمّع.
+   */
+  private async taxYearToDate(
+    tenantId: string,
+    employeeIds: string[],
+    month: number,
+    year: number,
+    salaries: Salary[],
+  ): Promise<Map<string, TaxYearToDate>> {
+    const result = new Map<string, TaxYearToDate>();
+    const add = (employeeId: string, part: TaxYearToDate) => {
+      const before = result.get(employeeId) ?? NO_YTD;
+      result.set(employeeId, {
+        days: before.days + part.days,
+        base: new Decimal(before.base).plus(part.base),
+        privateInsurance: new Decimal(before.privateInsurance).plus(
+          part.privateInsurance,
+        ),
+        tax: new Decimal(before.tax).plus(part.tax),
+      });
+    };
+    for (const { employeeId, taxOpening } of salaries) {
+      if (taxOpening?.year !== year) continue;
+      add(employeeId, {
+        days: taxOpening.days,
+        base: taxOpening.base,
+        privateInsurance: 0,
+        tax: taxOpening.tax,
+      });
+    }
+    const items = await this.dataSource.getRepository(PayrollItem).find({
+      where: {
+        employeeId: In(employeeIds),
+        payroll: { tenantId, year, month: LessThan(month) },
+      },
+      relations: ['payroll'],
+    });
+    for (const { employeeId, incomeTax, incomeTaxCalc: calc } of items) {
+      if (!calc || (calc.category !== 'main' && calc.category !== 'disabled')) {
+        continue;
+      }
+      add(employeeId, {
+        days: calc.days,
+        base: calc.base,
+        privateInsurance: calc.privateInsurance,
+        tax: incomeTax,
+      });
+    }
+    return result;
+  }
+
+  /**
    * ✅ توليد مسودة المسير الشهري فقط — بدون أي أثر جانبي مالي.
    * لا يتم هنا: ترقيم أقساط القروض/الخصومات، ولا تغيير حالة أي كيان
    * آخر. كل التعديلات المالية تحدث حصرياً داخل disbursePayroll.
@@ -243,6 +307,7 @@ export class PayrollService {
     if (existing)
       throw new BadRequestException('تم إعداد مسير هذا الشهر مسبقاً');
 
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
     const monthStart = new Date(year, month - 1, 1);
     const monthEnd = new Date(year, month, 0, 23, 59, 59);
     const monthFirstDay = new Date(Date.UTC(year, month - 1, 1));
@@ -257,6 +322,16 @@ export class PayrollService {
     }
 
     const employeeIds = employees.map((e) => e.id);
+
+    // بداية الخدمة: فروع تأمين تتغير بسنواتها (مكافأة الوافد في البحرين)
+    const startDates = new Map(
+      (
+        await this.dataSource.getRepository(Contract).find({
+          where: { employeeId: In(employeeIds), tenantId },
+          select: { id: true, employeeId: true, startDate: true },
+        })
+      ).map((c) => [c.employeeId, new Date(c.startDate)]),
+    );
 
     // ================= Batch Queries — لا استعلامات داخل الـ Loop =================
     const [
@@ -363,6 +438,11 @@ export class PayrollService {
         },
       }),
     ]);
+
+    // ما مضى من سنة كل موظف الضريبية: مسيرات أشهرها السابقة
+    const taxYear = hrPolicy.incomeTaxEnabled
+      ? await this.taxYearToDate(tenantId, employeeIds, month, year, salaries)
+      : new Map<string, TaxYearToDate>();
 
     const { policy, figures } = await this.attendanceFigures(
       tenantId,
@@ -532,13 +612,21 @@ export class PayrollService {
         );
       }
 
-      // التأمينات: نسبة من الأساسي وبدل السكن
+      // التأمينات بقانون دولة الشركة ونسب هذا الشهر
+      const startDate = startDates.get(emp.id);
       const insurance = insuranceShares(
         hrPolicy,
         {
           nationalityType: emp.nationalityType,
           basicSalary: basic,
           housingAllowance,
+          totalSalary: wage,
+          cohort: salary?.insuranceCohort,
+          insuranceWage: salary?.insuranceWage,
+          month: monthKey,
+          serviceYears: startDate
+            ? serviceYearsBetween(startDate, monthEnd).toNumber()
+            : 0,
           enrolled: salary?.insuranceEnrolled ?? true,
           employeeRate: salary?.insuranceEmployeeRate,
           employerRate: salary?.insuranceEmployerRate,
@@ -589,9 +677,53 @@ export class PayrollService {
         .plus(settlementsAmount)
         .plus(eosAmount);
 
+      // الضريبة على ما استحقه فعلاً: الغياب والتأخير والإجازة بلا راتب لم تُستحق،
+      // ونهاية الخدمة ورصيد الإجازات المصروف معها معفيان، والمباشر خاضع كغيره
+      const leavePayTaxable = eosAmount.gt(0)
+        ? new Decimal(0)
+        : settlementsAmount;
+      const earned = wage
+        .plus(overtimeAmount)
+        .plus(bonusesAmount)
+        .plus(leavePayTaxable)
+        .minus(unpaidLeaveDeduction)
+        .minus(absenceDeduction)
+        .minus(lateDeduction);
+      const tax = hrPolicy.incomeTaxEnabled
+        ? incomeTaxOf(
+            hrPolicy.country,
+            {
+              category: salary?.taxCategory ?? 'main',
+              month: monthKey,
+              days: taxDaysIn(month, year, startDate),
+              taxable: earned,
+              insurance: insurance.employee,
+              privateInsurance: salary?.taxPrivateInsurance,
+              ytd: taxYear.get(emp.id),
+              final: eosAmount.gt(0),
+            },
+            decimals,
+          )
+        : null;
+      const levies = hrPolicy.incomeTaxEnabled
+        ? leviesOf(hrPolicy.country, earned, monthKey, decimals)
+        : [];
+      const leviesDeduction = levies.reduce(
+        (sum, levy) => sum.plus(levy.amount),
+        new Decimal(0),
+      );
+      if (tax && tax.tax < 0) {
+        note(
+          emp.id,
+          `رُدّ ${new Decimal(tax.tax).neg().toFixed(2)} زاد خصمه من ${tax.name} خلال السنة`,
+        );
+      }
+
       const totalDeductions = loanDeduction
         .plus(advanceDeduction)
         .plus(insurance.employee)
+        .plus(tax?.tax ?? 0)
+        .plus(leviesDeduction)
         .plus(unpaidLeaveDeduction)
         .plus(absenceDeduction)
         .plus(lateDeduction)
@@ -619,6 +751,11 @@ export class PayrollService {
         insuranceBase: insurance.base,
         insuranceDeduction: insurance.employee,
         insuranceEmployer: insurance.employer,
+        insuranceLines: insurance.lines,
+        incomeTax: tax?.tax ?? 0,
+        incomeTaxCalc: tax,
+        levyLines: levies.length ? levies : null,
+        leviesDeduction: roundMoney(leviesDeduction),
         loanDeduction: roundMoney(loanDeduction),
         advanceDeduction: roundMoney(advanceDeduction),
         deferredDebt: debt.deferred,
@@ -1055,15 +1192,19 @@ export class PayrollService {
     });
     return payrolls.map((payroll) => ({
       ...payroll,
-      /** كل ما خُصم من الموظفين: تأمينات وقروض وسلف وإجازات بلا راتب وخصومات */
+      /** كل ما خُصم من الموظفين: تأمينات وضريبة وقروض وسلف وغياب وتأخير وخصومات */
       totalDeductions: (payroll.items ?? [])
         .reduce(
           (sum, item) =>
             sum
               .plus(item.insuranceDeduction ?? 0)
+              .plus(item.incomeTax ?? 0)
+              .plus(item.leviesDeduction ?? 0)
               .plus(item.loanDeduction ?? 0)
               .plus(item.advanceDeduction ?? 0)
               .plus(item.unpaidLeaveDeduction ?? 0)
+              .plus(item.absenceDeduction ?? 0)
+              .plus(item.lateDeduction ?? 0)
               .plus(item.otherDeductions ?? 0),
           new Decimal(0),
         )

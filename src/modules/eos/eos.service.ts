@@ -8,8 +8,16 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
-import { EndOfService, EOSReason } from './entities/eos.entity';
-import { eosAmountOf, serviceYearsBetween } from './utils/eos-calculator';
+import {
+  EndOfService,
+  type EosCalculation,
+  EOSReason,
+} from './entities/eos.entity';
+import { eosExclusion, eosOf, type EosResult } from './utils/eos-calculator';
+import { getLabor } from '../../common/constants/labor';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { groupOf } from '../hr-settings/insurance.util';
+import { toDayKey } from '../attendance/attendance-days';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
 import { DomainEvents } from '../../common/events/domain-events';
@@ -21,6 +29,13 @@ import { SalariesService } from '../salaries/salaries.service';
 import { formatDate } from '../../common/utils/format.util';
 import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 
+export interface EosEstimate {
+  /** قانون الدولة يُراكم له مكافأة على المنشأة */
+  accrues: boolean;
+  amount: number;
+  serviceYears: number;
+}
+
 @Injectable()
 export class EOSService {
   constructor(
@@ -29,41 +44,143 @@ export class EOSService {
     private contractsService: ContractsService,
     private salariesService: SalariesService,
     private readonly events: DomainEvents,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   /**
-   * مكافأة نهاية خدمة الموظف لو انتهت خدمته في يوم (اليوم إن لم يُحدَّد) بإنهاء
-   * من المنشأة: المستحق كاملاً. بلا عقد أو راتب = صفر.
+   * ما يتراكم للموظف من مكافأة نهاية الخدمة لو أنهت المنشأة خدمته اليوم بقانون
+   * دولتها. `accrues` = false: قانونها لا يُراكم له مكافأة (معاش تأمينات، أو
+   * تعويض فصل فقط) — فلا يُقاس عليها سقف قرض.
    */
   async estimate(
     tenantId: string,
     employeeId: string,
-    reason: EOSReason = EOSReason.TERMINATION,
     asOf: Date = new Date(),
-  ): Promise<{ amount: number; serviceYears: number; totalSalary: number }> {
-    const [contract, salary] = await Promise.all([
-      this.contractsService.getByEmployeeId(employeeId, tenantId),
-      this.salariesService.findByEmployee(employeeId, tenantId),
-    ]);
-    if (!contract || !salary) {
-      return { amount: 0, serviceYears: 0, totalSalary: 0 };
+  ): Promise<EosEstimate> {
+    const who = await this.profileOf(tenantId, employeeId);
+    const { rule, contract, salary } = who;
+    // انتقل تراكمها لصندوق (البحرين، ثم عُمان): ليست ديناً على المنشأة بعده
+    const movedToFund =
+      !!rule?.accruesUntil && toDayKey(asOf) > rule.accruesUntil;
+    const accrues = !!rule?.accrues && !movedToFund && !eosExclusion(rule, who);
+    if (!accrues || !contract || !salary) {
+      return { accrues, amount: 0, serviceYears: 0 };
     }
     const start = new Date(contract.startDate);
-    if (asOf < start) {
-      return {
-        amount: 0,
-        serviceYears: 0,
-        totalSalary: Number(salary.totalSalary),
-      };
-    }
-    const years = serviceYearsBetween(start, asOf);
+    if (asOf < start) return { accrues, amount: 0, serviceYears: 0 };
+    const result = eosOf(rule, {
+      startDate: start,
+      endDate: asOf,
+      reason: EOSReason.TERMINATION,
+      basicSalary: salary.basicSalary,
+      housingAllowance: salary.housingAllowance,
+      totalSalary: salary.totalSalary,
+      group: who.group,
+      insured: who.insured,
+    });
     return {
+      accrues,
       amount: roundMoney(
-        eosAmountOf(years, salary.totalSalary, reason),
+        result.amount,
         await moneyDecimalsOf(this.eosRepo.manager, tenantId),
       ),
-      serviceYears: years.toDecimalPlaces(3).toNumber(),
-      totalSalary: Number(salary.totalSalary),
+      serviceYears: result.serviceYears.toDecimalPlaces(3).toNumber(),
+    };
+  }
+
+  /** قانون دولة الشركة في هذا الموظف: عقده وراتبه وفئته وهل تشمله التأمينات */
+  private async profileOf(tenantId: string, employeeId: string) {
+    const manager = this.eosRepo.manager;
+    const employee = await this.empRepo.findOne({
+      where: { id: employeeId, tenantId },
+      select: { id: true, nationalityType: true },
+    });
+    const contract = await this.contractsService.getByEmployeeId(
+      employeeId,
+      tenantId,
+    );
+    const salary = await this.salariesService.findByEmployee(
+      employeeId,
+      tenantId,
+    );
+    const policy = await this.hrSettings.get(tenantId, manager);
+    const group = groupOf(employee?.nationalityType);
+    const labor = getLabor(policy.country);
+    return {
+      country: policy.country,
+      rule: labor.eos,
+      contract,
+      salary,
+      group,
+      insured:
+        policy.insuranceEnabled &&
+        (salary?.insuranceEnrolled ?? true) &&
+        !!group &&
+        (policy.insuranceMode === 'custom' ||
+          !!labor.insurance?.[group].length),
+    };
+  }
+
+  /** حساب مكافأة قبل تسجيلها: المبلغ وكيف وصل إليه */
+  async preview(
+    tenantId: string,
+    input: { employeeId: string; terminationDate: string; reason: EOSReason },
+  ) {
+    const { result, who } = await this.calculate(tenantId, input);
+    const decimals = await moneyDecimalsOf(this.eosRepo.manager, tenantId);
+    return {
+      amount: roundMoney(result.amount, decimals),
+      law: who.rule?.law ?? null,
+      notes: [...(who.rule?.notes ?? [])],
+      ...this.detailOf(who.country, result, decimals),
+    };
+  }
+
+  private async calculate(
+    tenantId: string,
+    input: { employeeId: string; terminationDate: string; reason: EOSReason },
+  ) {
+    const who = await this.profileOf(tenantId, input.employeeId);
+    if (!who.contract)
+      throw new BadRequestException(
+        'لا يوجد عقد نشط لهذا الموظف لحساب نهاية الخدمة',
+      );
+    if (!who.salary) throw new BadRequestException('لا يوجد راتب مسجل للموظف');
+    const startDate = new Date(who.contract.startDate);
+    const endDate = new Date(input.terminationDate);
+    if (endDate < startDate) {
+      throw new BadRequestException(
+        'تاريخ انتهاء الخدمة لا يمكن أن يكون قبل تاريخ بداية العقد',
+      );
+    }
+    const result = eosOf(who.rule, {
+      startDate,
+      endDate,
+      reason: input.reason,
+      basicSalary: who.salary.basicSalary,
+      housingAllowance: who.salary.housingAllowance,
+      totalSalary: who.salary.totalSalary,
+      group: who.group,
+      insured: who.insured,
+    });
+    return { who, salary: who.salary, result };
+  }
+
+  /** كيف حُسبت: تُحفظ مع السجل، فالقانون والراتب يتغيران بعدها */
+  private detailOf(
+    country: string,
+    result: EosResult,
+    decimals: number,
+  ): EosCalculation {
+    return {
+      country,
+      basis: result.basis,
+      wage: roundMoney(result.wage, decimals),
+      serviceYears: result.serviceYears.toDecimalPlaces(3).toNumber(),
+      countedYears: result.countedYears.toDecimalPlaces(3).toNumber(),
+      months: result.months.toDecimalPlaces(4).toNumber(),
+      factor: result.factor.toDecimalPlaces(4).toNumber(),
+      note: result.note,
     };
   }
 
@@ -88,58 +205,32 @@ export class EOSService {
       );
     }
 
-    const contract = await this.contractsService.getByEmployeeId(
-      dto.employeeId,
-      tenantId,
-    );
-    if (!contract)
-      throw new BadRequestException(
-        'لا يوجد عقد نشط لهذا الموظف لحساب نهاية الخدمة',
-      );
-
-    const salary = await this.salariesService.findByEmployee(
-      dto.employeeId,
-      tenantId,
-    );
-    if (!salary) throw new BadRequestException('لا يوجد راتب مسجل للموظف');
-
-    // ✅ 2. التحقق من صحة التواريخ منطقياً
+    // ✅ 2. المكافأة بقانون دولة الشركة: شرائحه وأساس أجره وسقفه وأثر السبب
+    const { who, salary, result } = await this.calculate(tenantId, dto);
     const terminationDate = new Date(dto.terminationDate);
     const payoutDate = new Date(dto.payoutDate);
-    const startDate = new Date(contract.startDate);
-
-    if (terminationDate < startDate) {
-      throw new BadRequestException(
-        'تاريخ انتهاء الخدمة لا يمكن أن يكون قبل تاريخ بداية العقد',
-      );
-    }
-
     if (payoutDate < terminationDate) {
       throw new BadRequestException(
         'تاريخ صرف المكافأة لا يمكن أن يكون قبل تاريخ انتهاء الخدمة',
       );
     }
+    const decimals = await moneyDecimalsOf(this.eosRepo.manager, tenantId);
+    const calculated = roundMoney(result.amount, decimals);
 
-    // ✅ 3. مدة الخدمة بدقة تقويمية، ثم المكافأة (المادتان 84 و85) من الراتب
-    // الكلي (الأساسي + كل البدلات)
-    const serviceYears = serviceYearsBetween(startDate, terminationDate);
-    const totalSalaryForCalc = Number(salary.totalSalary);
-    const eosAmount = eosAmountOf(serviceYears, totalSalaryForCalc, dto.reason);
-
+    const { amount, ...rest } = dto;
     const eos = this.eosRepo.create({
-      ...dto,
+      ...rest,
       terminationDate,
       payoutDate,
-      serviceYears: parseFloat(serviceYears.toFixed(3)),
-      eosAmount: roundMoney(
-        eosAmount,
-        await moneyDecimalsOf(this.eosRepo.manager, tenantId),
-      ),
-      // ⚠️ ملاحظة: هذا الحقل اسمه lastBasicSalary تاريخياً في الـ schema،
-      // لكنه الآن يخزّن الراتب الكلي (الأساسي + البدلات) المستخدم فعلياً
-      // في الحساب. راجع اقتراح الـ migration لإضافة lastTotalSalary
-      // كحقل منفصل إذا أردت توضيح الاسم مستقبلاً.
-      lastBasicSalary: totalSalaryForCalc,
+      serviceYears: parseFloat(result.serviceYears.toFixed(3)),
+      eosAmount:
+        amount === undefined ? calculated : roundMoney(amount, decimals),
+      calculatedAmount: calculated,
+      calculation: this.detailOf(who.country, result, decimals),
+      // الاسم تاريخي: الأجر الذي حُسبت به المكافأة (أساسه بقانون الدولة)
+      lastBasicSalary: result.basis
+        ? roundMoney(result.wage, decimals)
+        : Number(salary.totalSalary),
       tenantId,
     });
 
@@ -255,10 +346,33 @@ export class EOSService {
       throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُعدَّل');
     }
     await this.assertNotInPaidPayroll(eos);
-    Object.assign(eos, dto);
+    const { amount, ...rest } = dto;
+    const recalculate =
+      (dto.terminationDate !== undefined &&
+        toDayKey(dto.terminationDate) !== toDayKey(eos.terminationDate)) ||
+      (dto.reason !== undefined && dto.reason !== eos.reason);
+    // مبلغ عدّلته الإدارة بيدها يبقى، إلا أن يُعدَّل صراحة
+    const overridden =
+      eos.calculatedAmount !== null &&
+      Number(eos.eosAmount) !== Number(eos.calculatedAmount);
+    Object.assign(eos, rest);
     if (dto.terminationDate)
       eos.terminationDate = new Date(dto.terminationDate);
     if (dto.payoutDate) eos.payoutDate = new Date(dto.payoutDate);
+
+    const decimals = await moneyDecimalsOf(this.eosRepo.manager, tenantId);
+    if (recalculate) {
+      const { who, result } = await this.calculate(tenantId, {
+        employeeId: eos.employeeId,
+        terminationDate: toDayKey(eos.terminationDate),
+        reason: eos.reason,
+      });
+      eos.serviceYears = parseFloat(result.serviceYears.toFixed(3));
+      eos.calculatedAmount = roundMoney(result.amount, decimals);
+      eos.calculation = this.detailOf(who.country, result, decimals);
+      if (!overridden) eos.eosAmount = eos.calculatedAmount;
+    }
+    if (amount !== undefined) eos.eosAmount = roundMoney(amount, decimals);
 
     return this.payIfDue(await this.eosRepo.save(eos), actorUserId ?? null);
   }

@@ -904,6 +904,16 @@ describe('HR governance (e2e)', () => {
         .expect(200);
 
       const id = data<{ id: string }>(await requestLeave(worker.token)).id;
+      // من له القرار له اختيار البديل (كانت شاشته ترد 403)، ومن ليس له: لا
+      const options = (token: string) =>
+        api()
+          .get(
+            `/delegations/substitutes/${worker.employee.id}?from=${dayKey(0)}&to=${dayKey(1)}`,
+          )
+          .set(auth(token));
+      await options(stand.token).expect(200);
+      await options((await person()).token).expect(403);
+
       await api()
         .post(`/requests/leave/${id}/decision`)
         .set(auth(stand.token))
@@ -1142,8 +1152,10 @@ describe('HR governance (e2e)', () => {
     it('applies the insurance base limits', async () => {
       await settings({
         insuranceEnabled: true,
+        insuranceMode: 'custom',
+        insuranceBase: 'basic_housing',
         insuranceMaxBase: 5000,
-        saudiEmployeeRate: 10,
+        citizenEmployeeRate: 10,
       });
       const worker = await person();
       await generate();

@@ -21,6 +21,8 @@ export interface EmployeeRef {
 }
 
 export interface TenantLocaleRef {
+  /** رمز دولتها (الافتراضية لشركة بلا دولة مسجّلة) */
+  country: string;
   zone: string;
   currency: string;
 }
@@ -126,6 +128,7 @@ export class NotificationLookupService {
     ]);
     const country = getCountry(rows[0]?.country);
     return {
+      country: country.code,
       zone: isValidTimezone(rows[0]?.timezone)
         ? rows[0].timezone
         : country.timezone,

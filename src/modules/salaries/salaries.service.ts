@@ -1,22 +1,22 @@
 // src/modules/salaries/salaries.service.ts
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
-import { isIBAN } from 'class-validator';
 import { Salary } from './entities/salary.entity';
 import { CreateSalaryDto } from './dto/create-salary.dto';
 import { UpdateSalaryDto } from './dto/update-salary.dto';
 import { PaymentMethodEnum } from '../../common/enums/salary.enums';
-import { normalizeIban } from '../../common/utils/iban.util';
+import { assertBankAccount } from '../../common/utils/iban.util';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { assertCohort } from '../hr-settings/insurance.util';
 
 @Injectable()
 export class SalariesService {
-  constructor(@InjectRepository(Salary) private repo: Repository<Salary>) {}
+  constructor(
+    @InjectRepository(Salary) private repo: Repository<Salary>,
+    private readonly hrSettings: HrSettingsService,
+  ) {}
 
   // نستخدم النوع الصحيح بدلاً من any
   private calculateTotal(
@@ -44,9 +44,11 @@ export class SalariesService {
   async create(dto: CreateSalaryDto, tenantId: string) {
     const totalSalary = this.calculateTotal(dto);
     // ✅ الآيبان يُحفظ فقط عند الدفع البنكي (منظّف من المسافات)
+    const country = await this.hrSettings.countryOf(tenantId);
+    assertCohort(country, dto.insuranceCohort);
     const iban =
       dto.paymentMethod === PaymentMethodEnum.BANK
-        ? normalizeIban(dto.iban)
+        ? assertBankAccount(dto.iban, country)
         : null;
     const salary = this.repo.create({ ...dto, iban, tenantId, totalSalary });
     return await this.repo.save(salary);
@@ -74,18 +76,17 @@ export class SalariesService {
     const salary = await this.repo.findOne({ where: { id, tenantId } });
     if (!salary) throw new NotFoundException('الراتب غير موجود');
 
+    const country = await this.hrSettings.countryOf(tenantId);
+    assertCohort(country, dto.insuranceCohort);
     Object.assign(salary, dto);
     salary.totalSalary = this.calculateTotal(salary);
 
     // ✅ مواءمة طريقة الدفع والآيبان بعد الدمج
     // (فحص الـ DTO لا يكفي في التحديث الجزئي: قد يصل iban بدون paymentMethod)
     if (salary.paymentMethod === PaymentMethodEnum.BANK) {
-      salary.iban = normalizeIban(salary.iban);
-      if (!salary.iban) {
-        throw new BadRequestException('رقم الآيبان مطلوب عند الدفع البنكي');
-      }
-      if (!isIBAN(salary.iban)) {
-        throw new BadRequestException('رقم الآيبان غير صالح');
+      // حساب محفوظ من قبل ولم يتغير لا يُعاد فحصه: قد سبق قواعد الدولة
+      if (dto.iban !== undefined || dto.paymentMethod !== undefined) {
+        salary.iban = assertBankAccount(salary.iban, country);
       }
     } else {
       salary.iban = null;

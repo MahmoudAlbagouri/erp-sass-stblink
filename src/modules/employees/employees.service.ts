@@ -16,6 +16,8 @@ import {
   scopedBranchIds,
 } from '../branches/branch-scope';
 import { resolveBranchId } from '../branches/branches.util';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { assertResidency } from './residency.util';
 import { FilesService } from '../files/files.service';
 import { assertManagerAllowed } from '../org-chart/org-rules.util';
 import {
@@ -68,6 +70,7 @@ export class EmployeesService {
     @InjectRepository(Employee) private repo: Repository<Employee>,
     @InjectRepository(User) private userRepo: Repository<User>,
     private readonly files: FilesService,
+    private readonly hrSettings: HrSettingsService,
   ) {}
 
   private async checkNationalIdUniqueness(
@@ -89,6 +92,11 @@ export class EmployeesService {
   }
 
   async create(dto: CreateEmployeeDto, tenantId: string): Promise<Employee> {
+    assertResidency(
+      await this.hrSettings.countryOf(tenantId),
+      dto.nationalityType,
+      dto.iqamaExpiryDate,
+    );
     await this.checkNationalIdUniqueness(dto.nationalId, tenantId);
     await this.files.assertOwned(employeeFileIds(dto), tenantId);
     const attendancePin = cleanAttendancePin(dto.attendancePin);
@@ -312,6 +320,15 @@ export class EmployeesService {
     if (!employee) throw new NotFoundException('الموظف غير موجود');
     assertBranchVisible(employee.branchId, 'الموظف غير موجود');
 
+    if (dto.nationalityType || dto.iqamaExpiryDate !== undefined) {
+      assertResidency(
+        await this.hrSettings.countryOf(tenantId),
+        dto.nationalityType ?? employee.nationalityType,
+        dto.iqamaExpiryDate === undefined
+          ? employee.iqamaExpiryDate
+          : dto.iqamaExpiryDate,
+      );
+    }
     if (dto.branchId && dto.branchId !== employee.branchId) {
       await resolveBranchId(this.repo.manager, tenantId, dto.branchId);
     }

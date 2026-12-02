@@ -18,7 +18,9 @@ import {
   EmployeesService,
   type EmployeeFilterOptions,
 } from './employees.service';
-import { Employee, NationalityType } from './entities/employee.entity';
+import { Employee } from './entities/employee.entity';
+import { getLabor, nationalityLabels } from '../../common/constants/labor';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { EmployeesOnboardingService } from './employees-onboarding.service';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
@@ -52,11 +54,6 @@ const EMPLOYEE_STATUS_LABELS: Record<Employee['status'], string> = {
   terminated: 'منهي الخدمة',
 };
 
-const NATIONALITY_TYPE_LABELS: Partial<Record<NationalityType, string>> = {
-  [NationalityType.SAUDI]: 'سعودي',
-  [NationalityType.NON_SAUDI]: 'غير سعودي',
-};
-
 const EMPLOYEE_LIST_COLUMNS: ReportColumn[] = [
   { header: 'الاسم الكامل', key: 'fullName' },
   { header: 'كود الموظف', key: 'employeeCode' },
@@ -69,17 +66,20 @@ const EMPLOYEE_LIST_COLUMNS: ReportColumn[] = [
 ];
 
 /** صف الموظف في تقارير القوائم (التصدير الكامل والمُفلتر) */
-const toEmployeeListRow = (emp: Employee): ReportRow => ({
-  fullName: emp.fullName,
-  employeeCode: emp.employeeCode,
-  departmentName: emp.department?.name || '-',
-  nationalityTypeLabel:
-    NATIONALITY_TYPE_LABELS[emp.nationalityType] ?? 'خارج الكفالة',
-  iqamaExpiryDate: emp.iqamaExpiryDate ? formatDate(emp.iqamaExpiryDate) : '-',
-  nationalId: emp.nationalId || '-',
-  jobTitle: emp.jobTitle || '-',
-  statusLabel: EMPLOYEE_STATUS_LABELS[emp.status],
-});
+const toEmployeeListRow =
+  (labels: ReturnType<typeof nationalityLabels>) =>
+  (emp: Employee): ReportRow => ({
+    fullName: emp.fullName,
+    employeeCode: emp.employeeCode,
+    departmentName: emp.department?.name || '-',
+    nationalityTypeLabel: labels[emp.nationalityType],
+    iqamaExpiryDate: emp.iqamaExpiryDate
+      ? formatDate(emp.iqamaExpiryDate)
+      : '-',
+    nationalId: emp.nationalId || '-',
+    jobTitle: emp.jobTitle || '-',
+    statusLabel: EMPLOYEE_STATUS_LABELS[emp.status],
+  });
 
 /** تحويل Query params (نصوص) إلى خيارات الفلترة المستخدمة في الـ Service */
 const toFilterOptions = (query: EmployeeFilterDto): EmployeeFilterOptions => ({
@@ -103,7 +103,24 @@ export class EmployeesController {
     private readonly employeesService: EmployeesService,
     private readonly reportService: ReportService,
     private readonly employeesOnboardingService: EmployeesOnboardingService,
+    private readonly hrSettings: HrSettingsService,
   ) {}
+
+  /** أعمدة تقرير القائمة وصفوفه بمسميات دولة الشركة (الجنسية، الهوية، الإقامة) */
+  private async listReport(tenantId: string) {
+    const labor = getLabor(await this.hrSettings.countryOf(tenantId));
+    const headers: Record<string, string> = {
+      nationalId: labor.nationalIdLabel,
+      iqamaExpiryDate: `انتهاء ${labor.residencyLabel}`,
+    };
+    return {
+      columns: EMPLOYEE_LIST_COLUMNS.map((c) => ({
+        ...c,
+        header: headers[c.key] ?? c.header,
+      })),
+      row: toEmployeeListRow(nationalityLabels(labor)),
+    };
+  }
 
   /** تهيئة موظف جديد دفعة واحدة: ملفه، حسابه، عقده، راتبه */
   @Post('onboard')
@@ -160,8 +177,8 @@ export class EmployeesController {
       toFilterOptions(query),
     );
 
-    const columns = EMPLOYEE_LIST_COLUMNS;
-    const formattedData = data.map(toEmployeeListRow);
+    const { columns, row } = await this.listReport(tenantId);
+    const formattedData = data.map(row);
 
     return this.reportService.sendReport(res, type, {
       rows: formattedData,
@@ -181,8 +198,8 @@ export class EmployeesController {
     @Res() res: Response,
   ) {
     const data = await this.employeesService.findAll(tenantId);
-    const columns = EMPLOYEE_LIST_COLUMNS;
-    const formattedData = data.map(toEmployeeListRow);
+    const { columns, row } = await this.listReport(tenantId);
+    const formattedData = data.map(row);
 
     return this.reportService.sendReport(res, type, {
       rows: formattedData,

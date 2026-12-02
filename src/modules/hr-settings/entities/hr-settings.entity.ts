@@ -6,6 +6,7 @@ import {
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { WageBase } from '../../../common/constants/labor';
 import { Tenant } from '../../tenants/entities/tenant.entity';
 
 /**
@@ -15,7 +16,10 @@ import { Tenant } from '../../tenants/entities/tenant.entity';
 export const APPROVAL_MODES = ['single', 'sequential'] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
-const rate = { type: 'decimal', precision: 5, scale: 2 } as const;
+export const INSURANCE_MODES = ['law', 'custom'] as const;
+export type InsuranceMode = (typeof INSURANCE_MODES)[number];
+
+const rate = { type: 'decimal', precision: 6, scale: 3 } as const;
 const money = {
   type: 'decimal',
   precision: 13,
@@ -34,23 +38,31 @@ export class HrSettings {
   tenant?: Tenant;
 
   // ─── التأمينات الاجتماعية ───
-  /** فارغ = حسب الدولة (مفعّلة للشركات المسجّلة في السعودية) */
+  /** فارغ = حسب الدولة (مفعّلة حيث أرقام الدولة مؤكدة) */
   @Column({ type: 'boolean', nullable: true })
   insuranceEnabled!: boolean | null;
 
-  /** حصة الموظف السعودي % من (الأساسي + السكن) */
+  /** law = نسب قانون الدولة بتواريخها · custom = نسب الشركة أدناه */
+  @Column({ type: 'varchar', length: 8, default: 'law' })
+  insuranceMode!: InsuranceMode;
+
+  /** أجر الاشتراك في النسب المخصصة (فارغ = أجر الدولة) */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  insuranceBase!: WageBase | null;
+
+  /** النسب المخصصة: حصة المواطن % */
   @Column({ ...rate, default: () => '9.75' })
-  saudiEmployeeRate!: number;
+  citizenEmployeeRate!: number;
 
   @Column({ ...rate, default: () => '11.75' })
-  saudiEmployerRate!: number;
+  citizenEmployerRate!: number;
 
-  /** حصة غير السعودي: على المنشأة وحدها (أخطار مهنية) */
+  /** حصة الوافد */
   @Column({ ...rate, default: 0 })
-  nonSaudiEmployeeRate!: number;
+  expatEmployeeRate!: number;
 
   @Column({ ...rate, default: 2 })
-  nonSaudiEmployerRate!: number;
+  expatEmployerRate!: number;
 
   /** أقل وعاء تُحسب عليه التأمينات (فارغ = بلا حد) */
   @Column({ ...money })
@@ -60,7 +72,16 @@ export class HrSettings {
   @Column({ ...money })
   insuranceMaxBase!: number | null;
 
+  // ─── ضريبة الدخل على الرواتب ───
+  /** فارغ = حسب الدولة (مفعّلة حيث قانونها مكتوب ومؤكد) */
+  @Column({ type: 'boolean', nullable: true })
+  incomeTaxEnabled!: boolean | null;
+
   // ─── السلف والقروض ───
+  /** أقل قيمة لقرض (فارغ = أقل قرض في دولة الشركة، أو بلا حد) */
+  @Column({ ...money })
+  minLoanAmount!: number | null;
+
   /** أقصى ما يُخصم شهرياً للسلف والقروض معاً % من إجمالي الراتب */
   @Column({ type: 'decimal', precision: 5, scale: 2, default: 25 })
   debtDeductionPercent!: number;

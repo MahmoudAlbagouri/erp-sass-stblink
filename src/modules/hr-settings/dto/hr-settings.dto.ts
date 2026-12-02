@@ -1,14 +1,25 @@
 import {
   IsBoolean,
+  IsEnum,
   IsIn,
   IsInt,
   IsNumber,
   IsOptional,
+  IsString,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
-import { APPROVAL_MODES, type ApprovalMode } from '../entities/hr-settings.entity';
+import { WAGE_BASES, type WageBase } from '../../../common/constants/labor';
+import { NationalityType } from '../../employees/entities/employee.entity';
+import { TAX_CATEGORIES, type TaxCategory } from '../income-tax.util';
+import {
+  APPROVAL_MODES,
+  type ApprovalMode,
+  INSURANCE_MODES,
+  type InsuranceMode,
+} from '../entities/hr-settings.entity';
 
 export class UpdateHrSettingsDto {
   /** تفعيل خصم التأمينات في المسير (غيابه = يبقى كما هو) */
@@ -16,33 +27,44 @@ export class UpdateHrSettingsDto {
   @IsBoolean()
   insuranceEnabled?: boolean;
 
-  /** حصة الموظف السعودي % من (الأساسي + بدل السكن) */
+  /** law: نسب قانون دولة الشركة بتواريخها · custom: النسب أدناه */
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(50)
-  saudiEmployeeRate?: number;
+  @IsIn(INSURANCE_MODES)
+  insuranceMode?: InsuranceMode;
 
-  /** حصة المنشأة عن السعودي % */
+  /** أجر الاشتراك في النسب المخصصة (null = أجر الدولة) */
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  @Max(50)
-  saudiEmployerRate?: number;
+  @ValidateIf((_, value) => value !== null)
+  @IsIn(WAGE_BASES)
+  insuranceBase?: WageBase | null;
 
-  /** حصة الموظف غير السعودي % */
+  /** النسب المخصصة: حصة المواطن % */
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   @Max(50)
-  nonSaudiEmployeeRate?: number;
+  citizenEmployeeRate?: number;
 
-  /** حصة المنشأة عن غير السعودي % */
+  /** حصة المنشأة عن المواطن % */
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   @Max(50)
-  nonSaudiEmployerRate?: number;
+  citizenEmployerRate?: number;
+
+  /** حصة الوافد % */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  expatEmployeeRate?: number;
+
+  /** حصة المنشأة عن الوافد % */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  @Max(50)
+  expatEmployerRate?: number;
 
   /** أقل وعاء تُحسب عليه التأمينات (null = بلا حد) */
   @IsOptional()
@@ -57,6 +79,18 @@ export class UpdateHrSettingsDto {
   @IsNumber()
   @Min(0)
   insuranceMaxBase?: number | null;
+
+  /** تفعيل خصم ضريبة الدخل في المسير بقانون دولة الشركة (غيابه = يبقى كما هو) */
+  @IsOptional()
+  @IsBoolean()
+  incomeTaxEnabled?: boolean;
+
+  /** أقل قيمة لقرض (null = أقل قرض في دولة الشركة، أو بلا حد) */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  minLoanAmount?: number | null;
 
   /** أقصى خصم شهري للسلف والقروض معاً % من إجمالي الراتب */
   @IsOptional()
@@ -100,4 +134,67 @@ export class UpdateHrSettingsDto {
   @Min(3)
   @Max(120)
   auditRetentionMonths?: number;
+}
+
+/** راتب تُحسب تأميناته وضريبته للعرض قبل حفظه (لا يُحفظ شيء) */
+export class InsurancePreviewDto {
+  /** مشترك في التأمينات (غيابه = نعم) */
+  @IsOptional()
+  @IsBoolean()
+  insuranceEnrolled?: boolean;
+
+  /** معاملته الضريبية (غيابه = جهة عمله الأصلية) */
+  @IsOptional()
+  @IsIn(TAX_CATEGORIES)
+  taxCategory?: TaxCategory;
+
+  /** ما يدفعه شهرياً في تأمين خاص */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber()
+  @Min(0)
+  taxPrivateInsurance?: number | null;
+
+  @IsEnum(NationalityType)
+  nationalityType!: NationalityType;
+
+  @IsNumber()
+  @Min(0)
+  basicSalary!: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  housingAllowance?: number;
+
+  /** الإجمالي بكل البدلات */
+  @IsNumber()
+  @Min(0)
+  totalSalary!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  insuranceCohort?: string | null;
+
+  /** أجر الاشتراك المسجّل (null = من الراتب) */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber()
+  @Min(0)
+  insuranceWage?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber()
+  @Min(0)
+  @Max(50)
+  insuranceEmployeeRate?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber()
+  @Min(0)
+  @Max(50)
+  insuranceEmployerRate?: number | null;
 }

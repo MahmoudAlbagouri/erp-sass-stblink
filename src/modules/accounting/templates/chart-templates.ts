@@ -9,6 +9,7 @@
 // القانوني. الشركة تعدّل شجرتها بعد إنشائها كما تشاء؛ حسابات النظام
 // (systemKey) يرحّل إليها القيد التلقائي ولا تُحذف.
 import { getCountry } from '../../../common/constants/countries';
+import { getLabor } from '../../../common/constants/labor';
 import { AccountType, SystemAccount } from '../accounting.constants';
 
 export interface TemplateAccount {
@@ -24,17 +25,6 @@ export interface TemplateAccount {
 
 /** دول الخليج: مخصص نهاية الخدمة إلزامي، والتأمينات للمواطنين */
 const GULF = new Set(['SA', 'AE', 'KW', 'QA', 'BH', 'OM']);
-/** دول قوانين عملها تفرض مكافأة نهاية خدمة على صاحب العمل */
-const EOS_COUNTRIES = new Set([
-  ...GULF,
-  'JO',
-  'IQ',
-  'LB',
-  'SY',
-  'YE',
-  'PS',
-  'LY',
-]);
 
 interface CountryProfile {
   /** اسم ضريبة المبيعات كما يعرفه محاسبو الدولة */
@@ -298,9 +288,14 @@ export function buildChartTemplate(
     });
     add('210304', 'ضريبة كسب العمل المستحقة', 'Payroll income tax payable', {
       parent: '2103',
+      key: SystemAccount.PAYROLL_TAX_PAYABLE,
     });
     add('210305', 'ضريبة الدخل المستحقة', 'Income tax payable', {
       parent: '2103',
+    });
+    add('210306', 'صندوق تكريم الشهداء المستحق', 'Martyrs fund payable', {
+      parent: '2103',
+      key: SystemAccount.PAYROLL_LEVIES_PAYABLE,
     });
   } else if (code === 'AE') {
     add('210303', 'ضريبة الشركات المستحقة', 'Corporate tax payable', {
@@ -313,7 +308,8 @@ export function buildChartTemplate(
   }
 
   group('22', 'الخصوم غير المتداولة', 'Non-current liabilities', '2');
-  if (EOS_COUNTRIES.has(code)) {
+  // قانون الدولة يراكم مكافأة على صاحب العمل
+  if (getLabor(code).eos?.accrues) {
     add(
       '2201',
       'مخصص مكافأة نهاية الخدمة',

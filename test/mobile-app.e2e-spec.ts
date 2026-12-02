@@ -5,11 +5,14 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import type { CurrentUserData } from '../src/common/types/auth.types';
 import { getJwtAccessSecret } from '../src/config/jwt.config';
 import { AttendanceLog } from '../src/modules/attendance/entities/attendance-log.entity';
 import { AuthSession } from '../src/modules/auth/entities/auth-session.entity';
 import { Branch } from '../src/modules/branches/entities/branch.entity';
 import { Employee } from '../src/modules/employees/entities/employee.entity';
+import { LoansService } from '../src/modules/loans/loans.service';
+import { MyPayslipsService } from '../src/modules/payroll/my-payslips.service';
 import { PayrollItem } from '../src/modules/payroll/entities/payroll-item.entity';
 import { Payroll } from '../src/modules/payroll/entities/payroll.entity';
 import { Plan } from '../src/modules/plans/entities/plan.entity';
@@ -303,6 +306,58 @@ describe('Mobile app (e2e)', () => {
         .get(`/payroll/me/${item.id}`)
         .set(auth(other.token))
         .expect(404);
+      await api()
+        .get(`/payroll/me/${item.id}/pdf`)
+        .set(auth(other.token))
+        .expect(404);
+    });
+
+    it('prints the payslip in company decimals, ending with the net', async () => {
+      const { employee } = await employeeWith();
+      const item = await payrollFor(employee.id, true, 8);
+
+      const report = await app.get(MyPayslipsService, { strict: false }).report(
+        {
+          employeeId: employee.id,
+          tenantId: tenant.tenantId,
+        } as CurrentUserData,
+        item.id,
+      );
+      expect(report.title).toContain(employee.fullName);
+      expect(report.rows).toEqual([
+        { item: 'الراتب الأساسي', earning: '5000.00', deduction: '' },
+        { item: 'بدل السكن', earning: '1000.00', deduction: '' },
+        { item: 'قسط القرض', earning: '', deduction: '500.00' },
+        { item: 'الإجمالي', earning: '6000.00', deduction: '500.00' },
+        { item: 'صافي الراتب', earning: '5500.00', deduction: '' },
+      ]);
+    });
+  });
+
+  describe('requests', () => {
+    it('tells a hierarchy manager the size of their team, without permissions', async () => {
+      const manager = await employeeWith();
+      const lead = await employeeWith({ managerId: manager.employee.id });
+      await employeeWith({ managerId: lead.employee.id });
+
+      const counts = async (token: string) =>
+        data<{ inbox: number; mine: number; team: number }>(
+          await api().get('/requests/counts').set(auth(token)).expect(200),
+        );
+      expect(await counts(manager.token)).toEqual({
+        inbox: 0,
+        mine: 0,
+        team: 2,
+      });
+      expect((await counts(lead.token)).team).toBe(1);
+    });
+
+    it('returns the loan minimums with the limits', async () => {
+      const { employee } = await employeeWith();
+      const limits = await app
+        .get(LoansService, { strict: false })
+        .limits(tenant.tenantId, employee.id);
+      expect(limits).toMatchObject({ minAmount: 500, minInstallments: 2 });
     });
   });
 

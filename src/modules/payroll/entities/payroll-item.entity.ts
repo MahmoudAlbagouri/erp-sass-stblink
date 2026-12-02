@@ -7,6 +7,11 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Employee } from '../../employees/entities/employee.entity';
+import type {
+  LevyLine,
+  TaxCalculation,
+} from '../../hr-settings/income-tax.util';
+import type { InsuranceLine } from '../../hr-settings/insurance.util';
 import { Payroll } from './payroll.entity';
 
 /** سطر سداد في قسيمة: قرض أو سلفة، وما خُصم منه هذا الشهر */
@@ -141,7 +146,7 @@ export class PayrollItem {
   prepaidEos!: number;
 
   // ===================== الخصومات (Deductions) =====================
-  /** وعاء التأمينات: الأساسي + بدل السكن (ضمن حدّيه) */
+  /** وعاء التأمينات: أجر الاشتراك بقانون الدولة (ضمن حدّيه) */
   @Column({
     name: 'insurance_base',
     type: 'decimal',
@@ -170,6 +175,40 @@ export class PayrollItem {
     default: 0,
   })
   insuranceEmployer!: number;
+
+  /**
+   * فروع التأمين وقت المسير (وعاؤها ونسبتها وحصتاها): النسب تتغير بالقانون،
+   * والقسيمة تُقرأ كما كانت يومها
+   */
+  @Column({ name: 'insurance_lines', type: 'jsonb', nullable: true })
+  insuranceLines?: InsuranceLine[] | null;
+
+  /** ضريبة الدخل المخصومة (سالبة في ديسمبر: رد ما زاد خصمه في السنة) */
+  @Column({
+    name: 'income_tax',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  incomeTax!: number;
+
+  /** كيف حُسبت: منها وعاء الشهور التالية، والقسيمة تُقرأ كما كانت يومها */
+  @Column({ name: 'income_tax_calc', type: 'jsonb', nullable: true })
+  incomeTaxCalc?: TaxCalculation | null;
+
+  /** استقطاعات قانونية صغيرة (صندوق الشهداء)، ومجموعها */
+  @Column({ name: 'levy_lines', type: 'jsonb', nullable: true })
+  levyLines?: LevyLine[] | null;
+
+  @Column({
+    name: 'levies_deduction',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  leviesDeduction!: number;
 
   /** أقساط وسلف لم يتسع لها حد الخصم فرُحّلت لمسير قادم */
   @Column({

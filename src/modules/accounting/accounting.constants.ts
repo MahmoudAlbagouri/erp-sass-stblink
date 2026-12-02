@@ -59,6 +59,10 @@ export enum SystemAccount {
   SOCIAL_INSURANCE_EXPENSE = 'social_insurance_expense',
   /** تأمينات مستحقة للجهة: حصة الموظفين المستقطعة + حصة المنشأة */
   SOCIAL_INSURANCE_PAYABLE = 'social_insurance_payable',
+  /** ضريبة الدخل على الرواتب المستقطعة (دول عليها ضريبة رواتب فقط) */
+  PAYROLL_TAX_PAYABLE = 'payroll_tax_payable',
+  /** استقطاعات قانونية صغيرة من الأجور (صندوق الشهداء في مصر) */
+  PAYROLL_LEVIES_PAYABLE = 'payroll_levies_payable',
   DELIVERY_EXPENSE = 'delivery_expense',
   CASH_OVER_SHORT = 'cash_over_short',
   COURIER_DIFFERENCES = 'courier_differences',
@@ -83,6 +87,14 @@ export const LATE_SYSTEM_ACCOUNTS: readonly SystemAccount[] = [
   SystemAccount.FARM_ABSORBED,
   SystemAccount.SOCIAL_INSURANCE_EXPENSE,
   SystemAccount.SOCIAL_INSURANCE_PAYABLE,
+  SystemAccount.PAYROLL_TAX_PAYABLE,
+  SystemAccount.PAYROLL_LEVIES_PAYABLE,
+];
+
+/** حسابات نظام لا توجد إلا في شجرة دول بعينها */
+export const COUNTRY_SYSTEM_ACCOUNTS: readonly SystemAccount[] = [
+  SystemAccount.PAYROLL_TAX_PAYABLE,
+  SystemAccount.PAYROLL_LEVIES_PAYABLE,
 ];
 
 /** من أين جاء القيد */

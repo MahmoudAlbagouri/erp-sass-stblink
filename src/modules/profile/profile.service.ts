@@ -52,7 +52,7 @@ export class ProfileService {
 
     const employee = await this.employeeRepo.findOne({
       where: { user: { id: user.id } },
-      relations: ['department'],
+      relations: ['department', 'branch', 'photo', 'manager'],
     });
 
     if (!employee) {
@@ -144,8 +144,14 @@ export class ProfileService {
           jobTitle: employee.jobTitle,
           department: employee.department,
           phone: employee.phone,
-          joinDate: employee.createdAt,
+          // الالتحاق بداية العقد، وإلا يوم تسجيله في النظام (كالهيكل والمهلة)
+          joinDate: contract?.startDate ?? employee.createdAt,
           nationalityType: employee.nationalityType,
+          branchName: employee.branch?.name ?? null,
+          managerName: employee.manager?.fullName ?? null,
+          photo: employee.photo ?? null,
+          /** انتهاء وثيقة إقامته/عمله (مسماها من قانون دولة الشركة) */
+          iqamaExpiryDate: employee.iqamaExpiryDate ?? null,
         },
       },
       hr: {

@@ -3,11 +3,11 @@ import {
   IsNotEmpty,
   IsOptional,
   IsEnum,
+  IsIn,
   IsDateString,
   IsUUID,
   IsEmail,
   IsNumber,
-  IsIBAN,
   Min,
   ValidateIf,
   ValidateNested,
@@ -28,6 +28,11 @@ import {
   MedicalInsuranceType,
 } from '../../contracts/entities/contract.entity';
 import { PaymentMethodEnum } from '../../../common/enums/salary.enums';
+import {
+  TAX_CATEGORIES,
+  type TaxCategory,
+} from '../../hr-settings/income-tax.util';
+import { TaxOpeningDto } from '../../salaries/dto/create-salary.dto';
 import { EducationDto } from './education.dto';
 
 export class OnboardUserDto {
@@ -144,6 +149,37 @@ export class OnboardSalaryDto {
   @Max(50)
   insuranceEmployerRate?: number | null;
 
+  /** نظامه في تأمينات دولته، مثل new_2024 (null = الافتراضي) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  insuranceCohort?: string | null;
+
+  /** أجر الاشتراك المسجّل إن اختلف عن راتبه (null = من الراتب) */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  insuranceWage?: number | null;
+
+  /** معاملته الضريبية: main · disabled · secondary · exempt (الافتراضي main) */
+  @IsOptional()
+  @IsIn(TAX_CATEGORIES, { message: 'المعاملة الضريبية غير معروفة' })
+  taxCategory?: TaxCategory;
+
+  /** ما يدفعه شهرياً في تأمين خاص، يُطرح من وعاء الضريبة */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  taxPrivateInsurance?: number | null;
+
+  /** ما مضى من سنته الضريبية قبل النظام */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => TaxOpeningDto)
+  taxOpening?: TaxOpeningDto | null;
+
   @IsEnum(PaymentMethodEnum, { message: 'طريقة الدفع غير صالحة' })
   @IsNotEmpty({ message: 'طريقة الدفع مطلوبة' })
   paymentMethod!: PaymentMethodEnum;
@@ -155,9 +191,9 @@ export class OnboardSalaryDto {
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.replace(/\s+/g, '').toUpperCase() : value,
   )
-  @IsString({ message: 'رقم الآيبان غير صالح' })
-  @IsNotEmpty({ message: 'رقم الآيبان مطلوب عند الدفع البنكي' })
-  @IsIBAN({ message: 'رقم الآيبان غير صالح' })
+  @IsString({ message: 'رقم الحساب البنكي غير صالح' })
+  @IsNotEmpty({ message: 'رقم الحساب البنكي مطلوب عند الدفع البنكي' })
+  @MaxLength(34, { message: 'رقم الحساب البنكي غير صالح' })
   iban?: string;
 }
 
@@ -176,10 +212,9 @@ export class OnboardEmployeeDto {
   @IsOptional()
   educations?: EducationDto[];
 
-  @ValidateIf(
-    (o: OnboardEmployeeDto) => o.nationalityType === NationalityType.NON_SAUDI,
-  )
-  @IsDateString({}, { message: 'تاريخ انتهاء الإقامة مطلوب لغير السعوديين' })
+  // إلزامه للوافد حسب دولة الشركة (دول الكفالة): تتحقق منه الخدمة
+  @IsOptional()
+  @IsDateString({}, { message: 'تاريخ انتهاء الإقامة غير صالح' })
   iqamaExpiryDate?: string;
 
   @IsString()

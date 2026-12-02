@@ -7,6 +7,8 @@ import { PayrollService } from './payroll.service';
 import { PayrollController } from './payroll.controller';
 import { MyPayslipsController } from './my-payslips.controller';
 import { MyPayslipsService } from './my-payslips.service';
+import { PayrollTaxController } from './payroll-tax.controller';
+import { PayrollTaxService } from './payroll-tax.service';
 import { ReportService } from '../../common/reports/report.service';
 import { Salary } from '../salaries/entities/salary.entity';
 import { Loan } from '../loans/entities/loan.entity';
@@ -36,8 +38,13 @@ import { AttendanceModule } from '../attendance/attendance.module';
     AttendanceModule, // الغياب والتأخير والإضافي في المسير
   ],
   // MyPayslipsController أولاً: انظر تعليقه
-  controllers: [MyPayslipsController, PayrollController],
-  providers: [PayrollService, MyPayslipsService, ReportService],
+  controllers: [MyPayslipsController, PayrollController, PayrollTaxController],
+  providers: [
+    PayrollService,
+    MyPayslipsService,
+    PayrollTaxService,
+    ReportService,
+  ],
   exports: [PayrollService],
 })
 export class PayrollModule {}

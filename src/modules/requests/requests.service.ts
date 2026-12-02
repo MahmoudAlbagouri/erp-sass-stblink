@@ -307,14 +307,15 @@ export class RequestsService {
 
   async counts(
     user: CurrentUserData,
-  ): Promise<{ inbox: number; mine: number }> {
-    const [inbox, mine] = await Promise.all([
+  ): Promise<{ inbox: number; mine: number; team: number }> {
+    const [inbox, mine, team] = await Promise.all([
       this.inbox(user, { page: 1, limit: 1 }),
       user.employeeId
         ? this.mine(user, { page: 1, limit: 1, status: 'pending' })
         : { total: 0 },
+      this.teamOf(this.dataSource.manager, user),
     ]);
-    return { inbox: inbox.total, mine: mine.total };
+    return { inbox: inbox.total, mine: mine.total, team: team.length };
   }
 
   /** طلب كاملاً: بياناته، مرفقاته، بديله، ومن وافق عليه حسب الهيكل */

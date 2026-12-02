@@ -1,5 +1,10 @@
 import { COUNTRIES } from '../../../common/constants/countries';
-import { AccountType, SystemAccount } from '../accounting.constants';
+import { getLabor } from '../../../common/constants/labor';
+import {
+  AccountType,
+  COUNTRY_SYSTEM_ACCOUNTS,
+  SystemAccount,
+} from '../accounting.constants';
 import { buildChartTemplate } from './chart-templates';
 
 describe('chart of accounts templates', () => {
@@ -38,7 +43,12 @@ describe('chart of accounts templates', () => {
 
       // كل حساب نظام مرة واحدة، فرعي (يُرحَّل عليه)
       const keys = chart.filter((a) => a.systemKey).map((a) => a.systemKey);
-      expect([...keys].sort()).toEqual(Object.values(SystemAccount).sort());
+      // حسابات ضريبة الرواتب في شجرة من يحسبها النظام لهم فقط
+      const expected = Object.values(SystemAccount).filter(
+        (key) =>
+          !COUNTRY_SYSTEM_ACCOUNTS.includes(key) || !!getLabor(code).incomeTax,
+      );
+      expect([...keys].sort()).toEqual(expected.sort());
       for (const account of chart.filter((a) => a.systemKey)) {
         expect(account.isGroup).toBe(false);
       }
