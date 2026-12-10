@@ -16,6 +16,7 @@ import { Permissions } from '../../common/decorators/permissions.decorator';
 import { DepartmentsService } from './departments.service';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
+import { DepartmentsOverviewDto } from './dto/department-overview.dto';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { PERMS } from '../../common/constants/permissions';
 
@@ -51,6 +52,20 @@ export class DepartmentsController {
   @UseGuards(PermissionsGuard)
   findAllWithCounts(@CurrentTenantId() tenantId: string) {
     return this.departmentsService.findAllWithCounts(tenantId);
+  }
+
+  /**
+   * لوحة الأقسام: رئيس كل قسم وهل يستطيع أن يعتمد (موظف نشط بحساب دخول نشط)،
+   * وعدد موظفيه ومن بلا مدير مباشر منهم، وحالة خيار «رئيس القسم يعتمد طلبات
+   * قسمه» من إعدادات الموارد البشرية.
+   */
+  @Get('overview')
+  @Permissions(PERMS.DEPARTMENT_VIEW)
+  @UseGuards(PermissionsGuard)
+  overview(
+    @CurrentTenantId() tenantId: string,
+  ): Promise<DepartmentsOverviewDto> {
+    return this.departmentsService.overview(tenantId);
   }
 
   /** تعديل قسم */

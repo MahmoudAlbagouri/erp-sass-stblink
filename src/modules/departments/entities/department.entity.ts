@@ -20,7 +20,10 @@ export class Department {
   @Column({ name: 'tenant_id' })
   tenantId!: string;
 
-  /** رئيس القسم: يُقترح مديراً لموظفيه عند التوزيع التلقائي للهيكل */
+  /**
+   * رئيس القسم: يعتمد طلبات قسمه إن فعّلت الشركة departmentHeadApproves، ويُقترح
+   * مديراً مباشراً لموظفيه عند التوزيع التلقائي للهيكل
+   */
   @Column({ name: 'manager_id', type: 'uuid', nullable: true })
   managerId?: string | null;
 

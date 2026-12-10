@@ -8,13 +8,94 @@ import { Repository } from 'typeorm';
 import { Department } from './entities/department.entity';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
+import {
+  DepartmentHeadIssue,
+  DepartmentsOverviewDto,
+} from './dto/department-overview.dto';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { scopedBranchIds } from '../branches/branch-scope';
+
+interface OverviewRow {
+  id: string;
+  name: string;
+  color: string | null;
+  employeesCount: number;
+  withoutManagerCount: number;
+  linkedCount: number;
+  headId: string | null;
+  headName: string | null;
+  headJobTitle: string | null;
+  headStatus: string | null;
+  headDeleted: boolean | null;
+  userStatus: string | null;
+}
 
 @Injectable()
 export class DepartmentsService {
   constructor(
     @InjectRepository(Department)
     private readonly repo: Repository<Department>,
+    private readonly hrSettings: HrSettingsService,
   ) {}
+
+  /**
+   * لوحة الأقسام: كل قسم برئيسه وهل يستطيع أن يعتمد فعلاً، وعدد موظفيه ومن بلا
+   * مدير مباشر منهم، مع حالة خيار اعتماد رئيس القسم. العدّ ضمن فروع المستخدم
+   * إن كان مقيّداً؛ الرئيس يظهر دائماً (صفة القسم لا قائمة موظفين).
+   */
+  async overview(tenantId: string): Promise<DepartmentsOverviewDto> {
+    const [rows, policy] = await Promise.all([
+      this.repo.manager.query<OverviewRow[]>(
+        `SELECT d.id, d.name, d.color,
+                COUNT(e.id) FILTER (WHERE e.status <> 'terminated'
+                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[])))::int
+                  AS "employeesCount",
+                COUNT(e.id) FILTER (WHERE e.status <> 'terminated'
+                  AND e.manager_id IS NULL AND e.id IS DISTINCT FROM d.manager_id
+                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[])))::int
+                  AS "withoutManagerCount",
+                COUNT(e.id)::int AS "linkedCount",
+                h.id AS "headId", h."fullName" AS "headName",
+                h."jobTitle" AS "headJobTitle", h.status AS "headStatus",
+                (h."deletedAt" IS NOT NULL) AS "headDeleted",
+                u.status AS "userStatus"
+           FROM departments d
+           LEFT JOIN employees e ON e.department_id = d.id
+                                AND e."deletedAt" IS NULL
+           LEFT JOIN employees h ON h.id = d.manager_id
+           LEFT JOIN users u ON u.id = h.user_id AND u.deleted_at IS NULL
+          WHERE d.tenant_id = $1
+          GROUP BY d.id, h.id, u.id
+          ORDER BY d.name`,
+        [tenantId, scopedBranchIds()],
+      ),
+      this.hrSettings.get(tenantId),
+    ]);
+
+    return {
+      departmentHeadApproves: policy.departmentHeadApproves,
+      departments: rows.map((row) => {
+        const issue = headIssue(row);
+        return {
+          id: row.id,
+          name: row.name,
+          color: row.color,
+          employeesCount: row.employeesCount,
+          withoutManagerCount: row.withoutManagerCount,
+          linkedCount: row.linkedCount,
+          head: row.headId
+            ? {
+                employeeId: row.headId,
+                fullName: row.headName ?? '',
+                jobTitle: row.headJobTitle,
+                canDecide: issue === null,
+                issue,
+              }
+            : null,
+        };
+      }),
+    };
+  }
 
   async create(
     dto: CreateDepartmentDto,
@@ -92,4 +173,15 @@ export class DepartmentsService {
 
     await this.repo.remove(department);
   }
+}
+
+/** نفس شرط departmentHeadOf: موظف نشط غير محذوف، وحساب دخول نشط */
+function headIssue(row: OverviewRow): DepartmentHeadIssue | null {
+  if (!row.headId) return null;
+  if (row.headDeleted || row.headStatus !== 'active') {
+    return 'employee_inactive';
+  }
+  if (!row.userStatus) return 'no_account';
+  if (row.userStatus !== 'active') return 'account_inactive';
+  return null;
 }
