@@ -61,6 +61,46 @@ export async function subordinateIds(
 }
 
 /**
+ * مدير قسم الموظف (`departments.manager_id`) إن كان نشطاً — null إن لم يكن له
+ * قسم بمدير، أو كان هو نفسه مدير قسمه. لا يقرر إلا إن فعّلت الشركة
+ * `departmentHeadApproves`.
+ */
+export async function departmentHeadOf(
+  manager: EntityManager,
+  tenantId: string,
+  employeeId: string,
+): Promise<OrgManager | null> {
+  const [head] = await manager.query<OrgManager[]>(
+    `SELECT m.id AS "employeeId", m."fullName", u.id AS "userId", 1 AS level
+       FROM employees e
+       JOIN departments d ON d.id = e.department_id
+       JOIN employees m ON m.id = d.manager_id AND m."deletedAt" IS NULL
+                       AND m.status = 'active'
+       LEFT JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+                        AND u.status = 'active'
+      WHERE e.id = $1 AND e.tenant_id::text = $2::text AND m.id <> e.id`,
+    [employeeId, tenantId],
+  );
+  return head ?? null;
+}
+
+/** موظفو الأقسام التي يرأسها `headEmployeeId` (عداه هو) */
+export async function departmentMemberIds(
+  manager: EntityManager,
+  tenantId: string,
+  headEmployeeId: string,
+): Promise<string[]> {
+  const rows = await manager.query<{ id: string }[]>(
+    `SELECT e.id FROM employees e
+       JOIN departments d ON d.id = e.department_id
+      WHERE d.manager_id = $1 AND e.tenant_id::text = $2::text
+        AND e."deletedAt" IS NULL AND e.id <> $1`,
+    [headEmployeeId, tenantId],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
  * الموظفون الذين ينوب عنهم `employeeId` اليوم: اختير بديلاً لهم في إجازة معتمدة
  * جارية. يقرر في طلباتهم بدلاً منهم.
  */

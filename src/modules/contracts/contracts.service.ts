@@ -5,11 +5,16 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { addMonths } from 'date-fns';
 import { Repository, ILike, In } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import { isBranchAllowed, scopedEmployeeWhere } from '../branches/branch-scope';
 import { Contract, ContractType } from './entities/contract.entity';
+import { ContractRenewal } from './entities/contract-renewal.entity';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import { RenewContractDto } from './dto/renew-contract.dto';
+import type { CurrentUserData } from '../../common/types/auth.types';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import {
   calculateContractEndDate,
   calculateProbationEndDate,
@@ -23,6 +28,12 @@ const CONTRACT_RELATIONS = ['employee', 'attachments'];
 /** YYYY-MM-DD من عمود date (نص) أو Date */
 const dayOf = (value?: Date | string | null): string | null =>
   value ? new Date(value).toISOString().slice(0, 10) : null;
+
+/** يوم + شهور، بلا أثر للمنطقة الزمنية (31 يناير + شهر = 28/29 فبراير) */
+const addMonthsToDay = (day: string, months: number): string =>
+  addMonths(new Date(`${day}T00:00:00Z`), months)
+    .toISOString()
+    .slice(0, 10);
 
 @Injectable()
 export class ContractsService {
@@ -109,10 +120,82 @@ export class ContractsService {
   async findOne(id: string, tenantId: string): Promise<Contract> {
     const contract = await this.repo.findOne({
       where: { id, tenantId },
-      relations: [...CONTRACT_RELATIONS, 'employee.department'],
+      relations: [...CONTRACT_RELATIONS, 'employee.department', 'renewals'],
+      order: { renewals: { createdAt: 'DESC' } },
     });
-    if (!contract) throw new NotFoundException('العقد غير موجود');
+    // عقد موظف خارج فروع المستخدم المقيَّد: كأنه غير موجود
+    if (!contract || !isBranchAllowed(contract.employee?.branchId)) {
+      throw new NotFoundException('العقد غير موجود');
+    }
     return contract;
+  }
+
+  /**
+   * تجديد العقد: يمتد من تاريخ انتهائه الحالي بالمدة المختارة (بلا فجوة بين
+   * الفترتين)، ويُسجَّل التجديد (من، متى، من أي تاريخ إلى أي تاريخ). عقد مفتوح
+   * بلا نهاية لا يُجدَّد، ومدة لا تصل لما بعد اليوم تُرفض.
+   */
+  async renew(
+    id: string,
+    dto: RenewContractDto,
+    user: CurrentUserData,
+  ): Promise<Contract> {
+    const { tenantId } = user;
+    await this.findOne(id, tenantId); // الفروع و404
+    const renewal = await this.repo.manager.transaction(async (manager) => {
+      // قفل العقد: تجديدان معاً لا يمدّانه مرتين من نفس النقطة
+      const contract = await manager.findOne(Contract, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!contract) throw new NotFoundException('العقد غير موجود');
+      const previousEnd = dayOf(contract.endDate);
+      if (!previousEnd) {
+        throw new BadRequestException(
+          'العقد مفتوح بلا تاريخ انتهاء: لا يحتاج تجديداً — عدّله إن أردت تحديد نهاية له',
+        );
+      }
+      const newEnd = addMonthsToDay(previousEnd, dto.durationMonths);
+      const { today } = await tenantCalendarOf(manager, tenantId);
+      if (newEnd <= today) {
+        throw new BadRequestException(
+          `انتهى العقد في ${previousEnd}، وتجديده ${dto.durationMonths} شهراً ينتهي في ${newEnd} قبل اليوم — اختر مدة أطول`,
+        );
+      }
+
+      await manager.update(Contract, { id }, { endDate: newEnd });
+      const [actor] = await manager.query<{ name: string }[]>(
+        `SELECT COALESCE(e."fullName", u.username) AS name
+           FROM users u
+           LEFT JOIN employees e ON e.user_id = u.id AND e."deletedAt" IS NULL
+          WHERE u.id = $1`,
+        [user.id],
+      );
+      return manager.save(
+        manager.create(ContractRenewal, {
+          tenantId,
+          contractId: id,
+          employeeId: contract.employeeId,
+          previousEndDate: previousEnd,
+          newEndDate: newEnd,
+          durationMonths: dto.durationMonths,
+          renewedById: user.id,
+          renewedByName: actor?.name ?? null,
+          notes: dto.notes?.trim() || null,
+        }),
+      );
+    });
+
+    // يُبلَّغ الموظف، وتبدأ تنبيهات الانتهاء من التاريخ الجديد
+    this.events.emit('contract.renewed', {
+      tenantId,
+      actorUserId: user.id,
+      contractId: id,
+      employeeId: renewal.employeeId,
+      previousEndDate: renewal.previousEndDate,
+      endDate: renewal.newEndDate,
+    });
+    return this.findOne(id, tenantId);
   }
 
   async update(

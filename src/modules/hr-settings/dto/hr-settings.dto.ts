@@ -123,6 +123,14 @@ export class UpdateHrSettingsDto {
   @Max(5)
   approvalLevels?: number;
 
+  /**
+   * مدير القسم يعرض طلبات موظفي قسمه ويعتمدها (قسمه فقط)، ويصله طلب من لا
+   * مدير له في الهيكل
+   */
+  @IsOptional()
+  @IsBoolean()
+  departmentHeadApproves?: boolean;
+
   /** إشعار المدير المباشر وشؤون الموظفين بمن تأخر */
   @IsOptional()
   @IsBoolean()

@@ -8,9 +8,11 @@ import {
   UpdateDateColumn,
   ManyToMany,
   JoinTable,
+  OneToMany,
 } from 'typeorm';
 import { Employee } from '../../employees/entities/employee.entity';
 import { StoredFile } from '../../files/entities/stored-file.entity';
+import { ContractRenewal } from './contract-renewal.entity';
 
 export enum ContractType {
   PERMANENT = 'دائم',
@@ -62,6 +64,10 @@ export class Contract {
 
   @Column({ name: 'contract_duration_years', type: 'int', nullable: true })
   contractDurationYears?: number;
+
+  /** مدة العقد بالشهور كما أُدخلت — منها تقترح شاشة التجديد مدته */
+  @Column({ name: 'contract_duration_months', type: 'int', nullable: true })
+  contractDurationMonths?: number | null;
 
   @Column({
     type: 'enum',
@@ -117,6 +123,10 @@ export class Contract {
 
   @Column({ name: 'tenant_id' })
   tenantId!: string;
+
+  /** تجديدات العقد، الأحدث أولاً حين يُطلب العقد وحده */
+  @OneToMany(() => ContractRenewal, (renewal) => renewal.contract)
+  renewals?: ContractRenewal[];
 
   @CreateDateColumn()
   createdAt!: Date;

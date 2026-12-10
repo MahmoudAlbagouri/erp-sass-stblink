@@ -5,13 +5,21 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
-import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import {
+  type HrPolicy,
+  HrSettingsService,
+} from '../hr-settings/hr-settings.service';
 import {
   type ApprovalCapacity,
   RequestApproval,
   type RequestType,
 } from './entities/request-approval.entity';
-import { managerChain, substitutedBy } from './org.util';
+import {
+  departmentHeadOf,
+  managerChain,
+  type OrgManager,
+  substitutedBy,
+} from './org.util';
 import type { RejectReason } from './reject-reasons';
 
 export interface RequestRef {
@@ -89,6 +97,11 @@ export class ApprovalsService {
       const approvers = (await managerChain(manager, tenantId, employeeId))
         .filter((m) => m.userId)
         .slice(0, levels);
+      // لا مدير يقرر في الهيكل: يصل الطلب مدير قسمه (إن فعّلته الشركة)
+      if (!approvers.length) {
+        const head = await this.departmentHead(ref, policy, manager);
+        if (head?.userId) approvers.push(head);
+      }
       for (const approver of approvers) {
         rows.push({
           ...base,
@@ -132,17 +145,17 @@ export class ApprovalsService {
     permission: string,
     manager: EntityManager = this.dataSource.manager,
   ): Promise<DecisionCapacity | null> {
+    const policy = await this.settings.get(ref.tenantId, manager);
     if (actor.isSuperAdmin || actor.isSystemAdmin) {
-      const own = await this.managerCapacity(ref, actor, manager);
+      const own = await this.managerCapacity(ref, actor, policy, manager);
       return own ?? { capacity: 'admin', onBehalfOf: null };
     }
     if (actor.employeeId && actor.employeeId === ref.employeeId) return null;
 
-    const policy = await this.settings.get(ref.tenantId, manager);
     const current = (await this.steps(ref, manager)).find(
       (s) => s.status === 'pending',
     );
-    const asManager = await this.managerCapacity(ref, actor, manager);
+    const asManager = await this.managerCapacity(ref, actor, policy, manager);
     const byPermission: DecisionCapacity | null = actor.permissions?.includes(
       permission,
     )
@@ -155,28 +168,44 @@ export class ApprovalsService {
     return asManager ?? byPermission;
   }
 
-  /** صفته في الهيكل: المدير المنتظَر، أو من فوقه، أو بديل عن أحدهم في إجازته */
+  /**
+   * صفته في الهيكل: المدير المنتظَر، أو من فوقه، أو مدير قسمه (إن فعّلته
+   * الشركة)، أو بديل عن أحدهم في إجازته
+   */
   private async managerCapacity(
     ref: RequestRef,
     actor: DecisionActor,
+    policy: HrPolicy,
     manager: EntityManager,
   ): Promise<DecisionCapacity | null> {
     if (!actor.employeeId) return null;
-    const chain = await managerChain(manager, ref.tenantId, ref.employeeId);
+    const [chain, head] = await Promise.all([
+      managerChain(manager, ref.tenantId, ref.employeeId),
+      this.departmentHead(ref, policy, manager),
+    ]);
     const expected = new Set(
       (await this.steps(ref, manager))
         .filter((s) => s.kind === 'manager' && s.status === 'pending')
         .map((s) => s.approverEmployeeId),
     );
-    if (expected.has(actor.employeeId)) {
-      return { capacity: 'manager', onBehalfOf: null };
-    }
     const own = chain.find((m) => m.employeeId === actor.employeeId);
+    if (expected.has(actor.employeeId)) {
+      return {
+        capacity:
+          !own && head?.employeeId === actor.employeeId
+            ? 'department_head'
+            : 'manager',
+        onBehalfOf: null,
+      };
+    }
     if (own) {
       return {
         capacity: own.level === 1 ? 'manager' : 'upper_manager',
         onBehalfOf: null,
       };
+    }
+    if (head?.employeeId === actor.employeeId) {
+      return { capacity: 'department_head', onBehalfOf: null };
     }
     const { today } = await tenantCalendarOf(manager, ref.tenantId);
     const absent = (
@@ -184,7 +213,8 @@ export class ApprovalsService {
     ).find(
       (a) =>
         expected.has(a.employeeId) ||
-        chain.some((m) => m.employeeId === a.employeeId),
+        chain.some((m) => m.employeeId === a.employeeId) ||
+        head?.employeeId === a.employeeId,
     );
     return absent
       ? { capacity: 'substitute', onBehalfOf: absent.fullName }
@@ -289,6 +319,14 @@ export class ApprovalsService {
       }
       return { final: true, capacity };
     }
+    // مدير القسم: سلطته على قسمه كله، فلا ينتظر مديرين تحته فيه
+    if (capacity.capacity === 'department_head') {
+      const managers = rest.filter((s) => s.kind === 'manager');
+      for (const step of managers) {
+        await repo.save({ ...step, status: 'skipped' as const });
+      }
+      if (managers.length === rest.length) return { final: true, capacity };
+    }
     if (capacity.capacity === 'upper_manager' && actor.employeeId) {
       const chain = await managerChain(manager, ref.tenantId, ref.employeeId);
       const level =
@@ -365,6 +403,15 @@ export class ApprovalsService {
     );
     if (!current?.approverEmployeeId) return [];
     const { today } = await tenantCalendarOf(manager, ref.tenantId);
+    const policy = await this.settings.get(ref.tenantId, manager);
+    const head =
+      current.kind === 'manager'
+        ? await this.departmentHead(
+            { ...ref, employeeId: current.employeeId },
+            policy,
+            manager,
+          )
+        : null;
     const rows = await manager.query<{ id: string }[]>(
       `SELECT u.id FROM employees e JOIN users u ON u.id = e.user_id
         WHERE e.tenant_id = $1::uuid AND u.deleted_at IS NULL AND u.status = 'active'
@@ -375,7 +422,20 @@ export class ApprovalsService {
                AND l."startDate" <= $3::date AND l."endDate" >= $3::date))`,
       [ref.tenantId, current.approverEmployeeId, today],
     );
-    return rows.map((r) => r.id);
+    const ids = rows.map((r) => r.id);
+    if (head?.userId && !ids.includes(head.userId)) ids.push(head.userId);
+    return ids;
+  }
+
+  /** مدير قسم صاحب الطلب، إن فعّلت الشركة اعتماده لطلبات قسمه */
+  private departmentHead(
+    ref: Pick<RequestRef, 'tenantId' | 'employeeId'>,
+    policy: HrPolicy,
+    manager: EntityManager,
+  ): Promise<OrgManager | null> {
+    return policy.departmentHeadApproves
+      ? departmentHeadOf(manager, ref.tenantId, ref.employeeId)
+      : Promise.resolve(null);
   }
 
   private async userName(

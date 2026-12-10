@@ -102,6 +102,13 @@ export class HrSettings {
   @Column({ type: 'int', default: 1 })
   approvalLevels!: number;
 
+  /**
+   * مدير القسم (departments.manager_id) يعرض طلبات موظفي قسمه ويقرر فيها، وتصله
+   * طلب من لا مدير له في الهيكل. قسمه فقط — لا يمتد لغيره.
+   */
+  @Column({ default: false })
+  departmentHeadApproves!: boolean;
+
   // ─── الحضور والتدقيق ───
   /** إشعار المدير المباشر وشؤون الموظفين بمن تأخر أو لم يحضر */
   @Column({ default: true })

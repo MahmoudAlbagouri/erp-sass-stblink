@@ -27,6 +27,7 @@ import { Employee } from '../employees/entities/employee.entity';
 import { ContractsService } from '../contracts/contracts.service';
 import { SalariesService } from '../salaries/salaries.service';
 import { formatDate } from '../../common/utils/format.util';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 
 export interface EosEstimate {
@@ -146,6 +147,13 @@ export class EOSService {
         'لا يوجد عقد نشط لهذا الموظف لحساب نهاية الخدمة',
       );
     if (!who.salary) throw new BadRequestException('لا يوجد راتب مسجل للموظف');
+    // الخدمة تُحسب لما انقضى: اليوم أو قبله (بتقويم الشركة)
+    const { today } = await tenantCalendarOf(this.eosRepo.manager, tenantId);
+    if (toDayKey(input.terminationDate) > today) {
+      throw new BadRequestException(
+        'تاريخ انتهاء الخدمة لا يكون في المستقبل — اختر اليوم أو تاريخاً سابقاً',
+      );
+    }
     const startDate = new Date(who.contract.startDate);
     const endDate = new Date(input.terminationDate);
     if (endDate < startDate) {

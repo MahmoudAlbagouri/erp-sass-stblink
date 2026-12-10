@@ -54,6 +54,8 @@ export interface HrPolicy {
   requestEligibilityDays: number;
   approvalMode: ApprovalMode;
   approvalLevels: number;
+  /** مدير القسم يعتمد طلبات قسمه (انظر HrSettings.departmentHeadApproves) */
+  departmentHeadApproves: boolean;
   notifyLate: boolean;
   auditRetentionMonths: number;
 }
@@ -85,6 +87,7 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   requestEligibilityDays: 5,
   approvalMode: 'single',
   approvalLevels: 1,
+  departmentHeadApproves: false,
   notifyLate: true,
   auditRetentionMonths: 24,
 };
@@ -131,6 +134,7 @@ export class HrSettingsService {
       requestEligibilityDays: saved.requestEligibilityDays,
       approvalMode: saved.approvalMode,
       approvalLevels: saved.approvalLevels,
+      departmentHeadApproves: saved.departmentHeadApproves,
       notifyLate: saved.notifyLate,
       auditRetentionMonths: saved.auditRetentionMonths,
     };

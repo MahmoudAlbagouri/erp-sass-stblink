@@ -25,6 +25,8 @@ import {
   type RequestType,
 } from '../approvals/entities/request-approval.entity';
 import {
+  departmentHeadOf,
+  departmentMemberIds,
   managerChain,
   subordinateIds,
   substitutedBy,
@@ -462,28 +464,41 @@ export class RequestsService {
     return CENTER_TYPES.filter((type) => own.has(RULES[type][kind]));
   }
 
-  /** من تحتي في الهيكل، ومن تحت من أنوب عنه اليوم */
+  /**
+   * من تحتي في الهيكل، وموظفو قسمي إن كنت مديره (والشركة فعّلت ذلك)، ومثلهم
+   * لمن أنوب عنه اليوم
+   */
   private async teamOf(
     manager: EntityManager,
     user: CurrentUserData,
   ): Promise<string[]> {
     if (!user.employeeId) return [];
-    const { today } = await tenantCalendarOf(manager, user.tenantId);
+    const [{ today }, policy] = await Promise.all([
+      tenantCalendarOf(manager, user.tenantId),
+      this.settings.get(user.tenantId, manager),
+    ]);
     const absent = await substitutedBy(
       manager,
       user.tenantId,
       user.employeeId,
       today,
     );
+    const people = [user.employeeId, ...absent.map((a) => a.employeeId)];
     const teams = await Promise.all(
-      [user.employeeId, ...absent.map((a) => a.employeeId)].map((id) =>
+      people.flatMap((id) => [
         subordinateIds(manager, user.tenantId, id),
-      ),
+        policy.departmentHeadApproves
+          ? departmentMemberIds(manager, user.tenantId, id)
+          : Promise.resolve<string[]>([]),
+      ]),
     );
-    return [...new Set(teams.flat())];
+    return [...new Set(teams.flat())].filter((id) => id !== user.employeeId);
   }
 
-  /** صاحب الطلب، أو من يعرض نوعه (في فروعه)، أو مديره في الهيكل، أو من ينوب عنه */
+  /**
+   * صاحب الطلب، أو من يعرض نوعه (في فروعه)، أو مديره في الهيكل، أو مدير قسمه
+   * (إن فعّلته الشركة)، أو من ينوب عن أحدهم
+   */
   private async assertVisible(
     manager: EntityManager,
     user: CurrentUserData,
@@ -499,16 +514,24 @@ export class RequestsService {
       return;
     }
     if (user.employeeId) {
-      const { today } = await tenantCalendarOf(manager, user.tenantId);
-      const [chain, absent] = await Promise.all([
+      const [{ today }, policy] = await Promise.all([
+        tenantCalendarOf(manager, user.tenantId),
+        this.settings.get(user.tenantId, manager),
+      ]);
+      const [chain, absent, head] = await Promise.all([
         managerChain(manager, user.tenantId, employee.id),
         substitutedBy(manager, user.tenantId, user.employeeId, today),
+        policy.departmentHeadApproves
+          ? departmentHeadOf(manager, user.tenantId, employee.id)
+          : Promise.resolve(null),
       ]);
       const ids = new Set([
         user.employeeId,
         ...absent.map((a) => a.employeeId),
       ]);
       if (chain.some((m) => ids.has(m.employeeId))) return;
+      // مدير قسمه (إن فعّلته الشركة): قسمه فقط
+      if (head && ids.has(head.employeeId)) return;
     }
     throw new ForbiddenException('لا تملك عرض هذا الطلب');
   }

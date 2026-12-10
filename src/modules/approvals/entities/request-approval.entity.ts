@@ -32,12 +32,13 @@ export type ApprovalStepStatus =
   | 'skipped';
 
 /**
- * بأي صفة قرّر: مديره في الهيكل، مدير أعلى منه، بديل عن المدير في إجازته، صاحب
- * صلاحية الاعتماد، أو مدير الشركة.
+ * بأي صفة قرّر: مديره في الهيكل، مدير أعلى منه، مدير قسمه (إن فعّلته الشركة)،
+ * بديل عن المدير في إجازته، صاحب صلاحية الاعتماد، أو مدير الشركة.
  */
 export type ApprovalCapacity =
   | 'manager'
   | 'upper_manager'
+  | 'department_head'
   | 'substitute'
   | 'permission'
   | 'admin'

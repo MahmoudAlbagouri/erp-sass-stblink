@@ -27,9 +27,12 @@ import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.ut
 import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
 
 export interface SettlementPreview {
   employeeId: string;
+  /** اليوم الذي حُسب الرصيد حتى نهايته (YYYY-MM-DD) */
+  settlementDate: string;
   year: number;
   serviceDays: number;
   availableDays: number;
@@ -79,11 +82,31 @@ export class SettlementsService {
     return { contract, balance };
   }
 
+  /**
+   * يوم التسوية: المختار أو اليوم بتقويم الشركة، ولا يكون في المستقبل — الرصيد
+   * يُحسب لما استُحق فعلاً.
+   */
+  private async settlementDayOf(
+    tenantId: string,
+    value?: string,
+  ): Promise<string> {
+    const { today } = await tenantCalendarOf(this.dataSource.manager, tenantId);
+    const day = value ? value.slice(0, 10) : today;
+    if (day > today) {
+      throw new BadRequestException(
+        'تاريخ التسوية لا يكون في المستقبل — اختر اليوم أو تاريخاً سابقاً',
+      );
+    }
+    return day;
+  }
+
   async calculateSettlement(
     employeeId: string,
     tenantId: string,
-    settlementDate: Date = new Date(),
+    date?: string,
   ): Promise<SettlementPreview> {
+    const day = await this.settlementDayOf(tenantId, date);
+    const settlementDate = new Date(day);
     const currentYear = settlementDate.getFullYear();
 
     const [{ contract, balance }, salary] = await Promise.all([
@@ -112,6 +135,7 @@ export class SettlementsService {
 
     return {
       employeeId,
+      settlementDate: day,
       year: currentYear,
       serviceDays: this.dateUtils.calculateDurationDays(
         effectiveStartDate,
@@ -132,7 +156,9 @@ export class SettlementsService {
     tenantId: string,
     actorUserId?: string,
   ): Promise<Settlement> {
-    const settlementDate = new Date(dto.settlementDate);
+    const settlementDate = new Date(
+      await this.settlementDayOf(tenantId, dto.settlementDate),
+    );
     const settlementYear = settlementDate.getFullYear();
 
     const duplicate = await this.repo.findOne({

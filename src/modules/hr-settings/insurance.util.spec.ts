@@ -27,6 +27,7 @@ const policy = (country: string, over: Partial<HrPolicy> = {}): HrPolicy => ({
   requestEligibilityDays: 5,
   approvalMode: 'single',
   approvalLevels: 1,
+  departmentHeadApproves: false,
   notifyLate: true,
   auditRetentionMonths: 24,
   ...over,

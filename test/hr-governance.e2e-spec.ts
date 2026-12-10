@@ -212,7 +212,6 @@ describe('HR governance (e2e)', () => {
       await api().get(`/requests/${type}/${id}`).set(auth(token)).expect(200),
     );
 
-  /** مدير الشركة صف حقيقي (من صرف ومن أرسل مفتاح أجنبي على users) */
   /** مدير الشركة مستخدم حقيقي في الـ fixture (يصرف ويعتمد بمفتاح أجنبي) */
   const saveAdmin = (): Promise<void> => Promise.resolve();
 
@@ -698,6 +697,138 @@ describe('HR governance (e2e)', () => {
         const { status } = await detail(worker.token, 'resignation', id);
         expect(status).toBe(results[0].status < 300 ? 'cancelled' : 'approved');
       }
+    });
+  });
+
+  // ═══════════════════ مدير القسم ═══════════════════
+
+  describe('department head approves his department (company option)', () => {
+    const self = [PERMS.LEAVE_REQUEST_SELF.name];
+
+    const department = async (name: string, managerId: string) =>
+      dataSource
+        .getRepository(Department)
+        .save({ name, tenantId: tenant.tenantId, managerId });
+
+    const inboxIds = async (token: string) =>
+      data<{ data: { id: string }[] }>(
+        await api().get('/requests/inbox').set(auth(token)).expect(200),
+      ).data.map((r) => r.id);
+
+    it('gives a department head nothing while the option is off', async () => {
+      const head = await person({ name: 'مدير المبيعات' });
+      const sales = await department('المبيعات', head.employee.id);
+      const worker = await person({
+        permissions: self,
+        departmentId: sales.id,
+      });
+      const id = data<{ id: string }>(await requestLeave(worker.token)).id;
+
+      expect(await inboxIds(head.token)).toEqual([]);
+      await api()
+        .get(`/requests/leave/${id}`)
+        .set(auth(head.token))
+        .expect(403);
+    });
+
+    it('lets him see and decide requests from his department only', async () => {
+      await settings({ departmentHeadApproves: true });
+      const head = await person({ name: 'مدير المبيعات' });
+      const sales = await department('المبيعات', head.employee.id);
+      const other = await person({ name: 'مدير المالية' });
+      const finance = await department('المالية', other.employee.id);
+      // بلا مدير في الهيكل: الطلب يصل مدير قسمه
+      const worker = await person({
+        permissions: self,
+        departmentId: sales.id,
+      });
+      const outsider = await person({
+        permissions: self,
+        departmentId: finance.id,
+      });
+      const id = data<{ id: string }>(await requestLeave(worker.token)).id;
+      const foreign = data<{ id: string }>(
+        await requestLeave(outsider.token),
+      ).id;
+
+      const steps = (await detail(worker.token, 'leave', id)).steps;
+      expect(steps.find((s) => s.kind === 'manager')?.approverName).toBe(
+        'مدير المبيعات',
+      );
+      expect(await inboxIds(head.token)).toEqual([id]);
+      // قسمه فقط
+      await api()
+        .get(`/requests/leave/${foreign}`)
+        .set(auth(head.token))
+        .expect(403);
+      await api()
+        .post(`/requests/leave/${foreign}/decision`)
+        .set(auth(head.token))
+        .send({ status: 'approved' })
+        .expect(403);
+
+      const view = await detail(head.token, 'leave', id);
+      expect(view.decision).toMatchObject({
+        allowed: true,
+        capacity: 'department_head',
+      });
+      expect(
+        data<{ team: number }>(
+          await api().get('/requests/counts').set(auth(head.token)).expect(200),
+        ).team,
+      ).toBe(1);
+
+      await api()
+        .post(`/requests/leave/${id}/decision`)
+        .set(auth(head.token))
+        .send({ status: 'approved' })
+        .expect(201);
+      const done = await detail(worker.token, 'leave', id);
+      expect(done.status).toBe('approved');
+      expect(done.steps.find((s) => s.status === 'approved')?.capacity).toBe(
+        'department_head',
+      );
+    });
+
+    it('clears the manager stage above a team lead, leaving the final approval (sequential)', async () => {
+      await settings({
+        departmentHeadApproves: true,
+        approvalMode: 'sequential',
+        approvalLevels: 1,
+      });
+      const head = await person({ name: 'مدير المبيعات' });
+      const sales = await department('المبيعات', head.employee.id);
+      const lead = await person({
+        name: 'قائد الفريق',
+        departmentId: sales.id,
+      });
+      const worker = await person({
+        permissions: self,
+        departmentId: sales.id,
+        managerId: lead.employee.id,
+      });
+      const id = data<{ id: string }>(await requestLeave(worker.token)).id;
+      expect(
+        (await detail(worker.token, 'leave', id)).steps.map((s) => s.kind),
+      ).toEqual(['submitted', 'manager', 'final']);
+
+      await api()
+        .post(`/requests/leave/${id}/decision`)
+        .set(auth(head.token))
+        .send({ status: 'approved' })
+        .expect(201);
+
+      const view = await detail(worker.token, 'leave', id);
+      expect(view.status).toBe('pending');
+      expect(view.steps.map((s) => [s.kind, s.status])).toEqual([
+        ['submitted', 'done'],
+        ['manager', 'approved'],
+        ['final', 'pending'],
+      ]);
+      // مرحلة المدير انتهت: لا يبتّ مرتين في نفس الطلب
+      expect((await detail(head.token, 'leave', id)).decision.allowed).toBe(
+        false,
+      );
     });
   });
 

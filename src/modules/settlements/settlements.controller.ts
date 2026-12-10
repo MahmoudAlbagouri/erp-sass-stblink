@@ -14,6 +14,7 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { SettlementsService } from './settlements.service';
 import { ConfirmSettlementDto } from './dto/confirm-settlement.dto';
+import { CalculateSettlementDto } from './dto/calculate-settlement.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -39,16 +40,24 @@ export class SettlementsController {
     private readonly reportService: ReportService,
   ) {}
 
-  /** حساب مستحقات بدل الإجازة لموظف (معاينة بلا حفظ) */
+  /**
+   * حساب مستحقات بدل الإجازة لموظف (معاينة بلا حفظ) حتى تاريخ التسوية: اليوم
+   * إن غاب، أو تاريخ سابق (نهاية العقد مثلاً) — لا يكون في المستقبل.
+   */
   @Post('calculate/:employeeId')
   @Permissions(PERMS.SETTLEMENT_VIEW)
   @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
   @UseGuards(PermissionsGuard)
   calculate(
     @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @Body() dto: CalculateSettlementDto,
     @CurrentTenantId() tenantId: string,
   ) {
-    return this.settlementsService.calculateSettlement(employeeId, tenantId);
+    return this.settlementsService.calculateSettlement(
+      employeeId,
+      tenantId,
+      dto.settlementDate,
+    );
   }
 
   /** تأكيد التسوية وحفظها */

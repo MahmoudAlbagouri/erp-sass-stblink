@@ -11,13 +11,28 @@ import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdatePermissionDto } from './dto/update-permission.dto';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { isSystemPermission } from './utils/permission-scope.util';
+import { PermissionFeaturesRegistry } from './permission-features.registry';
+import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
 
 @Injectable()
 export class PermissionsService {
   constructor(
     @InjectRepository(Permission)
     private readonly repo: Repository<Permission>,
+    private readonly features: PermissionFeaturesRegistry,
+    private readonly subscriptions: SubscriptionManagerService,
   ) {}
+
+  /** ميزات باقة الشركة (فارغة بلا اشتراك: تظهر الصلاحيات الأساسية وحدها) */
+  private async planFeatures(tenantId: string): Promise<Set<string>> {
+    try {
+      const subscription =
+        await this.subscriptions.getActiveSubscription(tenantId);
+      return new Set(subscription.plan?.features ?? []);
+    } catch {
+      return new Set();
+    }
+  }
 
   async create(
     dto: CreatePermissionDto,
@@ -60,8 +75,16 @@ export class PermissionsService {
         ],
       });
 
-      // ✅ حذف صلاحيات system: من نتائج الموظفين العاديين والـ SuperAdmin
-      return allPerms.filter((p) => !isSystemPermission(p));
+      // ✅ حذف صلاحيات system: من نتائج الموظفين العاديين والـ SuperAdmin،
+      // وما لا تشمله باقة الشركة: صلاحية الكاشير لا معنى لها لشركة موارد بشرية
+      // (الميزة مستنتجة من مسارات الصلاحية، انظر permission-features.registry).
+      // صلاحيات أنشأتها الشركة لنفسها تبقى
+      const features = await this.planFeatures(tenantId);
+      return allPerms.filter(
+        (p) =>
+          !isSystemPermission(p) &&
+          (!!p.tenantId || this.features.availableTo(p.name, features)),
+      );
     }
 
     return [];

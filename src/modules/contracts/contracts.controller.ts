@@ -16,6 +16,11 @@ import type { Response } from 'express';
 import { ContractsService } from './contracts.service';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import { RenewContractDto } from './dto/renew-contract.dto';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
@@ -190,6 +195,21 @@ export class ContractsController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.contractsService.update(id, dto, tenantId);
+  }
+
+  /**
+   * تجديد العقد: يمتد من تاريخ انتهائه الحالي بالمدة المختارة، ويُسجَّل في سجل
+   * تجديداته (من جدّده ومتى، ومن أي تاريخ لأي تاريخ). يُبلَّغ الموظف.
+   */
+  @Post(':id/renew')
+  @Permissions(PERMS.CONTRACT_UPDATE)
+  @RequiresFeature(FEATURES.CONTRACTS_MODULE)
+  renew(
+    @Param('id') id: string,
+    @Body() dto: RenewContractDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.contractsService.renew(id, dto, user);
   }
 
   /** حذف عقد */

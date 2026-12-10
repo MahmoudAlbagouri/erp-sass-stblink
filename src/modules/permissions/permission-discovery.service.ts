@@ -6,6 +6,8 @@ import {
   PermissionMetadata,
 } from '../../common/decorators/permissions.decorator';
 import { SERVICE_PERMISSIONS } from '../../common/constants/permissions';
+import { REQUIRES_FEATURE_KEY } from '../../common/decorators/requires-feature.decorator';
+import { PermissionFeaturesRegistry } from './permission-features.registry';
 import { PermissionCoreService } from './permission-core.service';
 import { PermissionScope } from './entities/permission.entity';
 import { SYSTEM_PERMISSION_PREFIX } from './utils/permission-scope.util';
@@ -16,6 +18,7 @@ export class PermissionDiscoveryService implements OnModuleInit {
     private readonly discoveryService: DiscoveryService,
     private readonly reflector: Reflector,
     private readonly permissionCoreService: PermissionCoreService,
+    private readonly features: PermissionFeaturesRegistry,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -52,8 +55,18 @@ export class PermissionDiscoveryService implements OnModuleInit {
 
         if (!Array.isArray(permissions)) continue;
 
+        // ميزة الباقة التي يحتاجها هذا المسار (عليه أو على المتحكم كله)
+        const feature = this.reflector.getAllAndOverride<string | undefined>(
+          REQUIRES_FEATURE_KEY,
+          [
+            handler as (...args: unknown[]) => unknown,
+            ...(controller.metatype ? [controller.metatype] : []),
+          ],
+        );
+
         for (const p of permissions) {
           const name = typeof p === 'string' ? p : p.name;
+          this.features.register(name, feature);
           const labelAr = typeof p === 'string' ? p : p.labelAr;
           const scope = name.startsWith(SYSTEM_PERMISSION_PREFIX)
             ? PermissionScope.SYSTEM
