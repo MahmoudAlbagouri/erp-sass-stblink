@@ -249,7 +249,7 @@ describe('Restaurant: tables & kitchen (e2e)', () => {
       statuses(await deviceSync([ticket({ orderRef, lines: [] })]))[0],
     ).not.toBe('ok');
 
-    const kitchen = tenant.tokenWith(['use_kitchen_display']);
+    const kitchen = await tenant.tokenWith(['use_kitchen_display']);
     let board = data<Ticket[]>(await get('/pos/kitchen/orders', kitchen));
     expect(board).toHaveLength(1);
     expect(board[0]).toMatchObject({
@@ -279,7 +279,7 @@ describe('Restaurant: tables & kitchen (e2e)', () => {
         await patch(
           `/pos/kitchen/orders/${id}`,
           { status: 'preparing' },
-          tenant.tokenWith(['view_pos']),
+          await tenant.tokenWith(['view_pos']),
         )
       ).status,
     ).toBe(403);

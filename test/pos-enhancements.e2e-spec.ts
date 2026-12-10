@@ -411,7 +411,7 @@ describe('POS enhancements (e2e)', () => {
       ]),
     );
     expect(
-      (await get('/pos/cash-movements', tenant.tokenWith(['view_pos']))).status,
+      (await get('/pos/cash-movements', await tenant.tokenWith(['view_pos']))).status,
     ).toBe(403);
   });
 
@@ -477,7 +477,7 @@ describe('POS enhancements (e2e)', () => {
       data<Page<unknown>>(await get('/pos/audit', other.adminToken)).total,
     ).toBe(0);
     expect(
-      (await get('/pos/audit', tenant.tokenWith(['view_pos']))).status,
+      (await get('/pos/audit', await tenant.tokenWith(['view_pos']))).status,
     ).toBe(403);
   });
 
@@ -616,13 +616,13 @@ describe('POS enhancements (e2e)', () => {
     expect(
       (
         await create({ name: 'x', type: 'percent_off', percent: 5 }).set(
-          auth(tenant.tokenWith(['view_pos'])),
+          auth(await tenant.tokenWith(['view_pos'])),
         )
       ).status,
     ).toBe(403);
     expect(
       data<unknown[]>(
-        await get('/pos/promotions', tenant.tokenWith(['view_pos'])),
+        await get('/pos/promotions', await tenant.tokenWith(['view_pos'])),
       ),
     ).toHaveLength(4);
   });

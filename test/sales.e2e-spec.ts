@@ -229,7 +229,7 @@ describe('Sales API (e2e)', () => {
 
   it('checks permissions per action and hides cost from cashiers', async () => {
     const ids = await setup();
-    const cashier = tenant.tokenWith([
+    const cashier = await tenant.tokenWith([
       'view_sales',
       'manage_sales',
       'issue_sales',

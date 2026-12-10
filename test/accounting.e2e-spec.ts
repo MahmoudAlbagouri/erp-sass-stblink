@@ -513,17 +513,8 @@ describe('Accounting (e2e)', () => {
       ],
     });
     const as = hr.adminToken;
-    // الصرف يسجّل من صرف (مفتاح أجنبي على users): مدير الشركة موجود فعلاً
-    const adminId = (
-      JSON.parse(Buffer.from(as.split('.')[1], 'base64url').toString()) as {
-        sub: string;
-      }
-    ).sub;
-    await dataSource.query(
-      `INSERT INTO users ("id", "username", "email", "password", "isSuperAdmin", "tenant_id")
-       VALUES ($1, 'admin', $2, 'x', true, $3)`,
-      [adminId, `admin-${adminId}@test.local`, hr.tenantId],
-    );
+    // الصرف يسجّل من صرف (مفتاح أجنبي على users): مدير الشركة في الـ fixture
+    // مستخدم حقيقي
     const employeeId = data<{ id: string }>(
       await post(
         '/employees',
@@ -635,9 +626,9 @@ describe('Accounting (e2e)', () => {
   it('is company-wide: blocked for branch-restricted users and plans without the module', async () => {
     await post('/accounting/activate', {});
     const branchId = data<{ id: string }[]>(await get('/branches'))[0].id;
-    const restricted = tenant.tokenWith(['view_accounting'], [branchId]);
+    const restricted = await tenant.tokenWith(['view_accounting'], [branchId]);
     expect((await get('/accounting/status', restricted)).status).toBe(403);
-    const viewer = tenant.tokenWith(['view_accounting']);
+    const viewer = await tenant.tokenWith(['view_accounting']);
     expect((await get('/accounting/status', viewer)).status).toBe(200);
     expect((await post('/accounting/journals', {}, viewer)).status).toBe(403);
 

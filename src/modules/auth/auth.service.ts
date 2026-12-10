@@ -35,17 +35,35 @@ import type {
 import {
   extendSession,
   openSession,
-  sessionTtlDays,
   revokeSession,
   revokeUserSessions,
+  sessionTokenState,
+  sessionTtlDaysOf,
+  setSessionSupport,
+  upgradeSession,
+  type SessionOptions,
 } from './auth-sessions';
 import { DomainEvents } from '../../common/events/domain-events';
 import { AuditService } from '../audit/audit.service';
-import { tenantCalendarOf } from '../../common/utils/timezone.util';
-import {
-  type DelegatedAccess,
-  delegatedAccess,
-} from '../approvals/delegations.util';
+import { AuthzService } from '../authz/authz.service';
+import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
+import { SupportService } from './support.service';
+import type { AccessSnapshotDto } from './dto/access-snapshot.dto';
+
+/** خيارات التوكن من ترويسات الدخول (انظر auth-client) */
+type TokenOptions = Pick<SessionOptions, 'tokenVersion' | 'cookieRefresh'>;
+
+/**
+ * توكنات جلسة كما تصدرها الخدمة. المتحكم يقرر أين يذهب توكن التجديد: كوكي
+ * HttpOnly (cookieRefresh) أو جسم الرد.
+ */
+export interface IssuedTokens {
+  accessToken: string;
+  refreshToken: string;
+  /** عمر توكن التجديد بالأيام (عمر الكوكي) */
+  refreshDays: number;
+  cookieRefresh: boolean;
+}
 
 @Injectable()
 export class AuthService {
@@ -59,9 +77,12 @@ export class AuthService {
     @InjectEntityManager() private readonly entityManager: EntityManager,
     private readonly events: DomainEvents,
     private readonly audit: AuditService,
+    private readonly authz: AuthzService,
+    private readonly support: SupportService,
+    private readonly subscriptions: SubscriptionManagerService,
   ) {}
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, options: TokenOptions = {}) {
     const existingUser = await this.usersService.findOneByEmail(dto.email);
     if (existingUser)
       throw new ConflictException('البريد الإلكتروني مستخدم بالفعل');
@@ -105,12 +126,12 @@ export class AuthService {
       userId: createdUser.id,
       ...(await this.getTokens(
         createdUser.id,
-        await openSession(this.entityManager, createdUser.id),
+        await openSession(this.entityManager, createdUser.id, options),
       )),
     };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, options: TokenOptions = {}) {
     const user = await this.usersService.findOneByEmail(dto.email);
 
     if (
@@ -179,11 +200,10 @@ export class AuthService {
       }
     }
 
-    const sessionId = await openSession(
-      this.entityManager,
-      user.id,
-      dto.client,
-    );
+    const sessionId = await openSession(this.entityManager, user.id, {
+      client: dto.client,
+      ...options,
+    });
     await this.audit.record({
       tenantId: user.tenantId ?? null,
       userId: user.id,
@@ -202,26 +222,29 @@ export class AuthService {
    * تجديد الجلسة: التوقيع وحده لا يكفي — الجلسة يجب أن تكون قائمة (لم يخرج
    * صاحبها ولم تتغير كلمة مروره). توكن بلا جلسة (صادر قبلها) يُرفض.
    */
-  async refreshTokens(userId: string, sessionId?: string) {
+  async refreshTokens(
+    userId: string,
+    sessionId?: string,
+    upgrade: TokenOptions = {},
+  ): Promise<IssuedTokens> {
     if (
       !sessionId ||
       !(await extendSession(this.entityManager, sessionId, userId))
     ) {
       throw new UnauthorizedException('انتهت الجلسة — سجّل الدخول من جديد');
     }
-    const user = await this.usersService.findOne(userId);
-    if (!user) throw new ForbiddenException('User not found');
-    if (user.status !== UserStatus.ACTIVE) {
-      throw new ForbiddenException(
-        'حسابك غير نشط. يرجى التواصل مع مدير النظام.',
-      );
-    }
-    return this.getTokens(user.id, sessionId);
+    // عميل تحدّث وجلسته من قبل: تُرقّى للتوكن الخفيف (وكوكي التجديد للويب)
+    await upgradeSession(this.entityManager, sessionId, userId, upgrade);
+    // التجديد يقرأ المستخدم من القاعدة لا من الذاكرة: نقطة تحقق دورية كاملة
+    this.authz.invalidateUser(userId);
+    return this.getTokens(userId, sessionId);
   }
 
-  /** الخروج: يلغي الجلسة على السيرفر فلا يجدّدها توكنها بعد الآن */
+  /** الخروج: يلغي الجلسة على السيرفر فلا يجدّدها توكنها، ولا يُقبل توكن وصولها */
   async logout(userId: string, sessionId?: string): Promise<void> {
-    if (sessionId) await revokeSession(this.entityManager, sessionId, userId);
+    if (!sessionId) return;
+    await revokeSession(this.entityManager, sessionId, userId);
+    this.authz.invalidateSession(sessionId);
   }
 
   // ✅ قبول الإقرار: تحديث الحالة + إصدار Tokens جديدة تحمل isDisclaimerAccepted = true
@@ -234,6 +257,7 @@ export class AuthService {
       { id: userId, isDisclaimerAccepted: false },
       { isDisclaimerAccepted: true, disclaimerAcceptedAt: new Date() },
     );
+    this.authz.invalidateUser(userId);
 
     return {
       message: 'تم تسجيل الإقرار بنجاح',
@@ -319,68 +343,143 @@ export class AuthService {
       // من عرف كلمة المرور القديمة (أو سرق جلسة) يخرج من كل الأجهزة
       await revokeUserSessions(manager, user.id);
     });
+    this.authz.invalidateUserSessions(user.id);
 
     return { message: 'تم تغيير كلمة المرور بنجاح' };
   }
 
-  private async delegatedAccess(user: User): Promise<DelegatedAccess> {
-    if (!user.tenantId || user.isSuperAdmin || user.isSystemAdmin) {
-      return { permissions: [], branchIds: [] };
-    }
-    const { today } = await tenantCalendarOf(this.entityManager, user.tenantId);
-    return delegatedAccess(this.entityManager, user.tenantId, user.id, today);
-  }
-
-  private async getTokens(userId: string, sessionId: string) {
-    const user = await this.usersService.findOne(userId);
-    // مالك النظام بلا شركة: لا دولة ولا عملة في توكنه
+  /**
+   * لقطة الوصول (GET /auth/me): هوية المستخدم وصلاحياته وفروعه وقيود خطته كما
+   * يراها السيرفر الآن. الواجهة والتطبيق يبنيان عليها الإظهار والإخفاء، ويعيدان
+   * طلبها حين تتغير X-Access-Version. السيرفر يبقى الحاكم في كل طلب.
+   */
+  async accessSnapshot(user: CurrentUserData): Promise<AccessSnapshotDto> {
+    const plan = await this.subscriptions.planAccess(
+      user.tenantId,
+      user.isSystemAdmin,
+    );
     const locale = user.tenantId
       ? await this.tenantsService.findLocale(user.tenantId)
+      : null;
+    const support = user.supportBy
+      ? {
+          tenantId: user.tenantId,
+          companyName: (await this.tenantsService.findOne(user.tenantId))
+            .companyName,
+        }
+      : null;
+    return {
+      version: user.accessVersion ?? '',
+      user: {
+        id: user.id,
+        tenantId: user.tenantId ?? null,
+        employeeId: user.employeeId ?? null,
+        isSuperAdmin: user.isSuperAdmin,
+        isSystemAdmin: user.isSystemAdmin,
+        isDisclaimerAccepted: user.isDisclaimerAccepted === true,
+        role: user.role ? { id: user.role.id, name: user.role.name } : null,
+      },
+      support,
+      locale,
+      permissions: user.permissions ?? [],
+      branchIds: user.branchIds ?? [],
+      plan,
+    };
+  }
+
+  /**
+   * توكنات الجلسة بشكلها (tokenVersion على الجلسة):
+   * - 2: هوية فقط (~0.7KB ثابت). الصلاحيات من GET /auth/me.
+   * - 1: نفس الهوية + role بصلاحياته + branchIds، لتطبيقات لم تتحدث بعد. السيرفر
+   *   لا يقرأ صلاحياتها في الحالتين (modules/authz).
+   * وضع الدعم على الجلسة: توكن الوصول توكن دعم لشركتها.
+   */
+  private async getTokens(
+    userId: string,
+    sessionId: string,
+  ): Promise<IssuedTokens> {
+    const session = await sessionTokenState(this.entityManager, sessionId);
+    const access = await this.authz.resolveUser(userId);
+    if (!access) {
+      throw new ForbiddenException(
+        'حسابك غير نشط. يرجى التواصل مع مدير النظام.',
+      );
+    }
+    const thin = session?.tokenVersion === 2;
+    // مالك النظام بلا شركة: لا دولة ولا عملة في توكنه
+    const locale = access.tenantId
+      ? await this.tenantsService.findLocale(access.tenantId)
       : {};
-    // صلاحيات فُوِّضت له اليوم (بديل عن موظف في إجازة): تدخل مع صلاحيات دوره
-    const delegated = await this.delegatedAccess(user);
-    const ownPermissions = user.role?.permissions?.map((p) => p.name) ?? [];
-    const ownBranches = (user.branches ?? [])
-      .filter((b) => !b.deletedAt)
-      .map((b) => b.id);
-    const jwtPayload: JwtPayload = {
+
+    const identity: JwtPayload = {
       ...locale,
-      sub: user.id,
-      tenantId: user.tenantId,
-      isSuperAdmin: user.isSuperAdmin,
-      isSystemAdmin: user.isSystemAdmin,
-      isDisclaimerAccepted: user.isDisclaimerAccepted, // ✅ حالة الإقرار داخل التوكن
-      employeeId: user.employee?.id,
-      // مدير الشركة لا يُقيَّد بفروع
-      branchIds:
-        user.isSuperAdmin || !ownBranches.length
-          ? []
-          : [...new Set([...ownBranches, ...delegated.branchIds])],
-      role:
-        user.role || delegated.permissions.length
-          ? {
-              id: user.role?.id ?? 'delegated',
-              name: user.role?.name ?? 'بديل',
-              permissions: [
-                ...new Set([...ownPermissions, ...delegated.permissions]),
-              ].map((name) => ({ name })),
-            }
-          : null,
+      sub: access.userId,
+      tenantId: access.tenantId ?? undefined,
+      isSuperAdmin: access.isSuperAdmin,
+      isSystemAdmin: access.isSystemAdmin,
+      isDisclaimerAccepted: access.isDisclaimerAccepted, // ✅ حالة الإقرار داخل التوكن
+      employeeId: access.employeeId ?? undefined,
       sid: sessionId,
     };
+    const accessPayload: JwtPayload = thin
+      ? { ...identity, ver: 2 }
+      : { ...identity, branchIds: [...access.branchIds], role: access.role };
+    const refreshPayload: JwtPayload = thin
+      ? {
+          sub: access.userId,
+          tenantId: access.tenantId ?? undefined,
+          isSuperAdmin: access.isSuperAdmin,
+          isSystemAdmin: access.isSystemAdmin,
+          sid: sessionId,
+          ver: 2,
+        }
+      : accessPayload;
 
-    const refreshDays = await sessionTtlDays(this.entityManager, sessionId);
+    const supportToken =
+      thin && session?.supportTenantId
+        ? await this.supportAccessToken(
+            access,
+            sessionId,
+            session.supportTenantId,
+          )
+        : null;
+
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync(jwtPayload, {
-        secret: getJwtAccessSecret(),
-        expiresIn: JWT_ACCESS_EXPIRES_IN,
-      }),
-      this.jwtService.signAsync(jwtPayload, {
+      supportToken ??
+        this.jwtService.signAsync(accessPayload, {
+          secret: getJwtAccessSecret(),
+          expiresIn: JWT_ACCESS_EXPIRES_IN,
+        }),
+      this.jwtService.signAsync(refreshPayload, {
         secret: getJwtRefreshSecret(),
-        expiresIn: `${refreshDays}d`,
+        expiresIn: `${sessionTtlDaysOf(session?.client ?? 'web')}d`,
       }),
     ]);
 
-    return { accessToken, refreshToken };
+    return {
+      accessToken,
+      refreshToken,
+      refreshDays: sessionTtlDaysOf(session?.client ?? 'web'),
+      cookieRefresh: !!session?.cookieRefresh,
+    };
+  }
+
+  /**
+   * جلسة في وضع الدعم: توكن دعم جديد لنفس الشركة. لم يعد صاحبها مالك نظام، أو
+   * حُذفت الشركة: يُرفع وضع الدعم ويعود لتوكنه العادي.
+   */
+  private async supportAccessToken(
+    owner: { userId: string; isSystemAdmin: boolean },
+    sessionId: string,
+    tenantId: string,
+  ): Promise<string | null> {
+    const token = owner.isSystemAdmin
+      ? await this.support.renew(owner.userId, tenantId, sessionId)
+      : null;
+    if (!token) {
+      await setSessionSupport(this.entityManager, sessionId, null);
+      this.authz.invalidateSession(sessionId);
+    }
+    return token;
   }
 }

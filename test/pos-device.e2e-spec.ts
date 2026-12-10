@@ -325,7 +325,7 @@ describe('POS device identity & cashiers (e2e)', () => {
         (await post('/pos/cashiers', { name: 'سالم', pin: '9999' })).status,
       ).toBe(409);
 
-      const seller = tenant.tokenWith(['view_pos', 'use_pos']);
+      const seller = await tenant.tokenWith(['view_pos', 'use_pos']);
       expect(
         (await post('/pos/cashiers', { name: 'علي', pin: '1234' }, seller))
           .status,
@@ -426,7 +426,7 @@ describe('POS device identity & cashiers (e2e)', () => {
       ).toEqual(['ok', 'ok', 'ok']);
 
       // أعاد ربطها موظف بلا صلاحية مرتجع
-      await bind(tenant.tokenWith(['view_pos', 'use_pos']));
+      await bind(await tenant.tokenWith(['view_pos', 'use_pos']));
       expect(statuses(await deviceSync([refund(first)]))).toEqual(['error']);
 
       // جلسة مدير حاضرة مع طلب الجهاز: تُحدّث ما يُعرف عن الشاشة

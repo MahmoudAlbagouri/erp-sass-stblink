@@ -506,12 +506,12 @@ describe('Income tax (e2e)', () => {
         .expect(200);
       await api()
         .get('/payroll-tax/2026')
-        .set({ Authorization: `Bearer ${tenant.tokenWith([])}` })
+        .set({ Authorization: `Bearer ${await tenant.tokenWith([])}` })
         .expect(403);
       await api()
         .get('/payroll-tax/2026')
         .set({
-          Authorization: `Bearer ${tenant.tokenWith([PERMS.PAYROLL_VIEW.name])}`,
+          Authorization: `Bearer ${await tenant.tokenWith([PERMS.PAYROLL_VIEW.name])}`,
         })
         .expect(200);
     });

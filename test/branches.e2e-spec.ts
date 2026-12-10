@@ -147,8 +147,8 @@ describe('Branches (e2e)', () => {
       productId,
       invoices,
       employees,
-      north: tenant.tokenWith(STAFF_PERMISSIONS, [northBranch.id]),
-      unrestricted: tenant.tokenWith(STAFF_PERMISSIONS),
+      north: await tenant.tokenWith(STAFF_PERMISSIONS, [northBranch.id]),
+      unrestricted: await tenant.tokenWith(STAFF_PERMISSIONS),
     };
   };
 
@@ -244,8 +244,8 @@ describe('Branches (e2e)', () => {
   });
 
   it('requires permission to view and to manage', async () => {
-    const viewer = tenant.tokenWith(['view_branches']);
-    const nobody = tenant.tokenWith([]);
+    const viewer = await tenant.tokenWith(['view_branches']);
+    const nobody = await tenant.tokenWith([]);
 
     expect((await get('/branches', viewer)).status).toBe(200);
     expect((await get('/branches', nobody)).status).toBe(403);
@@ -255,7 +255,7 @@ describe('Branches (e2e)', () => {
   });
 
   it('refuses to delete a branch that still owns warehouses or users', async () => {
-    const { northBranch, northWarehouse, employees, main } =
+    const { northBranch, northWarehouse, employees, main, north } =
       await twoBranches();
 
     expect((await remove(`/branches/${northBranch.id}`)).status).toBe(409);
@@ -271,6 +271,16 @@ describe('Branches (e2e)', () => {
           branchId: main.id,
         })
       ).status,
+    ).toBe(200);
+    // ما زال له مستخدم مقيَّد به وحده: حذفه كان سيجعله يرى كل الفروع
+    expect((await remove(`/branches/${northBranch.id}`)).status).toBe(409);
+    const northUser = (
+      JSON.parse(Buffer.from(north.split('.')[1], 'base64url').toString()) as {
+        sub: string;
+      }
+    ).sub;
+    expect(
+      (await patch(`/users/${northUser}`, { branchIds: [main.id] })).status,
     ).toBe(200);
     expect((await remove(`/branches/${northBranch.id}`)).status).toBe(200);
 
@@ -447,9 +457,9 @@ describe('Branches (e2e)', () => {
   it('lets two branches move stock between them, each on its own side', async () => {
     const ctx = await twoBranches();
     const { north } = ctx;
-    const mainOnly = tenant.tokenWith(STAFF_PERMISSIONS, [ctx.main.id]);
+    const mainOnly = await tenant.tokenWith(STAFF_PERMISSIONS, [ctx.main.id]);
     const stranger = data<Named>(await post('/branches', { name: 'فرع ثالث' }));
-    const thirdOnly = tenant.tokenWith(STAFF_PERMISSIONS, [stranger.id]);
+    const thirdOnly = await tenant.tokenWith(STAFF_PERMISSIONS, [stranger.id]);
 
     // الشمال يطلب من الرئيسي: يُنشئ الطلب، لكن لا يُخرج بضاعة مخزن غيره
     const created = await post(

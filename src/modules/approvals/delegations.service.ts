@@ -18,6 +18,7 @@ import { scopedBranchIds } from '../branches/branch-scope';
 import type { SubstituteDto } from './dto/approvals.dto';
 import { PermissionDelegation } from './entities/permission-delegation.entity';
 import type { SubstituteMode } from './substitute.types';
+import { AuthzService } from '../authz/authz.service';
 
 export interface PermissionOption {
   name: string;
@@ -75,7 +76,10 @@ interface AbsentRow {
 
 @Injectable()
 export class DelegationsService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly authz: AuthzService,
+  ) {}
 
   /** ما تحتاجه شاشة اختيار البديل: المرشحون، والصلاحيات التي يحق منحها */
   async options(
@@ -314,6 +318,9 @@ export class DelegationsService {
     delegation.revokedAt = new Date();
     delegation.revokedById = user.id;
     await repo.save(delegation);
+    // البديل يفقد الصلاحيات من طلبه التالي (المنح والإلغاء داخل قرار الإجازة
+    // يمسحهما AuthzService عند حدث leave.decided بعد الـ commit)
+    this.authz.invalidateUser(delegation.toUserId);
   }
 
   private async absentee(

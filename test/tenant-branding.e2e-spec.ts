@@ -64,7 +64,7 @@ describe('Tenant branding (e2e)', () => {
     expect(data(saved)).toMatchObject({ logo: PNG });
 
     // أي موظف في الشركة يقرؤه (للطباعة)، وشركة أخرى لا ترى شعارها فيه
-    expect(data(await branding(tenant.tokenWith([])))).toMatchObject({
+    expect(data(await branding(await tenant.tokenWith([])))).toMatchObject({
       logo: PNG,
     });
     expect(data(await branding(other.adminToken))).toMatchObject({
@@ -79,14 +79,14 @@ describe('Tenant branding (e2e)', () => {
   });
 
   it('allows only the manager to change it, and only images', async () => {
-    expect((await putLogo(tenant.tokenWith(['view_sales']), PNG)).status).toBe(
+    expect((await putLogo(await tenant.tokenWith(['view_sales']), PNG)).status).toBe(
       403,
     );
     expect(
       (
         await api()
           .delete('/tenants/me/logo')
-          .set('Authorization', `Bearer ${tenant.tokenWith([])}`)
+          .set('Authorization', `Bearer ${await tenant.tokenWith([])}`)
       ).status,
     ).toBe(403);
 

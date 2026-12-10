@@ -1,6 +1,5 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
-import { JwtService } from '@nestjs/jwt';
 import { ScheduleModule } from '@nestjs/schedule';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
@@ -11,12 +10,14 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainEvents } from '../src/common/events/domain-events';
-import type { JwtPayload } from '../src/common/types/auth.types';
-import { getJwtAccessSecret } from '../src/config/jwt.config';
 import type { InboxItem } from '../src/modules/notifications/notification-view';
 import { NotifierService } from '../src/modules/notifications/notifier.service';
 import { Audience } from '../src/modules/notifications/notification-audience.service';
-import { createTenantFixture, TenantFixture } from './utils/fixtures';
+import {
+  createTenantFixture,
+  sessionTokenFor,
+  TenantFixture,
+} from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
 
 interface Page<T> {
@@ -34,7 +35,6 @@ describe('Notifications (e2e)', () => {
   let dataSource: DataSource;
   let tenant: TenantFixture;
   let sequence = 0;
-  const jwt = new JwtService();
 
   const api = () => request(app.getHttpServer());
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -71,8 +71,8 @@ describe('Notifications (e2e)', () => {
     }
     const id = (
       await dataSource.query<{ id: string }[]>(
-        `INSERT INTO users (username, email, password, tenant_id, "isSuperAdmin", role_id)
-         VALUES ($1, $2, 'x', $3, $4, $5) RETURNING id`,
+        `INSERT INTO users (username, email, password, tenant_id, "isSuperAdmin", role_id, "isDisclaimerAccepted")
+         VALUES ($1, $2, 'x', $3, $4, $5, true) RETURNING id`,
         [
           `مستخدم ${sequence}`,
           `n${sequence}-${randomUUID()}@test.local`,
@@ -97,23 +97,10 @@ describe('Notifications (e2e)', () => {
         )
       )[0].id;
     }
-    const payload: JwtPayload = {
-      sub: id,
+    // جلسة حقيقية: السيرفر يقرأ الدور والصلاحيات من القاعدة لا من التوكن
+    const { token } = await sessionTokenFor(dataSource, id, {
       tenantId: tenant.tenantId,
       isSuperAdmin: options.superAdmin ?? false,
-      isSystemAdmin: false,
-      isDisclaimerAccepted: true,
-      role: options.permissions
-        ? {
-            id: 'role',
-            name: 'دور',
-            permissions: options.permissions.map((name) => ({ name })),
-          }
-        : undefined,
-    };
-    const token = jwt.sign(payload, {
-      secret: getJwtAccessSecret(),
-      expiresIn: '15m',
     });
     return { id, token, employeeId };
   };

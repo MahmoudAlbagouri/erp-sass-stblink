@@ -140,7 +140,7 @@ describe('Accounting — vouchers, VAT return, year-end, exports (e2e)', () => {
       ).status,
     ).toBe(400);
     // صلاحية الإنشاء منفصلة عن العرض
-    const viewer = tenant.tokenWith(['view_accounting']);
+    const viewer = await tenant.tokenWith(['view_accounting']);
     expect(
       (await post('/accounting/expenses', voucherBody, viewer)).status,
     ).toBe(403);

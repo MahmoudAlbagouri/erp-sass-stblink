@@ -278,7 +278,7 @@ describe('Dashboard overview (e2e)', () => {
   });
 
   it('hides what the user may not see or the plan does not include', async () => {
-    const hrOnly = await overview('', tenant.tokenWith(['view_employees']));
+    const hrOnly = await overview('', await tenant.tokenWith(['view_employees']));
     expect(hrOnly.hr).not.toBeNull();
     expect(hrOnly.hr!.payroll).toBeNull();
     expect(hrOnly.sales).toBeNull();
@@ -286,7 +286,7 @@ describe('Dashboard overview (e2e)', () => {
     expect(hrOnly.inventory).toBeNull();
     expect(hrOnly.attendance).toBeNull();
 
-    const none = await overview('', tenant.tokenWith([]));
+    const none = await overview('', await tenant.tokenWith([]));
     expect([none.sales, none.hr, none.inventory]).toEqual([null, null, null]);
 
     const hrPlan = await createTenantFixture(dataSource, {

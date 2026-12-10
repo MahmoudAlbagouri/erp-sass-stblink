@@ -6,7 +6,6 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import type { CurrentUserData } from '../src/common/types/auth.types';
-import { getJwtAccessSecret } from '../src/config/jwt.config';
 import { AttendanceLog } from '../src/modules/attendance/entities/attendance-log.entity';
 import { AuthSession } from '../src/modules/auth/entities/auth-session.entity';
 import { Branch } from '../src/modules/branches/entities/branch.entity';
@@ -16,7 +15,11 @@ import { MyPayslipsService } from '../src/modules/payroll/my-payslips.service';
 import { PayrollItem } from '../src/modules/payroll/entities/payroll-item.entity';
 import { Payroll } from '../src/modules/payroll/entities/payroll.entity';
 import { Plan } from '../src/modules/plans/entities/plan.entity';
-import { createTenantFixture, TenantFixture } from './utils/fixtures';
+import {
+  createTenantFixture,
+  createUserToken,
+  TenantFixture,
+} from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
 
 /**
@@ -50,22 +53,22 @@ describe('Mobile app (e2e)', () => {
       mobilePunchEnabled: true,
       ...fields,
     } as Partial<Employee>);
-    return { employee, token: tokenOf(employee.id) };
+    return { employee, token: await tokenOf(employee) };
   };
 
-  const tokenOf = (employeeId: string) =>
-    new JwtService().sign(
-      {
-        sub: '00000000-0000-4000-a000-000000000002',
-        tenantId: tenant.tenantId,
-        isSuperAdmin: false,
-        isSystemAdmin: false,
-        isDisclaimerAccepted: true,
-        employeeId,
-        role: { id: 'r', name: 'موظف', permissions: [] },
-      },
-      { secret: getJwtAccessSecret(), expiresIn: '15m' },
-    );
+  /**
+   * حساب حقيقي للموظف (بلا صلاحيات) وجلسته: السيرفر يعرف ملف الموظف من ربطه
+   * بالمستخدم في القاعدة، لا من التوكن.
+   */
+  const tokenOf = async (employee: Employee): Promise<string> => {
+    const { userId, token } = await createUserToken(dataSource, {
+      tenantId: tenant.tenantId,
+    });
+    await dataSource
+      .getRepository(Employee)
+      .update({ id: employee.id }, { user: { id: userId } });
+    return token;
+  };
 
   const punch = (token: string, body: Record<string, unknown>) =>
     api()

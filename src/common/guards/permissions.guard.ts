@@ -57,8 +57,9 @@ export class PermissionsGuard implements CanActivate {
       return true;
     }
 
-    // ✅ 3. الموظفون العاديون: التحقق الدقيق
-    const userPermNames = (user.role?.permissions || []).map((p) => p.name);
+    // ✅ 3. الموظفون العاديون: التحقق الدقيق — الصلاحيات كما يحسبها السيرفر
+    // الآن (modules/authz)، لا كما في التوكن
+    const userPermNames = user.permissions ?? [];
 
     const hasAllPermissions = requiredPermissions.every((reqPerm) =>
       userPermNames.includes(reqPerm),

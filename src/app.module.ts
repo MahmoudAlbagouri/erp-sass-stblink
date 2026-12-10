@@ -10,6 +10,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 // الموديولات الخاصة بك
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { AuthzModule } from './modules/authz/authz.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
 import { UsersModule } from './modules/users/users.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
@@ -95,6 +96,8 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     DatabaseModule,
     I18nModule.forRoot(i18nConfig),
 
+    // الصلاحيات الفعلية لكل طلب (عام: تحقنه الاستراتيجية وكل من يغيّر صلاحية)
+    AuthzModule,
     // ✅ الترتيب الصحيح: AuthModule أولاً لضمان تسجيل الاستراتيجيات قبل استخدامها
     AuthModule,
 

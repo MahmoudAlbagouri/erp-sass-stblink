@@ -11,7 +11,10 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import { SystemAdmin } from '../../common/decorators/system-admin.decorator';
 import { SystemAdminGuard } from '../../common/guards/system-admin.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -36,8 +39,8 @@ export class SupportController {
   @HttpCode(HttpStatus.OK)
   enter(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
-    @CurrentUser('id') ownerId: string,
+    @CurrentUser() owner: CurrentUserData,
   ) {
-    return this.support.enter(ownerId, tenantId);
+    return this.support.enter(owner, tenantId);
   }
 }

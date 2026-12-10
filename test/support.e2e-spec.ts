@@ -55,7 +55,7 @@ describe('Support mode (e2e)', () => {
     tenant = await createTenantFixture(dataSource, {
       features: ['products_module', 'inventory_module'],
     });
-    owner = systemOwnerToken();
+    owner = await systemOwnerToken(dataSource);
   });
 
   afterAll(async () => {
@@ -131,7 +131,7 @@ describe('Support mode (e2e)', () => {
   });
 
   it('is reserved for the system owner', async () => {
-    const employee = tenant.tokenWith(['view_inventory']);
+    const employee = await tenant.tokenWith(['view_inventory']);
 
     expect((await enter(tenant.tenantId, tenant.adminToken)).status).toBe(403);
     expect((await enter(tenant.tenantId, employee)).status).toBe(403);

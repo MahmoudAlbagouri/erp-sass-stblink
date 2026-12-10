@@ -1,5 +1,4 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import * as argon2 from 'argon2';
 import request from 'supertest';
@@ -7,7 +6,6 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { PERMS } from '../src/common/constants/permissions';
-import { getJwtAccessSecret } from '../src/config/jwt.config';
 import { Advance } from '../src/modules/advances/entities/advance.entity';
 import { PermissionDelegation } from '../src/modules/approvals/entities/permission-delegation.entity';
 import {
@@ -39,7 +37,11 @@ import { Shift } from '../src/modules/shifts/entities/shift.entity';
 import { Tenant } from '../src/modules/tenants/entities/tenant.entity';
 import { User } from '../src/modules/users/entities/user.entity';
 import { UserStatus } from '../src/common/enums/user.enums';
-import { createTenantFixture, TenantFixture } from './utils/fixtures';
+import {
+  createTenantFixture,
+  sessionTokenFor,
+  TenantFixture,
+} from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
 
 /**
@@ -73,27 +75,10 @@ describe('HR governance (e2e)', () => {
     token: string;
   }
 
-  const tokenOf = (
-    user: User,
-    employee: Employee,
-    permissions: string[],
-  ): string =>
-    new JwtService().sign(
-      {
-        sub: user.id,
-        tenantId: tenant.tenantId,
-        isSuperAdmin: false,
-        isSystemAdmin: false,
-        isDisclaimerAccepted: true,
-        employeeId: employee.id,
-        role: {
-          id: user.roleId ?? 'role',
-          name: 'دور',
-          permissions: permissions.map((name) => ({ name })),
-        },
-      },
-      { secret: getJwtAccessSecret(), expiresIn: '15m' },
-    );
+  /** جلسة حقيقية للمستخدم: السيرفر يقرأ دوره وموظفه من القاعدة */
+  const tokenOf = async (user: User): Promise<string> =>
+    (await sessionTokenFor(dataSource, user.id, { tenantId: tenant.tenantId }))
+      .token;
 
   const permissionsNamed = async (names: string[]): Promise<Permission[]> => {
     const repo = dataSource.getRepository(Permission);
@@ -138,6 +123,7 @@ describe('HR governance (e2e)', () => {
       tenantId: tenant.tenantId,
       roleId: role.id,
       status: UserStatus.ACTIVE,
+      isDisclaimerAccepted: true,
     });
     const employee = await dataSource.getRepository(Employee).save({
       tenantId: tenant.tenantId,
@@ -169,7 +155,7 @@ describe('HR governance (e2e)', () => {
         ...options.salary,
       });
     }
-    return { employee, user, token: tokenOf(user, employee, permissions) };
+    return { employee, user, token: await tokenOf(user) };
   };
 
   const storedFile = (category: 'request' | 'message') =>
@@ -227,18 +213,8 @@ describe('HR governance (e2e)', () => {
     );
 
   /** مدير الشركة صف حقيقي (من صرف ومن أرسل مفتاح أجنبي على users) */
-  const adminId = () =>
-    (
-      JSON.parse(
-        Buffer.from(tenant.adminToken.split('.')[1], 'base64url').toString(),
-      ) as { sub: string }
-    ).sub;
-  const saveAdmin = () =>
-    dataSource.query(
-      `INSERT INTO users ("id", "username", "email", "password", "isSuperAdmin", "tenant_id")
-       VALUES ($1, 'admin', $2, 'x', true, $3)`,
-      [adminId(), `admin-${adminId()}@test.local`, tenant.tenantId],
-    );
+  /** مدير الشركة مستخدم حقيقي في الـ fixture (يصرف ويعتمد بمفتاح أجنبي) */
+  const saveAdmin = (): Promise<void> => Promise.resolve();
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({

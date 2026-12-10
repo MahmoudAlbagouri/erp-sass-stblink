@@ -19,6 +19,15 @@ export interface QuotaCheckResult {
   remaining: number | null;
 }
 
+/** قيود الخطة كما تحتاجها الواجهة (انظر planAccess) */
+export interface PlanAccess {
+  /** مالك النظام: بلا قيود خطة */
+  unrestricted: boolean;
+  status: string;
+  features: string[];
+  quotas: SubscriptionUsageSummary['quotas'] | Record<string, never>;
+}
+
 export interface SubscriptionUsageSummary {
   plan: {
     id: string;
@@ -137,6 +146,26 @@ export class SubscriptionManagerService {
         `تم تجاوز الحد المسموح به (${result.limit}) لهذا المورد. الاستخدام الحالي: ${result.used}. يرجى ترقية الخطة للمتابعة.`,
       );
     }
+  }
+
+  /**
+   * ما تقفله الخطة في الواجهة: المميزات وحدود الاستخدام. مالك النظام (أو من بلا
+   * شركة) بلا قيود. مشتركة بين GET /subscriptions/me/access و GET /auth/me.
+   */
+  async planAccess(
+    tenantId: string | null | undefined,
+    isSystemAdmin: boolean,
+  ): Promise<PlanAccess> {
+    if (isSystemAdmin || !tenantId) {
+      return { unrestricted: true, status: 'active', features: [], quotas: {} };
+    }
+    const summary = await this.getUsageSummary(tenantId);
+    return {
+      unrestricted: false,
+      status: summary.status,
+      features: summary.features,
+      quotas: summary.quotas,
+    };
   }
 
   async getUsageSummary(tenantId: string): Promise<SubscriptionUsageSummary> {

@@ -367,7 +367,7 @@ describe('POS screen settings (e2e)', () => {
   });
 
   it('is managed by its own permission and reflects the plan', async () => {
-    const viewer = tenant.tokenWith(['view_pos']);
+    const viewer = await tenant.tokenWith(['view_pos']);
     expect((await get('/pos/screen-settings', viewer)).status).toBe(200);
     expect(
       (await patch('/pos/screen-settings', { template: 'restaurant' }, viewer))

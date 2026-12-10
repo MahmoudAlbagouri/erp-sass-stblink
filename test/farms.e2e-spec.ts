@@ -802,7 +802,7 @@ describe('Farms (e2e)', () => {
       .set({ Authorization: `Bearer ${third.adminToken}` })
       .expect(404);
     // صلاحية العرض وحدها لا تسجّل عملاً ميدانياً
-    const viewer = tenant.tokenWith(['view_farms']);
+    const viewer = await tenant.tokenWith(['view_farms']);
     await api()
       .post('/farm-operations')
       .set({ Authorization: `Bearer ${viewer}` })

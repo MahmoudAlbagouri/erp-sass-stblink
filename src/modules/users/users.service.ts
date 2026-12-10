@@ -16,6 +16,7 @@ import { UserStatus } from '../../common/enums/user.enums';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { resolveUserBranches } from '../branches/branches.util';
 import { revokeUserSessions } from '../auth/auth-sessions';
+import { AuthzService } from '../authz/authz.service';
 
 const ASSIGN_SUPER_ADMIN_PERMISSION = 'assign_super_admin';
 
@@ -24,6 +25,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User) private readonly userRepository: Repository<User>,
     @InjectRepository(Role) private readonly roleRepository: Repository<Role>,
+    private readonly authz: AuthzService,
   ) {}
 
   /** استخدام داخلي (Auth) — بدون عزل شركات. للـ API استخدم findOneScoped */
@@ -185,7 +187,7 @@ export class UsersService {
       user.roleId = user.role.id;
     }
 
-    // الحقل غائب = لا تغيير. يسري على المستخدم مع أول تجديد لتوكنه (دقائق)
+    // الحقل غائب = لا تغيير. يسري من طلب المستخدم التالي (modules/authz)
     if (branchIds !== undefined && user.tenantId) {
       user.branches = await resolveUserBranches(
         this.userRepository.manager,
@@ -195,9 +197,12 @@ export class UsersService {
     }
 
     const saved = await this.userRepository.save(user);
-    // كلمة مرور جديدة أو حساب أُوقف: كل جلساته تنتهي (يدخل من جديد)
+    // الدور والفروع والحالة تسري من طلبه التالي، لا مع تجديد توكنه
+    this.authz.invalidateUser(user.id);
+    // كلمة مرور جديدة أو حساب أُوقف: كل جلساته تنتهي فوراً (يدخل من جديد)
     if (passwordChanged || suspended) {
       await revokeUserSessions(this.userRepository.manager, user.id);
+      this.authz.invalidateUserSessions(user.id);
     }
     return saved;
   }
@@ -230,6 +235,7 @@ export class UsersService {
     // 6. تنفيذ الحذف اللطيف (Soft Delete)
     await this.userRepository.softRemove(userToDelete);
     await revokeUserSessions(this.userRepository.manager, userToDelete.id);
+    this.authz.invalidateUserSessions(userToDelete.id);
   }
 
   async getSystemStats() {

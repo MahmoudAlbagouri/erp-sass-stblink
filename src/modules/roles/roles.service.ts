@@ -14,12 +14,14 @@ import { filterTenantAssignablePermissions } from '../permissions/utils/permissi
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
+import { AuthzService } from '../authz/authz.service';
 
 @Injectable() // أصبح Singleton
 export class RolesService {
   constructor(
     @InjectRepository(Role) private roleRepo: Repository<Role>,
     @InjectRepository(Permission) private permRepo: Repository<Permission>,
+    private readonly authz: AuthzService,
   ) {}
 
   /** ✅ غير مالك النظام لا يستطيع إسناد صلاحيات system: أو صلاحيات شركة أخرى */
@@ -118,7 +120,10 @@ export class RolesService {
 
     if (dto.name) role.name = dto.name;
 
-    return await this.roleRepo.save(role);
+    const saved = await this.roleRepo.save(role);
+    // موظفو الدور (وبدلاؤهم في التفويض) يرون التغيير من طلبهم التالي
+    this.authz.invalidateRole(role.id, role.tenantId);
+    return saved;
   }
 
   async remove(
@@ -127,6 +132,8 @@ export class RolesService {
     tenantId: string,
   ): Promise<void> {
     const role = await this.findOne(id, user, tenantId, true);
+    const { id: roleId, tenantId: roleTenantId } = role;
     await this.roleRepo.remove(role);
+    this.authz.invalidateRole(roleId, roleTenantId);
   }
 }

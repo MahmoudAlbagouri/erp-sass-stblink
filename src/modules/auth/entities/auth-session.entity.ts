@@ -45,4 +45,23 @@ export class AuthSession {
   /** خروج، أو كلمة مرور تغيّرت: لا تُجدَّد بعدها */
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true })
   revokedAt?: Date | null;
+
+  /**
+   * شكل توكنات الجلسة: 1 القديم (الصلاحيات داخله) لعملاء لم يتحدثوا، 2 هوية
+   * فقط والصلاحيات يحسبها السيرفر مع كل طلب (modules/authz). يُحدَّد عند الدخول
+   * ويبقى مع كل تجديد.
+   */
+  @Column({ name: 'token_version', type: 'smallint', default: 1 })
+  tokenVersion!: number;
+
+  /** توكن التجديد في كوكي HttpOnly (الويب) بدل جسم الرد: لا يقرؤه JavaScript */
+  @Column({ name: 'cookie_refresh', type: 'boolean', default: false })
+  cookieRefresh!: boolean;
+
+  /**
+   * وضع الدعم: الشركة التي يعمل مالك النظام داخلها بهذه الجلسة. التجديد يصدر
+   * توكن دعم لها، وإلغاء الجلسة ينهيه.
+   */
+  @Column({ name: 'support_tenant_id', type: 'uuid', nullable: true })
+  supportTenantId?: string | null;
 }

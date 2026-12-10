@@ -17,6 +17,7 @@ import { PERMS } from '../../../common/constants/permissions';
 import type { JwtPayload } from '../../../common/types/auth.types';
 import { getJwtAccessSecret } from '../../../config/jwt.config';
 import { SubscriptionManagerService } from '../../subscriptions/subscription-manager.service';
+import { AuthzService } from '../../authz/authz.service';
 import { PosDevice } from '../entities/pos.entity';
 import {
   HTTP_SUBSCRIPTION_INACTIVE,
@@ -55,6 +56,7 @@ export class PosDeviceGuard implements CanActivate {
     private readonly devices: Repository<PosDevice>,
     private readonly subscriptions: SubscriptionManagerService,
     private readonly jwt: JwtService,
+    private readonly authz: AuthzService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -136,11 +138,14 @@ export class PosDeviceGuard implements CanActivate {
       });
       if (payload.tenantId !== tenantId) return null;
 
-      const permissions = payload.role?.permissions?.map((p) => p.name) ?? [];
+      // الصلاحيات كما يحسبها السيرفر الآن، لا كما في التوكن (modules/authz)
+      const user = await this.authz.authenticate(payload);
+      if (!user || user.tenantId !== tenantId) return null;
       return {
-        id: payload.sub,
+        id: user.id,
         canReturn:
-          payload.isSuperAdmin || permissions.includes(PERMS.POS_RETURN.name),
+          user.isSuperAdmin ||
+          (user.permissions ?? []).includes(PERMS.POS_RETURN.name),
       };
     } catch {
       return null;

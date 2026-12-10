@@ -189,7 +189,7 @@ describe('Purchasing API (e2e)', () => {
 
   it('checks permissions per action', async () => {
     const { productId, supplierId, warehouseId } = await setup();
-    const clerk = tenant.tokenWith([
+    const clerk = await tenant.tokenWith([
       'view_suppliers',
       'view_purchases',
       'manage_purchases',

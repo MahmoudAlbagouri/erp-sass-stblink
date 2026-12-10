@@ -41,6 +41,12 @@ export interface JwtPayload {
   branchIds?: string[];
   /** جلسة الدخول على السيرفر (انظر modules/auth/auth-sessions) */
   sid?: string;
+  /**
+   * 2 = توكن هوية خفيف: بلا role ولا branchIds، والسيرفر يحسب الصلاحيات مع كل
+   * طلب (modules/authz). غيابه = التوكن القديم الذي يحملها (تطبيقات لم تتحدث).
+   * في الحالتين السيرفر لا يثق بصلاحيات داخل التوكن.
+   */
+  ver?: 2;
 }
 
 /** إعدادات دولة الشركة كما تُحمَل داخل التوكن */
@@ -74,6 +80,13 @@ export interface CurrentUserData {
   branchIds?: string[];
   /** جلسة الدخول التي صدر لها التوكن */
   sessionId?: string;
+  /**
+   * بصمة الصلاحيات الحالية (الصلاحيات والفروع والدور). تُرسل مع كل رد في
+   * X-Access-Version: الواجهة تعيد تحميل /auth/me حين تتغير.
+   */
+  accessVersion?: string;
+  /** مسارات التجديد: توكن التجديد جاء من كوكي HttpOnly (الويب) لا من الترويسة */
+  refreshViaCookie?: boolean;
 }
 
 export type AuthenticatedRequest = Request & { user: CurrentUserData };

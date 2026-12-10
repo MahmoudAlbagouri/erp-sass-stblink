@@ -7,34 +7,23 @@ import type {
   CurrentUserData,
   JwtPayload,
 } from '../../../common/types/auth.types';
+import { AuthzService } from '../../authz/authz.service';
 
 @Injectable()
 export class AccessTokenStrategy extends PassportStrategy(Strategy, 'jwt') {
-  constructor() {
+  constructor(private readonly authz: AuthzService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       secretOrKey: getJwtAccessSecret(),
     });
   }
 
-  // ✅ إرجاع البيانات كما هي من التوكن - بدون أي استعلام DB
-  validate(payload: JwtPayload): CurrentUserData {
-    return {
-      id: payload.sub,
-      // tenantId يغيب فقط عن مالك النظام (انظر CurrentUserData)
-      tenantId: payload.tenantId as string,
-      isSuperAdmin: payload.isSuperAdmin,
-      isSystemAdmin: payload.isSystemAdmin,
-      isDisclaimerAccepted: payload.isDisclaimerAccepted,
-      employeeId: payload.employeeId,
-      role: payload.role, // ✅ الدور موجود في التوكن
-      permissions: payload.role?.permissions?.map((p) => p.name) ?? [], // ✅ أسماء الصلاحيات من التوكن
-      supportBy: payload.supportBy,
-      country: payload.country,
-      currency: payload.currency,
-      timezone: payload.timezone,
-      branchIds: payload.branchIds ?? [],
-      sessionId: payload.sid,
-    };
+  /**
+   * التوكن يثبت الهوية والجلسة؛ الصلاحيات والفروع والحالة يحسبها السيرفر الآن
+   * (modules/authz) — حتى لتوكن قديم يحملها. null = 401: جلسة ملغاة، أو حساب
+   * أُوقف أو حُذف، أو وضع دعم انتهى.
+   */
+  validate(payload: JwtPayload): Promise<CurrentUserData | null> {
+    return this.authz.authenticate(payload);
   }
 }

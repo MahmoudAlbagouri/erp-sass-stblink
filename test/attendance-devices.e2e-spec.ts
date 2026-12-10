@@ -225,7 +225,7 @@ describe('Attendance devices (e2e)', () => {
     // بلا صلاحية الاستيراد
     await api()
       .post('/attendance/import')
-      .set(auth(tenant.tokenWith(['view_attendance_logs'])))
+      .set(auth(await tenant.tokenWith(['view_attendance_logs'])))
       .field('pinColumn', '0')
       .attach('file', Buffer.from(csv), 'punches.csv')
       .expect(403);
@@ -265,7 +265,7 @@ describe('Attendance devices (e2e)', () => {
 
     await api()
       .delete(`/attendance/holidays/${data<{ id: string }>(holiday).id}`)
-      .set(auth(tenant.tokenWith(['view_attendance_summary'])))
+      .set(auth(await tenant.tokenWith(['view_attendance_summary'])))
       .expect(403);
   });
 });

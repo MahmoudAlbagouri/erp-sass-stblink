@@ -245,7 +245,7 @@ describe('POS API (e2e)', () => {
 
   it('checks permissions and keeps tenants isolated', async () => {
     const { deviceId, warehouseId, installationId } = await setup();
-    const cashier = tenant.tokenWith(['view_pos', 'use_pos']);
+    const cashier = await tenant.tokenWith(['view_pos', 'use_pos']);
     const other = await createTenantFixture(dataSource, { features: FEATURES });
 
     // الكاشير يبيع ويرى الأجهزة، لكنه لا يضيف جهازاً
@@ -287,8 +287,8 @@ describe('POS API (e2e)', () => {
   it('returns from the cashier screen only with the returns permission', async () => {
     const { productId, deviceId, installationId } = await setup();
     const shiftId = randomUUID();
-    const cashier = tenant.tokenWith(['view_pos', 'use_pos']);
-    const senior = tenant.tokenWith([
+    const cashier = await tenant.tokenWith(['view_pos', 'use_pos']);
+    const senior = await tenant.tokenWith([
       'view_pos',
       'use_pos',
       'process_pos_returns',
@@ -363,7 +363,7 @@ describe('POS API (e2e)', () => {
 
   it('binds a device to one screen and lets only a manager free it', async () => {
     const { deviceId, installationId } = await setup();
-    const cashier = tenant.tokenWith(['view_pos', 'use_pos']);
+    const cashier = await tenant.tokenWith(['view_pos', 'use_pos']);
     const phone = randomUUID();
     const bind = (id: string, token?: string) =>
       post(`/pos/devices/${deviceId}/bind`, { installationId: id }, token);

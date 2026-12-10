@@ -117,7 +117,7 @@ describe('Owner actions (e2e)', () => {
 
     it('needs its own permission', async () => {
       const draft = data<{ id: string }>(await generate().expect(201));
-      const preparer = tenant.tokenWith(['view_payroll', 'generate_payroll']);
+      const preparer = await tenant.tokenWith(['view_payroll', 'generate_payroll']);
 
       await api()
         .delete(`/payroll/${draft.id}`)

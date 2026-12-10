@@ -235,7 +235,7 @@ describe('Catalog API (e2e)', () => {
       // إضافة أصناف وحدها لا تكفي: الاستيراد ينشئ تصنيفات ووحدات أيضاً
       expect(
         (
-          await importProducts(tenant.tokenWith(['create_product']), {
+          await importProducts(await tenant.tokenWith(['create_product']), {
             items: [{ name: 'x', salePrice: 1 }],
           })
         ).status,
@@ -254,7 +254,7 @@ describe('Catalog API (e2e)', () => {
   });
 
   it('checks permissions per action', async () => {
-    const viewer = tenant.tokenWith(['view_products']);
+    const viewer = await tenant.tokenWith(['view_products']);
     const baseUnitId = await firstUnitId(viewer);
 
     const list = await api().get('/catalog/products').set(auth(viewer));

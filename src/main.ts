@@ -78,8 +78,20 @@ async function bootstrap() {
       'X-Driver-Key',
       // طابور العمل بلا إنترنت في لوحة التحكم: إعادة الإرسال لا تكرر العملية
       'Idempotency-Key',
+      // الدخول: شكل التوكن (2 = هوية خفيفة) وطريقة تسليم توكن التجديد (cookie)
+      'X-Auth-Version',
+      'X-Auth-Transport',
+      // مسارات كوكي التجديد تشترطها (modules/auth/auth-client)
+      'X-Requested-With',
+      // GET /auth/me: 304 حين لم تتغير لقطة الوصول
+      'If-None-Match',
     ],
-    exposedHeaders: ['Idempotent-Replayed'],
+    exposedHeaders: [
+      'Idempotent-Replayed',
+      // بصمة الصلاحيات: تغيّرها يعني إعادة تحميل GET /auth/me
+      'X-Access-Version',
+      'ETag',
+    ],
     credentials: true,
   });
 

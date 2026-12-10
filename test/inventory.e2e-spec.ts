@@ -385,8 +385,8 @@ describe('Inventory API (e2e)', () => {
   it('checks permissions per action', async () => {
     const productId = await createProduct('مياه');
     const warehouseId = await mainWarehouseId();
-    const viewer = tenant.tokenWith(['view_inventory']);
-    const receiver = tenant.tokenWith([
+    const viewer = await tenant.tokenWith(['view_inventory']);
+    const receiver = await tenant.tokenWith([
       'view_inventory',
       'receive_stock_transfers',
     ]);
@@ -427,7 +427,7 @@ describe('Inventory API (e2e)', () => {
   it('refuses the system owner clearly instead of failing with 500', async () => {
     // مالك النظام يتجاوز الاشتراك والصلاحيات لكنه بلا شركة: كل الموديولات
     // التجارية تعمل على بيانات شركة فترفضه برسالة مفهومة
-    const owner = systemOwnerToken();
+    const owner = await systemOwnerToken(dataSource);
     const paths = [
       '/inventory/warehouses',
       '/inventory/stock',

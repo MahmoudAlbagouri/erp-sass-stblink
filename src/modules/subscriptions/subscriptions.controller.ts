@@ -43,17 +43,7 @@ export class SubscriptionsController {
     @CurrentUser() user: CurrentUserData,
     @CurrentTenantId() tenantId?: string,
   ) {
-    if (user.isSystemAdmin || !tenantId) {
-      return { unrestricted: true, status: 'active', features: [], quotas: {} };
-    }
-
-    const summary = await this.subscriptionManager.getUsageSummary(tenantId);
-    return {
-      unrestricted: false,
-      status: summary.status,
-      features: summary.features,
-      quotas: summary.quotas,
-    };
+    return this.subscriptionManager.planAccess(tenantId, user.isSystemAdmin);
   }
 
   /** اشتراك شركتي الحالي وباقته */
