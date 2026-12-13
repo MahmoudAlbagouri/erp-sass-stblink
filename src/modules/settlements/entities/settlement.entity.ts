@@ -10,6 +10,11 @@ import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
 
+export enum SettlementType {
+  FULL = 'FULL',
+  PARTIAL = 'PARTIAL',
+}
+
 @Entity('settlements')
 export class Settlement {
   @PrimaryGeneratedColumn('uuid')
@@ -21,6 +26,22 @@ export class Settlement {
   @ManyToOne(() => Employee, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'employee_id' })
   employee!: Employee;
+
+  /** كاملة: كل ما استُحق حتى يومها، ويبدأ بعدها عدّ جديد · جزئية: أيام من المتاح */
+  @Column({ name: 'settlement_type', type: 'varchar', length: 10 })
+  settlementType!: SettlementType;
+
+  /** بداية المدة التي حُسبت أيامها (فارغ = تسوية أقدم من هذا الحقل) */
+  @Column({ name: 'paid_from', type: 'date', nullable: true })
+  paidFrom?: string | null;
+
+  /** آخر يوم حُسبت أيامه. التسوية الكاملة التالية تبدأ منه */
+  @Column({ name: 'paid_until', type: 'date', nullable: true })
+  paidUntil?: string | null;
+
+  /** إجازات معتمدة تبدأ بعدها خُصمت من مبلغها: محجوزة لها فلا تُخصم مرتين */
+  @Column({ name: 'reserved_leave_days', type: 'int', default: 0 })
+  reservedLeaveDays!: number;
 
   /** عدد أيام الإجازة غير المستخدمة وقت التسوية */
   @Column({ name: 'unused_leave_days', type: 'int' })

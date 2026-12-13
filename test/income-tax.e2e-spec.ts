@@ -249,6 +249,7 @@ describe('Income tax (e2e)', () => {
       for (const employee of [leaver, encashed]) {
         await settlements.save(
           row(employee.id, {
+            settlementType: 'FULL',
             unusedLeaveDays: 6,
             dailyRate: 333.333,
             totalAmount: 2000,

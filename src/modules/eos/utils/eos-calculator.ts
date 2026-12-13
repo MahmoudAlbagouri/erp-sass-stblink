@@ -31,12 +31,19 @@ export interface EosInput {
   group: NationalityGroup | null;
   /** تشمله تأمينات المنشأة */
   insured: boolean;
+  /**
+   * آخر يوم صُرفت عنه نهاية خدمة سابقة (جُدِّد عقده بعدها): يُحسب ما بعده فقط،
+   * لكن بشرائح خدمته الكاملة — لا يعود لأول السلّم ولا يُصرف له يوم مرتين.
+   */
+  paidUntil?: Date | null;
 }
 
 export interface EosResult {
   amount: Decimal;
-  /** مدة الخدمة كاملة */
+  /** مدة الخدمة كاملة: بها تُختار الشريحة وأقل خدمة وأثر الاستقالة */
   serviceYears: Decimal;
+  /** المدة التي تُصرف عنها: كلها، أو ما بعد آخر نهاية خدمة صُرفت */
+  periodYears: Decimal;
   /** المدة التي تُحسب عليها (قبل انتقالها لصندوق الادخار) */
   countedYears: Decimal;
   basis: WageBase | null;
@@ -119,9 +126,15 @@ export function eosExclusion(
 
 export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
   const serviceYears = serviceYearsBetween(input.startDate, input.endDate);
+  const from =
+    input.paidUntil && input.paidUntil > input.startDate
+      ? input.paidUntil
+      : input.startDate;
+  const periodYears = serviceYearsBetween(from, input.endDate);
   const nothing = (note: string): EosResult => ({
     amount: ZERO,
     serviceYears,
+    periodYears,
     countedYears: ZERO,
     basis: rule?.basis ?? null,
     wage: rule ? wageOn(rule.basis, input) : ZERO,
@@ -151,19 +164,25 @@ export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
     ? new Date(`${rule.accruesUntil}T00:00:00`)
     : null;
   const end = until && input.endDate > until ? until : input.endDate;
-  if (end <= input.startDate) {
+  if (end <= from) {
     return nothing('مدة خدمته كلها تُصرف من الصندوق لا من المنشأة');
   }
-  const countedYears = serviceYearsBetween(input.startDate, end);
   const wage = wageOn(rule.basis, input);
-  let months = monthsDue(special?.tiers ?? rule.tiers, countedYears);
+  const tiers = special?.tiers ?? rule.tiers;
+  const total = monthsDue(tiers, serviceYearsBetween(input.startDate, end));
+  const cap =
+    rule.capMonths === undefined ? total : new Decimal(rule.capMonths);
+  const paid = Decimal.min(
+    monthsDue(tiers, serviceYearsBetween(input.startDate, from)),
+    cap,
+  );
+  const months = Decimal.max(Decimal.min(total, cap).minus(paid), 0);
   let note: string | null =
     end === input.endDate
       ? null
       : `تُحسب على المنشأة حتى ${rule.accruesUntil}، وما بعدها من الصندوق`;
-  if (rule.capMonths !== undefined && months.gt(rule.capMonths)) {
-    months = new Decimal(rule.capMonths);
-    note = `بلغت سقفها ${rule.capMonths} شهراً`;
+  if (total.gt(cap)) {
+    note = `بلغت سقفها ${rule.capMonths} شهراً${paid.gt(0) ? ' مع ما صُرف من قبل' : ''}`;
   }
 
   let factor = new Decimal(1);
@@ -175,11 +194,12 @@ export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
     factor = fraction(step.factor);
     if (factor.lt(1)) note = 'الاستقالة تنقصها حسب مدة الخدمة';
   }
-  if (months.isZero()) note = `لا تُستحق بهذا السبب (${rule.law})`;
+  if (total.isZero()) note = `لا تُستحق بهذا السبب (${rule.law})`;
   return {
     amount: wage.times(months).times(factor),
     serviceYears,
-    countedYears,
+    periodYears,
+    countedYears: serviceYearsBetween(from, end),
     basis: rule.basis,
     wage,
     months,

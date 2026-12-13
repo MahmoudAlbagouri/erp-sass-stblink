@@ -21,12 +21,15 @@ import { toDayKey } from '../attendance/attendance-days';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
 import { DomainEvents } from '../../common/events/domain-events';
-import { CreateEOSDto } from './dto/create-eos.dto';
+import { CreateEOSDto, PreviewEOSDto } from './dto/create-eos.dto';
 import { UpdateEOSDto } from './dto/update-eos.dto';
 import { Employee } from '../employees/entities/employee.entity';
 import { ContractsService } from '../contracts/contracts.service';
+import { ContractRenewal } from '../contracts/entities/contract-renewal.entity';
+import type { Contract } from '../contracts/entities/contract.entity';
+import { coveredUntil } from '../contracts/utils/contract-dates.util';
+import { dayKeyOf } from '../../common/utils/date.utils';
 import { SalariesService } from '../salaries/salaries.service';
-import { formatDate } from '../../common/utils/format.util';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
 
@@ -36,6 +39,19 @@ export interface EosEstimate {
   amount: number;
   serviceYears: number;
 }
+
+/** نهاية خدمة سابقة على العقد نفسه، وهل جُدِّد بعدها فتُحسب له ثانية */
+interface PreviousEos {
+  /** آخر يوم شملته آخر نهاية خدمة مسجّلة */
+  endedAt: string;
+  /** آخر يوم صُرف عنه (null = لم تستحق له مكافأة: مدته ما زالت له) */
+  paidUntil: string | null;
+  renewed: boolean;
+}
+
+/** آخر يوم شمله السجل: نهاية العقد إن سبقت تاريخ الانتهاء */
+const endOf = (eos: EndOfService): string =>
+  eos.calculation?.serviceUntil ?? dayKeyOf(eos.terminationDate);
 
 @Injectable()
 export class EOSService {
@@ -68,16 +84,21 @@ export class EOSService {
       return { accrues, amount: 0, serviceYears: 0 };
     }
     const start = new Date(contract.startDate);
-    if (asOf < start) return { accrues, amount: 0, serviceYears: 0 };
+    const previous = await this.previousOf(tenantId, contract);
+    // انتهت خدمته ولم يُجدَّد عقده: لا شيء يتراكم له
+    if (asOf < start || (previous && !previous.renewed)) {
+      return { accrues, amount: 0, serviceYears: 0 };
+    }
     const result = eosOf(rule, {
       startDate: start,
-      endDate: asOf,
+      endDate: coveredUntil(contract.endDate, asOf).until,
       reason: EOSReason.TERMINATION,
       basicSalary: salary.basicSalary,
       housingAllowance: salary.housingAllowance,
       totalSalary: salary.totalSalary,
       group: who.group,
       insured: who.insured,
+      paidUntil: previous?.paidUntil ? new Date(previous.paidUntil) : null,
     });
     return {
       accrues,
@@ -85,8 +106,58 @@ export class EOSService {
         result.amount,
         await moneyDecimalsOf(this.eosRepo.manager, tenantId),
       ),
-      serviceYears: result.serviceYears.toDecimalPlaces(3).toNumber(),
+      serviceYears: result.periodYears.toDecimalPlaces(3).toNumber(),
     };
+  }
+
+  /**
+   * ما سُجّل للموظف من نهاية خدمة على عقده الحالي (ما قبل بدايته خدمة عقد سابق
+   * أُغلقت). التجديد بعدها — أو تجديد يمتد بعد آخر يوم شملته، وإن سُجّل قبلها —
+   * يفتح مدة جديدة.
+   */
+  private async previousOf(
+    tenantId: string,
+    contract: Contract,
+    exceptId?: string,
+  ): Promise<PreviousEos | null> {
+    const records = (
+      await this.eosRepo.find({
+        where: { tenantId, employeeId: contract.employeeId },
+        order: { terminationDate: 'DESC', createdAt: 'DESC' },
+      })
+    ).filter(
+      (r) => r.id !== exceptId && endOf(r) > dayKeyOf(contract.startDate),
+    );
+    if (!records.length) return null;
+    const [last] = records;
+    const endedAt = endOf(last);
+    const renewals = await this.eosRepo.manager.find(ContractRenewal, {
+      where: { tenantId, contractId: contract.id },
+    });
+    const paid = records.find(
+      (r) => Number(r.eosAmount) > 0 || Number(r.calculatedAmount ?? 0) > 0,
+    );
+    return {
+      endedAt,
+      paidUntil: paid ? endOf(paid) : null,
+      renewed: renewals.some(
+        (r) =>
+          r.newEndDate > endedAt &&
+          (r.createdAt > last.createdAt || r.previousEndDate >= endedAt),
+      ),
+    };
+  }
+
+  /** سجل بعده سجل أحدث حُسب من نهايته: تغييره أو حذفه يصرف أياماً مرتين أو يُسقطها */
+  private async assertLatest(eos: EndOfService): Promise<void> {
+    const records = await this.eosRepo.find({
+      where: { tenantId: eos.tenantId, employeeId: eos.employeeId },
+    });
+    if (records.some((r) => r.id !== eos.id && endOf(r) > endOf(eos))) {
+      throw new BadRequestException(
+        'للموظف نهاية خدمة أحدث حُسبت من بعد هذه: احذف الأحدث أولاً',
+      );
+    }
   }
 
   /** قانون دولة الشركة في هذا الموظف: عقده وراتبه وفئته وهل تشمله التأمينات */
@@ -123,23 +194,27 @@ export class EOSService {
   }
 
   /** حساب مكافأة قبل تسجيلها: المبلغ وكيف وصل إليه */
-  async preview(
-    tenantId: string,
-    input: { employeeId: string; terminationDate: string; reason: EOSReason },
-  ) {
-    const { result, who } = await this.calculate(tenantId, input);
+  async preview(tenantId: string, { eosId, ...input }: PreviewEOSDto) {
+    const calculated = await this.calculate(tenantId, input, eosId);
+    const { result, who } = calculated;
     const decimals = await moneyDecimalsOf(this.eosRepo.manager, tenantId);
     return {
+      contractEnded: calculated.contractEnded,
       amount: roundMoney(result.amount, decimals),
       law: who.rule?.law ?? null,
       notes: [...(who.rule?.notes ?? [])],
-      ...this.detailOf(who.country, result, decimals),
+      ...this.detailOf(who.country, calculated, decimals),
     };
   }
 
+  /**
+   * الخدمة من بداية العقد حتى تاريخ الانتهاء، ولا تتجاوز نهاية العقد: ما بعدها
+   * يُحسب حين يُجدَّد. من صُرفت له نهاية خدمة ثم جُدِّد عقده تُحسب له من بعدها.
+   */
   private async calculate(
     tenantId: string,
     input: { employeeId: string; terminationDate: string; reason: EOSReason },
+    exceptId?: string,
   ) {
     const who = await this.profileOf(tenantId, input.employeeId);
     if (!who.contract)
@@ -161,30 +236,75 @@ export class EOSService {
         'تاريخ انتهاء الخدمة لا يمكن أن يكون قبل تاريخ بداية العقد',
       );
     }
+    const { until, ended } = coveredUntil(who.contract.endDate, endDate);
+    const previous = await this.previousOf(tenantId, who.contract, exceptId);
+    if (previous && !previous.renewed) {
+      throw new BadRequestException(
+        `سُجّلت نهاية خدمة هذا الموظف حتى ${previous.endedAt}. ${
+          who.contract.endDate
+            ? 'جدّد عقده أولاً'
+            : 'عقده مفتوح بلا نهاية: عدّل بداية عقده لتاريخ عودته أولاً'
+        } لتُحسب له نهاية خدمة جديدة من بعدها.`,
+      );
+    }
+    if (previous && dayKeyOf(until) <= previous.endedAt) {
+      throw new BadRequestException(
+        `سُجّلت نهاية خدمة هذا الموظف حتى ${previous.endedAt}: اختر تاريخاً بعده`,
+      );
+    }
+    const paidUntil = previous?.paidUntil ?? null;
     const result = eosOf(who.rule, {
       startDate,
-      endDate,
+      endDate: until,
       reason: input.reason,
       basicSalary: who.salary.basicSalary,
       housingAllowance: who.salary.housingAllowance,
       totalSalary: who.salary.totalSalary,
       group: who.group,
       insured: who.insured,
+      paidUntil: paidUntil ? new Date(paidUntil) : null,
     });
-    return { who, salary: who.salary, result };
+    return {
+      who,
+      salary: who.salary,
+      result,
+      serviceFrom: paidUntil ?? dayKeyOf(startDate),
+      continues: !!paidUntil,
+      serviceUntil: until,
+      contractEnded: ended,
+    };
   }
 
   /** كيف حُسبت: تُحفظ مع السجل، فالقانون والراتب يتغيران بعدها */
   private detailOf(
     country: string,
-    result: EosResult,
+    {
+      result,
+      serviceFrom,
+      serviceUntil,
+      continues,
+    }: {
+      result: EosResult;
+      serviceFrom: string;
+      serviceUntil: Date;
+      continues: boolean;
+    },
     decimals: number,
   ): EosCalculation {
     return {
       country,
+      serviceFrom,
+      serviceUntil: dayKeyOf(serviceUntil),
+      ...(continues
+        ? {
+            totalServiceYears: result.serviceYears
+              .toDecimalPlaces(3)
+              .toNumber(),
+          }
+        : {}),
       basis: result.basis,
       wage: roundMoney(result.wage, decimals),
-      serviceYears: result.serviceYears.toDecimalPlaces(3).toNumber(),
+      serviceYears: result.periodYears.toDecimalPlaces(3).toNumber(),
       countedYears: result.countedYears.toDecimalPlaces(3).toNumber(),
       months: result.months.toDecimalPlaces(4).toNumber(),
       factor: result.factor.toDecimalPlaces(4).toNumber(),
@@ -203,18 +323,10 @@ export class EOSService {
     if (!employee)
       throw new NotFoundException('الموظف غير موجود أو لا ينتمي لشركتك');
 
-    // ✅ 1. التحقق من عدم وجود نهاية خدمة سابقة للموظف
-    const existingEOS = await this.eosRepo.findOne({
-      where: { employeeId: dto.employeeId, tenantId },
-    });
-    if (existingEOS) {
-      throw new BadRequestException(
-        `هذا الموظف لديه سجل نهاية خدمة مسجل مسبقاً بتاريخ ${formatDate(existingEOS.terminationDate)}. لا يمكن تسجيل نهاية خدمة لموظف تم إنهاء خدماته بالفعل.`,
-      );
-    }
-
-    // ✅ 2. المكافأة بقانون دولة الشركة: شرائحه وأساس أجره وسقفه وأثر السبب
-    const { who, salary, result } = await this.calculate(tenantId, dto);
+    // المكافأة بقانون دولة الشركة: شرائحه وأساس أجره وسقفه وأثر السبب. وموظف
+    // سُجّلت له نهاية خدمة لا تُسجَّل له ثانية إلا بعد تجديد عقده، ومن بعدها
+    const calculation = await this.calculate(tenantId, dto);
+    const { who, salary, result } = calculation;
     const terminationDate = new Date(dto.terminationDate);
     const payoutDate = new Date(dto.payoutDate);
     if (payoutDate < terminationDate) {
@@ -230,11 +342,11 @@ export class EOSService {
       ...rest,
       terminationDate,
       payoutDate,
-      serviceYears: parseFloat(result.serviceYears.toFixed(3)),
+      serviceYears: parseFloat(result.periodYears.toFixed(3)),
       eosAmount:
         amount === undefined ? calculated : roundMoney(amount, decimals),
       calculatedAmount: calculated,
-      calculation: this.detailOf(who.country, result, decimals),
+      calculation: this.detailOf(who.country, calculation, decimals),
       // الاسم تاريخي: الأجر الذي حُسبت به المكافأة (أساسه بقانون الدولة)
       lastBasicSalary: result.basis
         ? roundMoney(result.wage, decimals)
@@ -363,6 +475,7 @@ export class EOSService {
     const overridden =
       eos.calculatedAmount !== null &&
       Number(eos.eosAmount) !== Number(eos.calculatedAmount);
+    if (recalculate) await this.assertLatest(eos);
     Object.assign(eos, rest);
     if (dto.terminationDate)
       eos.terminationDate = new Date(dto.terminationDate);
@@ -370,14 +483,19 @@ export class EOSService {
 
     const decimals = await moneyDecimalsOf(this.eosRepo.manager, tenantId);
     if (recalculate) {
-      const { who, result } = await this.calculate(tenantId, {
-        employeeId: eos.employeeId,
-        terminationDate: toDayKey(eos.terminationDate),
-        reason: eos.reason,
-      });
-      eos.serviceYears = parseFloat(result.serviceYears.toFixed(3));
+      const calculation = await this.calculate(
+        tenantId,
+        {
+          employeeId: eos.employeeId,
+          terminationDate: toDayKey(eos.terminationDate),
+          reason: eos.reason,
+        },
+        eos.id,
+      );
+      const { who, result } = calculation;
+      eos.serviceYears = parseFloat(result.periodYears.toFixed(3));
       eos.calculatedAmount = roundMoney(result.amount, decimals);
-      eos.calculation = this.detailOf(who.country, result, decimals);
+      eos.calculation = this.detailOf(who.country, calculation, decimals);
       if (!overridden) eos.eosAmount = eos.calculatedAmount;
     }
     if (amount !== undefined) eos.eosAmount = roundMoney(amount, decimals);
@@ -390,6 +508,7 @@ export class EOSService {
     if (eos.isDisbursed) {
       throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُحذف');
     }
+    await this.assertLatest(eos);
     await this.eosRepo.remove(eos);
   }
 

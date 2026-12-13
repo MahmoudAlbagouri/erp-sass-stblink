@@ -15,11 +15,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-
-export enum SettlementType {
-  FULL = 'FULL',
-  PARTIAL = 'PARTIAL',
-}
+import { SettlementType } from '../entities/settlement.entity';
 
 /**
  * ✅ ملاحظة تصميم مهمة: لا يحتوي هذا الـ DTO على unusedLeaveDays/dailyRate/

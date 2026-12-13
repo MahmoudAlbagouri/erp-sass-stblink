@@ -1,6 +1,23 @@
 // src/modules/contracts/utils/contract-dates.util.ts
 import { addMonths } from 'date-fns';
+import { calculateDurationDays } from '../../../common/utils/date.utils';
 import { ProbationPeriod } from '../entities/contract.entity';
+
+/**
+ * آخر يوم يغطيه العقد حتى `asOf`: الخدمة (استحقاق الإجازة ومكافأة نهاية الخدمة)
+ * تُحسب حتى نهاية العقد لا بعدها، وتجديده يمدّها من نفس النقطة بلا فجوة. عقد
+ * مفتوح بلا نهاية يُحسب حتى اليوم المطلوب.
+ */
+export function coveredUntil(
+  contractEnd: Date | string | null | undefined,
+  asOf: Date | string,
+): { until: Date; ended: boolean } {
+  const day = asOf instanceof Date ? asOf : new Date(asOf);
+  if (!contractEnd) return { until: day, ended: false };
+  const end = contractEnd instanceof Date ? contractEnd : new Date(contractEnd);
+  const ended = calculateDurationDays(end, day, false) > 0;
+  return { until: ended ? end : day, ended };
+}
 
 const PROBATION_MONTHS: Partial<Record<ProbationPeriod, number>> = {
   [ProbationPeriod.THREE_MONTHS]: 3,

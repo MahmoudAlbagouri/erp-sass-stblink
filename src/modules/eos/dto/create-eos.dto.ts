@@ -57,6 +57,11 @@ export class CreateEOSDto {
 
 /** حساب نهاية الخدمة قبل تسجيلها (لا يُحفظ شيء) */
 export class PreviewEOSDto {
+  /** سجل يُعدَّل الآن: لا يُعدّ نهاية خدمة سابقة لنفسه */
+  @IsOptional()
+  @IsUUID()
+  eosId?: string;
+
   @IsUUID()
   employeeId!: string;
 

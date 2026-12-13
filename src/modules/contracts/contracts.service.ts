@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { addMonths } from 'date-fns';
-import { Repository, ILike, In } from 'typeorm';
+import { EntityManager, Repository, ILike, In } from 'typeorm';
 import { isBranchAllowed, scopedEmployeeWhere } from '../branches/branch-scope';
 import { Contract, ContractType } from './entities/contract.entity';
 import { ContractRenewal } from './entities/contract-renewal.entity';
@@ -21,6 +21,8 @@ import {
 } from './utils/contract-dates.util';
 import { DomainEvents } from '../../common/events/domain-events';
 import { FilesService } from '../files/files.service';
+import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
+import { dayKeyOf } from '../../common/utils/date.utils';
 
 /** العقد كما تعرضه الصفحات: الموظف ومرفقاته (تصل بروابط موقَّعة) */
 const CONTRACT_RELATIONS = ['employee', 'attachments'];
@@ -31,9 +33,8 @@ const dayOf = (value?: Date | string | null): string | null =>
 
 /** يوم + شهور، بلا أثر للمنطقة الزمنية (31 يناير + شهر = 28/29 فبراير) */
 const addMonthsToDay = (day: string, months: number): string =>
-  addMonths(new Date(`${day}T00:00:00Z`), months)
-    .toISOString()
-    .slice(0, 10);
+  // منتصف الليل المحلي ذهاباً وإياباً: التوقيت الصيفي لا يزيح اليوم
+  dayKeyOf(addMonths(new Date(`${day}T00:00:00`), months));
 
 @Injectable()
 export class ContractsService {
@@ -205,6 +206,10 @@ export class ContractsService {
   ): Promise<Contract> {
     const contract = await this.findOne(id, tenantId);
     const previousEnd = dayOf(contract.endDate);
+    const before = {
+      annualLeaveDays: contract.annualLeaveDays,
+      startDate: dayOf(contract.startDate),
+    };
     const { attachmentFileIds, ...fields } = dto;
 
     // ✅ إعادة حساب التواريخ عند التحديث إذا تغيرت المدخلات ذات الصلة
@@ -232,7 +237,11 @@ export class ContractsService {
       dto.contractDurationMonths,
     );
     if (endDate) contract.endDate = endDate;
-    const saved = await this.repo.save(contract);
+    const saved = await this.repo.manager.transaction(async (manager) => {
+      const result = await manager.save(Contract, contract);
+      await this.syncLeaveCycle(manager, result, before);
+      return result;
+    });
 
     // امتد تاريخ الانتهاء = تجديد (يُبلَّغ الموظف، وتبدأ تنبيهات التاريخ الجديد)
     const newEnd = dayOf(saved.endDate);
@@ -246,6 +255,41 @@ export class ContractsService {
       });
     }
     return saved;
+  }
+
+  /**
+   * رصيد الإجازة يحفظ نسخة من أيام العقد وبدايته: تصحيحهما في العقد يصل للدورة
+   * المفتوحة (لا المغلقة)، إلا سقفاً حدّدته الإدارة بيدها أو دورة بدأت من ذكرى أو
+   * تسوية.
+   */
+  private async syncLeaveCycle(
+    manager: EntityManager,
+    contract: Contract,
+    before: { annualLeaveDays: number; startDate: string | null },
+  ): Promise<void> {
+    const start = dayOf(contract.startDate);
+    if (
+      contract.annualLeaveDays === before.annualLeaveDays &&
+      start === before.startDate
+    ) {
+      return;
+    }
+    const open = await manager.findOne(LeaveBalance, {
+      where: { employeeId: contract.employeeId, tenantId: contract.tenantId },
+      order: {
+        accrualStartDate: { direction: 'DESC', nulls: 'LAST' },
+        year: 'ASC',
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!open) return;
+    if (open.totalAllowance === before.annualLeaveDays) {
+      open.totalAllowance = contract.annualLeaveDays;
+    }
+    if (dayOf(open.accrualStartDate) === before.startDate) {
+      open.accrualStartDate = contract.startDate;
+    }
+    await manager.save(LeaveBalance, open);
   }
 
   async remove(id: string, tenantId: string): Promise<void> {

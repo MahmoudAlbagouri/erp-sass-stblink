@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import { dayKeyOf } from '../src/common/utils/date.utils';
 import { Employee } from '../src/modules/employees/entities/employee.entity';
 import { Salary } from '../src/modules/salaries/entities/salary.entity';
 import { Tenant } from '../src/modules/tenants/entities/tenant.entity';
@@ -34,9 +35,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const dayKey = (offset = 0) =>
   new Date(Date.now() + offset * DAY_MS).toISOString().slice(0, 10);
 const plusMonths = (day: string, months: number) =>
-  addMonths(new Date(`${day}T00:00:00Z`), months)
-    .toISOString()
-    .slice(0, 10);
+  dayKeyOf(addMonths(new Date(`${day}T00:00:00`), months));
 const day = (value: string | null) => (value ? value.slice(0, 10) : null);
 
 /**
@@ -279,7 +278,12 @@ describe('Contract renewal, editing, and settlement dates (e2e)', () => {
         await calculate({ settlementDate: contractEnd }).expect(201),
       );
       expect(atEnd.settlementDate).toBe(contractEnd);
-      expect(atEnd.serviceDays).toBeLessThan(today.serviceDays);
+      // العقد انتهى ولم يُجدَّد: اليوم لا يزيد عن نهايته
+      expect(atEnd.serviceDays).toBe(today.serviceDays);
+      const earlier = data<{ serviceDays: number }>(
+        await calculate({ settlementDate: dayKey(-200) }).expect(201),
+      );
+      expect(earlier.serviceDays).toBe(200);
 
       await api()
         .post('/settlements/confirm')

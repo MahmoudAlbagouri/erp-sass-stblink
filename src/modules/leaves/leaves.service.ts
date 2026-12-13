@@ -22,7 +22,7 @@ import { CreateLeaveDto } from './dto/create-leave.dto';
 import { SetLeaveBalanceDto } from './dto/set-leave-balance.dto';
 import { ContractsService } from '../contracts/contracts.service';
 import { LeaveAccrualService } from './leave-accrual.service';
-import { DateUtils } from '../../common/utils/date.utils';
+import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { PERMS } from '../../common/constants/permissions';
@@ -56,6 +56,12 @@ export interface EmployeeLeaveSummaryResult {
   consumedAnnualDays: number; // ✅ عدد أيام الإجازة الفعلي (المستهلك من الإجازات السنوية الموافق عليها)
   availableDays: number; // ✅ عدد الأيام المتبقية له
   allowedRequestLimit: number; // الحد الأقصى المسموح به شاملاً هامش الائتمان
+  /** آخر يوم حُسب له استحقاق (YYYY-MM-DD): اليوم، أو نهاية العقد إن انتهى */
+  accruedUntil: string;
+  /** انتهى العقد ولم يُجدَّد: الاستحقاق متوقف عند نهايته */
+  contractEnded: boolean;
+  /** أيام فوق حد الترحيل: لا تُطلب إجازةً، وتُصرف في التسوية الكاملة */
+  heldDays: number;
   requests: EmployeeLeaveRequestSummary[]; // ✅ عدد أيام كل إجازة طلبها
 }
 
@@ -85,23 +91,9 @@ export class LeavesService {
     );
     if (!contract) throw new NotFoundException('لا يوجد عقد نشط لهذا الموظف');
 
-    const year = new Date().getFullYear();
-    const balance = await this.getOrCreateCurrentBalance(
-      employeeId,
-      tenantId,
-      year,
-    );
-    const accrualStartDate = balance.accrualStartDate ?? contract.startDate;
-
-    const accrual = await this.accrualService.calculateAccrual({
-      employeeId,
-      tenantId,
-      accrualStartDate,
-      asOfDate: new Date(),
-      annualLeaveDays: balance.totalAllowance,
-      carriedOverDays: balance.carriedOverDays,
-      consumedDaysFromBalance: balance.consumedDays,
-    });
+    const standing = await this.accrualService.standing(contract, new Date());
+    const { balance, accrual, accruedUntil, contractEnded } = standing;
+    const full = await this.accrualService.fullBalance(contract, standing);
 
     const allowedRequestLimit = this.accrualService.getAllowedRequestLimit(
       accrual,
@@ -113,6 +105,11 @@ export class LeavesService {
       ...accrual,
       allowedRequestLimit,
       totalAllowance: balance.totalAllowance,
+      /** أيام سُوّيت نقداً من هذه الدورة */
+      settledDays: balance.consumedDays,
+      accruedUntil: dayKeyOf(accruedUntil),
+      contractEnded,
+      heldDays: full.heldDays.toDecimalPlaces(3).toNumber(),
     };
   }
 
@@ -162,6 +159,9 @@ export class LeavesService {
       allowedRequestLimit: accrual.allowedRequestLimit.toNumber
         ? accrual.allowedRequestLimit.toNumber()
         : Number(accrual.allowedRequestLimit),
+      accruedUntil: accrual.accruedUntil,
+      contractEnded: accrual.contractEnded,
+      heldDays: accrual.heldDays,
       requests,
     };
   }
@@ -194,37 +194,6 @@ export class LeavesService {
     }
   }
 
-  private async getOrCreateCurrentBalance(
-    employeeId: string,
-    tenantId: string,
-    year: number,
-  ): Promise<LeaveBalance> {
-    const existing = await this.balanceRepo.findOne({
-      where: { employeeId, tenantId, year },
-    });
-    if (existing) return existing;
-
-    const contract = await this.contractsService.getByEmployeeId(
-      employeeId,
-      tenantId,
-    );
-    if (!contract)
-      throw new BadRequestException(
-        'لا يمكن إنشاء رصيد إجازات: لا يوجد عقد نشط لهذا الموظف',
-      );
-
-    const balance = this.balanceRepo.create({
-      employeeId,
-      tenantId,
-      year,
-      totalAllowance: contract.annualLeaveDays,
-      consumedDays: 0,
-      carriedOverDays: 0,
-      accrualStartDate: contract.startDate,
-    });
-    return await this.balanceRepo.save(balance);
-  }
-
   /**
    * طلب إجازة: من الموظف لنفسه (`self`) بعد مهلته من التحاقه، أو من الإدارة له
    * ومعه البديل إن اختارته.
@@ -249,23 +218,16 @@ export class LeavesService {
     const diffDays = this.dateUtils.calculateDurationDays(start, end, true);
 
     if (dto.type === LeaveType.ANNUAL) {
-      const year = start.getFullYear();
-      const balance = await this.getOrCreateCurrentBalance(
+      const contract = await this.contractsService.getByEmployeeId(
         employeeId,
         tenantId,
-        year,
       );
-      const accrualStartDate = balance.accrualStartDate ?? start;
-
-      const accrual = await this.accrualService.calculateAccrual({
-        employeeId,
-        tenantId,
-        accrualStartDate,
-        asOfDate: start,
-        annualLeaveDays: balance.totalAllowance,
-        carriedOverDays: balance.carriedOverDays,
-        consumedDaysFromBalance: balance.consumedDays,
-      });
+      if (!contract)
+        throw new BadRequestException(
+          'لا يمكن حساب رصيد الإجازات: لا يوجد عقد نشط لهذا الموظف',
+        );
+      const { balance, accrual, accruedUntil, contractEnded } =
+        await this.accrualService.standing(contract, start);
 
       const allowedLimit = this.accrualService.getAllowedRequestLimit(
         accrual,
@@ -273,7 +235,11 @@ export class LeavesService {
       );
       if (allowedLimit.lessThan(diffDays)) {
         throw new BadRequestException(
-          `رصيد الإجازات غير كافٍ. الرصيد المكتسب فعلياً: ${accrual.availableDays.toFixed(2)} يوم، الحد الأقصى المسموح به شاملاً الهامش الائتماني: ${allowedLimit.toFixed(2)} يوم، المطلوب: ${diffDays} يوم`,
+          `رصيد الإجازات غير كافٍ. الرصيد المكتسب فعلياً: ${accrual.availableDays.toFixed(2)} يوم، الحد الأقصى المسموح به شاملاً الهامش الائتماني: ${allowedLimit.toFixed(2)} يوم، المطلوب: ${diffDays} يوم${
+            contractEnded
+              ? ` — ينتهي العقد في ${dayKeyOf(accruedUntil)} والرصيد محسوب حتى نهايته: جدّد العقد ليكتمل`
+              : ''
+          }`,
         );
       }
     }
@@ -496,26 +462,36 @@ export class LeavesService {
   }
 
   async setBalance(dto: SetLeaveBalanceDto, tenantId: string) {
-    const existing = await this.balanceRepo.findOne({
-      where: { employeeId: dto.employeeId, year: dto.year, tenantId },
-    });
-    if (existing) {
-      existing.totalAllowance = dto.amount;
-      return await this.balanceRepo.save(existing);
-    }
-
     const contract = await this.contractsService.getByEmployeeId(
       dto.employeeId,
       tenantId,
     );
-    const balance = this.balanceRepo.create({
-      employeeId: dto.employeeId,
-      year: dto.year,
-      totalAllowance: dto.amount,
-      tenantId,
-      accrualStartDate: contract?.startDate ?? new Date(),
+    const existing = await this.balanceRepo.findOne({
+      where: { employeeId: dto.employeeId, year: dto.year, tenantId },
     });
-    return await this.balanceRepo.save(balance);
+    if (!contract) {
+      // بلا عقد بعد: يُحفظ السقف لسنته
+      const balance =
+        existing ??
+        this.balanceRepo.create({
+          employeeId: dto.employeeId,
+          year: dto.year,
+          tenantId,
+          accrualStartDate: new Date(),
+        });
+      balance.totalAllowance = dto.amount;
+      return await this.balanceRepo.save(balance);
+    }
+    // الدورة المفتوحة تمتد بين سنتين ميلاديتين: سقف السنة الحالية سقفها هي
+    const open = await this.accrualService.openCycle(contract);
+    const target = dto.year >= open.year ? open : existing;
+    if (!target) {
+      throw new BadRequestException(
+        `لا رصيد مسجّل لسنة ${dto.year}: دورة الموظف الحالية بدأت في ${open.year}`,
+      );
+    }
+    target.totalAllowance = dto.amount;
+    return await this.balanceRepo.save(target);
   }
 
   /** سطر استهلاك الإجازة السنوية، ويُحفظ مع قرارها (يُحسب قبل المعاملة: قراءة فقط) */
@@ -529,22 +505,15 @@ export class LeavesService {
       true,
     );
     const year = new Date(leave.startDate).getFullYear();
-    const balance = await this.balanceRepo.findOne({
-      where: { employeeId: leave.employeeId, tenantId, year },
-    });
-    if (!balance)
-      throw new BadRequestException('خطأ في نظام الرصيد: السجل غير موجود');
-
-    const accrualStartDate = balance.accrualStartDate ?? leave.startDate;
-    const accrual = await this.accrualService.calculateAccrual({
-      employeeId: leave.employeeId,
+    const contract = await this.contractsService.getByEmployeeId(
+      leave.employeeId,
       tenantId,
-      accrualStartDate,
-      asOfDate: leave.startDate,
-      annualLeaveDays: balance.totalAllowance,
-      carriedOverDays: balance.carriedOverDays,
-      consumedDaysFromBalance: balance.consumedDays,
-    });
+    );
+    if (!contract) throw new BadRequestException('لا يوجد عقد نشط لهذا الموظف');
+    const { accrual } = await this.accrualService.standing(
+      contract,
+      leave.startDate,
+    );
 
     // ✅ تم حذف: balance.consumedDays += diffDays; await this.balanceRepo.save(balance);
     // السبب: consumedAnnualDays في calculateAccrual بيحسب الإجازات الموافق عليها

@@ -12,6 +12,7 @@ import {
 import { LeaveAccrualService } from './leave-accrual.service';
 import { DateUtils } from '../../common/utils/date.utils';
 import { LeavePolicyService } from './config/leave-policy.config';
+import { coveredUntil } from '../contracts/utils/contract-dates.util';
 
 export interface CarryOverRunResult {
   employeeId: string;
@@ -135,6 +136,18 @@ export class LeaveCarryoverCronService {
           },
         });
       if (alreadyProcessed) continue;
+      // العقد انتهى قبل الذكرى: الدورة تبقى مفتوحة حتى يُجدَّد، فلا تضيع أيام
+      // ما بين نهايته وتجديده (تُرحَّل في أول فحص بعد التجديد)
+      if (coveredUntil(contract.endDate, anniversary).ended) break;
+      // تسوية كاملة بدأت دورة عند الذكرى أو بعدها: لا شيء قبلها يُرحَّل
+      const open = await this.accrualService.openCycle(contract);
+      if (
+        open.id &&
+        open.accrualStartDate &&
+        this.dateUtils.isSameOrBefore(anniversary, open.accrualStartDate)
+      ) {
+        continue;
+      }
 
       finalCarried = await this.runCarryOverCycle(contract, year, anniversary);
       cyclesProcessed.push(year);
@@ -171,21 +184,16 @@ export class LeaveCarryoverCronService {
       const historyRepo =
         queryRunner.manager.getRepository(LeaveBalanceHistory);
 
-      const previousYear = cycleYear - 1;
-      const previousBalance = await balanceRepo.findOne({
-        where: {
-          employeeId: contract.employeeId,
-          tenantId: contract.tenantId,
-          year: previousYear,
-        },
-      });
-
+      // الدورة المفتوحة التي تُغلق عند هذه الذكرى (بما سُوّي منها نقداً)
+      const previousBalance = await this.accrualService.openCycle(
+        contract,
+        queryRunner.manager,
+        true,
+      );
       const accrualStartDate =
-        previousBalance?.accrualStartDate ?? contract.startDate;
-      const carriedOverDays = previousBalance?.carriedOverDays ?? 0;
-
-      // ✅ جلب أيام التسوية من السنة السابقة لضمان عدم ترحيل رصيد تم صرفه نقدياً
-      const consumedDaysFromBalance = previousBalance?.consumedDays ?? 0;
+        previousBalance.accrualStartDate ?? contract.startDate;
+      const { carriedOverDays, consumedDays: consumedDaysFromBalance } =
+        previousBalance;
 
       const accrual = await this.accrualService.calculateAccrual({
         employeeId: contract.employeeId,
@@ -195,6 +203,8 @@ export class LeaveCarryoverCronService {
         annualLeaveDays: contract.annualLeaveDays,
         carriedOverDays,
         consumedDaysFromBalance, // ✅ تمرير الأيام المستهلكة (تشمل التسويات)
+        // إجازة تبدأ بعد الذكرى تُخصم من الدورة الجديدة وحدها
+        consumedBefore: anniversary,
       });
 
       // لا نُرحّل رصيداً سالباً أبداً، ونُطبّق سقف الترحيل التراكمي الأقصى
@@ -215,9 +225,10 @@ export class LeaveCarryoverCronService {
           tenantId: contract.tenantId,
           year: cycleYear,
           totalAllowance: contract.annualLeaveDays,
-          consumedDays: 0,
         });
       }
+      // ما سُوّي قبل الذكرى خُصم من المرحَّل أعلاه: الدورة الجديدة تبدأ بلا خصم
+      newBalance.consumedDays = 0;
 
       newBalance.carriedOverDays = parseFloat(cappedCarry.toFixed(3));
       newBalance.accrualStartDate = anniversary;

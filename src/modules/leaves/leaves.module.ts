@@ -34,6 +34,6 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
     LeavePolicyService,
     ReportService,
   ],
-  exports: [LeavesService, DateUtils, LeaveAccrualService],
+  exports: [LeavesService, DateUtils, LeaveAccrualService, LeavePolicyService],
 })
 export class LeavesModule {}

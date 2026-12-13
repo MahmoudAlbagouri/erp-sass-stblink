@@ -132,7 +132,7 @@
 | ساعات العمل الفعلية | `attendance_logs` | |
 | من كان على الكاشير ومتى | `pos_shifts.openedAt` / `closedAt` / `cashierName` | |
 | الوردية المخططة | `employees.shiftId` → `shifts` | وردية ثابتة لكل موظف؛ لا جدول يومي بعد |
-| تكلفة الموظف | `salaries`، وتكلفة المنشأة الكاملة بنسبها وقت المسير: `payroll_items.insurance_employer` و`insurance_base`، وبفروعها `insurance_lines`. ونهاية الخدمة المحسوبة مقابل المصروفة: `end_of_service.calculated_amount` / `calculation` |
+| تكلفة الموظف | `salaries`، وتكلفة المنشأة الكاملة بنسبها وقت المسير: `payroll_items.insurance_employer` و`insurance_base`، وبفروعها `insurance_lines`. ونهاية الخدمة المحسوبة مقابل المصروفة: `end_of_service.calculated_amount` / `calculation`. وبدل الإجازة بنوعه ومدته: `settlements.settlement_type` / `paid_from` / `paid_until` |
 | **تغطية الغياب** (من يحل محل من، وعبء البديل) | `leave_requests.substitute_employee_id` / `substitute_mode`، و`permission_delegations` (من، إلى، المدة، الصلاحيات) | أُضيفا 2026-11 |
 | **زمن دورة الاعتماد** (اختناق القرارات، عبء المديرين) | `request_approvals`: خطوة لكل مدير بوقت فتحها `createdAt` وقرارها `decidedAt`، وصفته (`capacity`: مدير، أعلى، مدير القسم، بديل، صاحب صلاحية) ومن المنتظَر أصلاً، و`reasonCode` للرفض (قائمة ثابتة) | أُضيفت 2026-11، ومدير القسم 2026-12 |
 | **تجديد العقود** (تخطيط القوى العاملة، الاحتفاظ بالموظفين) | `contract_renewals`: من أي تاريخ انتهاء إلى أي تاريخ، المدة، من جدّد ومتى (`created_at` قبل الانتهاء أو بعده)؛ ومدة العقد الأصلية `employee_contracts.contract_duration_months` | أُضيف 2026-12، لا يُعدَّل |

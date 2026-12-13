@@ -15,6 +15,8 @@ interface Case {
   group?: NationalityGroup | null;
   insured?: boolean;
   start?: string;
+  /** صُرفت له نهاية خدمة عن أول كذا سنة */
+  paidYears?: number;
 }
 
 /** أساسي 4000، سكن 1000، إجمالي 6000 — وافد غير مؤمَّن فُسخ عقده ما لم يُذكر */
@@ -23,6 +25,8 @@ const eos = (country: string, c: Case = {}) => {
   const end = new Date(start);
   end.setFullYear(end.getFullYear() + (c.years ?? 0));
   end.setMonth(end.getMonth() + (c.months ?? 0));
+  const paidUntil = new Date(start);
+  paidUntil.setFullYear(paidUntil.getFullYear() + (c.paidYears ?? 0));
   const input: EosInput = {
     startDate: start,
     endDate: end,
@@ -32,6 +36,7 @@ const eos = (country: string, c: Case = {}) => {
     totalSalary: 6000,
     group: c.group === undefined ? 'expat' : c.group,
     insured: c.insured ?? false,
+    paidUntil: c.paidYears ? paidUntil : null,
   };
   const result = eosOf(getLabor(country).eos, input);
   return { ...result, value: result.amount.toDecimalPlaces(2).toNumber() };
@@ -171,6 +176,32 @@ describe('نهاية الخدمة بقانون الدولة', () => {
     const none = eos('DZ', { years: 7 });
     expect(none.value).toBe(0);
     expect(none.note).toContain('لا يفرض');
+  });
+
+  describe('نهاية خدمة ثانية بعد التجديد', () => {
+    it('عن المدة بعد الأولى، بشريحة الخدمة الكاملة', () => {
+      const first = value('SA', { years: 5 });
+      const second = eos('SA', { years: 8, paidYears: 5 });
+      expect(first + second.value).toBe(value('SA', { years: 8 }));
+      expect(second.value).toBe(18_000); // 3 أشهر كاملة لا نصفها
+      expect(second.periodYears.toNumber()).toBe(3);
+      expect(second.serviceYears.toNumber()).toBe(8);
+      // الاستقالة بخدمته كلها (8 سنوات = الثلثان) لا بمدة العقد الجديد
+      expect(value('SA', { years: 8, paidYears: 5, reason: RESIGNATION })).toBe(
+        12_000,
+      );
+    });
+
+    it('السقف للخدمة كلها لا لكل عقد', () => {
+      const whole = eos('AE', { years: 40 });
+      const second = eos('AE', { years: 40, paidYears: 10 });
+      expect(value('AE', { years: 10 }) + second.value).toBeCloseTo(
+        whole.value,
+        1,
+      );
+      expect(second.note).toContain('مع ما صُرف من قبل');
+      expect(eos('AE', { years: 45, paidYears: 40 }).value).toBe(0);
+    });
   });
 
   it('المدة تقويمية لا قسمة على 365', () => {

@@ -25,7 +25,14 @@ export interface EosCalculation {
   country: string;
   basis: WageBase | null;
   wage: number;
+  /** المدة المصروف عنها: كل الخدمة، أو ما بعد آخر نهاية خدمة صُرفت */
   serviceYears: number;
+  /** أول يوم فيها: بداية العقد، أو آخر يوم صُرف عنه قبلها */
+  serviceFrom?: string;
+  /** صُرفت له نهاية خدمة قبلها: خدمته كاملة (بها تُختار الشريحة) */
+  totalServiceYears?: number;
+  /** آخر يوم حُسبت له الخدمة: تاريخ الانتهاء، أو نهاية العقد إن سبقته */
+  serviceUntil?: string;
   countedYears: number;
   /** أشهر الأجر المستحقة قبل أثر السبب */
   months: number;

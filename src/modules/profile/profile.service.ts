@@ -7,7 +7,7 @@ import { User } from '../users/entities/user.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Salary } from '../salaries/entities/salary.entity';
-import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
+import { LeaveAccrualService } from '../leaves/leave-accrual.service';
 import {
   LeaveRequest,
   LeaveType,
@@ -34,12 +34,11 @@ export class ProfileService {
     @InjectRepository(Employee) private employeeRepo: Repository<Employee>,
     @InjectRepository(Contract) private contractRepo: Repository<Contract>,
     @InjectRepository(Salary) private salaryRepo: Repository<Salary>,
-    @InjectRepository(LeaveBalance)
-    private balanceRepo: Repository<LeaveBalance>,
     @InjectRepository(LeaveRequest)
     private leaveReqRepo: Repository<LeaveRequest>,
     @InjectRepository(Advance) private advanceRepo: Repository<Advance>,
     @InjectRepository(Loan) private loanRepo: Repository<Loan>,
+    private readonly accrual: LeaveAccrualService,
   ) {}
 
   async getMyProfile(user: CurrentUserData) {
@@ -60,22 +59,16 @@ export class ProfileService {
     }
 
     // جلب البيانات الأساسية
-    const [contract, salary, leaveBalances] = await Promise.all([
+    const [contract, salary] = await Promise.all([
       this.contractRepo.findOne({
         where: { employeeId: employee.id },
       }),
       this.salaryRepo.findOne({
         where: { employeeId: employee.id },
       }),
-      this.balanceRepo.find({
-        where: { employeeId: employee.id },
-      }),
     ]);
 
-    // تحليل الإجازات الحالية
     const currentYear = new Date().getFullYear();
-    const currentBalance =
-      leaveBalances.find((b) => b.year === currentYear) || null;
 
     // ✅ جلب سجل الإجازات الكامل (موافق، معلق، مرفوض)
     const leaveHistory = await this.getLeaveHistory(employee.id);
@@ -85,31 +78,23 @@ export class ProfileService {
       currentYear,
     );
 
+    // نفس رصيد صفحة الموظف والتسوية: المكتسب حتى اليوم، لا السقف السنوي كاملاً
     let leaveAnalysis: LeaveAnalysis | null = null;
-    if (currentBalance) {
-      const remaining =
-        currentBalance.totalAllowance - currentBalance.consumedDays;
+    if (contract) {
+      const { balance, accrual } = await this.accrual.standing(
+        contract,
+        new Date(),
+      );
+      const consumedDays = accrual.consumedAnnualDays + balance.consumedDays;
+      const remaining = accrual.availableDays.toDecimalPlaces(2).toNumber();
+      const total = consumedDays + remaining;
       leaveAnalysis = {
         year: currentYear,
-        totalAllowance: currentBalance.totalAllowance,
-        consumedDays: currentBalance.consumedDays,
+        totalAllowance: balance.totalAllowance,
+        consumedDays,
         remaining,
         usagePercentage:
-          currentBalance.totalAllowance > 0
-            ? Math.round(
-                (currentBalance.consumedDays / currentBalance.totalAllowance) *
-                  100,
-              )
-            : 0,
-        breakdown: leaveStatsByType,
-      };
-    } else if (contract) {
-      leaveAnalysis = {
-        year: currentYear,
-        totalAllowance: contract.annualLeaveDays || 0,
-        consumedDays: 0,
-        remaining: contract.annualLeaveDays || 0,
-        usagePercentage: 0,
+          total > 0 ? Math.round((consumedDays / total) * 100) : 0,
         breakdown: leaveStatsByType,
       };
     }

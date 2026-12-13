@@ -7,7 +7,7 @@ import { User } from '../users/entities/user.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Salary } from '../salaries/entities/salary.entity';
-import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
+import { LeavesModule } from '../leaves/leaves.module';
 import { LeaveRequest } from '../leaves/entities/leave-request.entity'; // ✅ تم الاستيراد
 import { Advance } from '../advances/entities/advance.entity';
 import { Loan } from '../loans/entities/loan.entity';
@@ -19,11 +19,11 @@ import { Loan } from '../loans/entities/loan.entity';
       Employee,
       Contract,
       Salary,
-      LeaveBalance,
       LeaveRequest, // ✅ تمت الإضافة هنا لحل الخطأ
       Advance,
       Loan,
     ]),
+    LeavesModule, // رصيد الإجازة من حسابه الوحيد
   ],
   controllers: [ProfileController],
   providers: [ProfileService],

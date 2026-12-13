@@ -27,6 +27,13 @@ export function calculateDurationDays(
   return Math.max(days, 0);
 }
 
+/** YYYY-MM-DD من عمود date (نص) أو من Date بتقويم السيرفر */
+export function dayKeyOf(date: Date | string): string {
+  if (typeof date === 'string') return date.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /**
  * DateUtils — المصدر الوحيد للحقيقة لحساب الأيام في كامل النظام.
  *
