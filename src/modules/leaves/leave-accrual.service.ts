@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, IsNull, Not, Repository } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  IsNull,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import Decimal from 'decimal.js';
 import { subDays } from 'date-fns';
 import { Contract } from '../contracts/entities/contract.entity';
@@ -52,23 +59,63 @@ export interface LeaveStanding {
   accrual: AccrualResult;
 }
 
-/** رصيد التسوية الكاملة، وكيف وصل إليه */
+/** سنة خدمة: ما اكتُسب فيها وما خرج منها. الأيام بثلاث خانات فمجموعها هو الرصيد */
+export interface LeaveYear {
+  /** رقمها منذ التعيين (1 = أول سنة) */
+  year: number;
+  from: string;
+  /** آخر يوم فيها، أو آخر يوم محسوب في السنة الجارية */
+  to: string;
+  serviceDays: number;
+  unpaidDays: number;
+  /** سقف السنة الذي جرت به */
+  allowance: number;
+  earnedDays: number;
+  usedDays: number;
+  settledDays: number;
+  remainingDays: number;
+}
+
+/** رصيد الموظف كاملاً، سنةً سنة: ما يُدفع في التسوية الكاملة */
 export interface FullLeaveBalance {
   /** بداية الخدمة، أو آخر يوم دفعته تسوية كاملة */
   from: string;
-  serviceDays: number;
-  unpaidDays: number;
-  /** سقف السنة الذي حُسبت به المدة (null = تغيّر خلالها) */
-  annualLeaveDays: number | null;
+  /** سبقته تسوية كاملة دفعت ما قبل هذا اليوم */
+  paidUntil: string | null;
+  years: LeaveYear[];
   earnedDays: Decimal;
   /** محجوز من التسوية السابقة لإجازات اعتُمدت قبلها */
-  carriedOverDays: Decimal;
+  reservedDays: Decimal;
   usedDays: number;
-  settledDays: number;
+  settledDays: Decimal;
+  /** أخذه زيادةً في دورة أُغلقت فلم يُرحَّل عليه */
+  adjustmentDays: Decimal;
+  /** مجموع ما سبق (سالب: أخذ أكثر مما استحق حتى اليوم) */
+  totalDays: Decimal;
+  /** ما يُدفع: المجموع، ولا يقل عن صفر */
   availableDays: Decimal;
   /** ما يزيد على الرصيد المتاح: فوق حد الترحيل، لا يُطلب إجازةً ويُصرف هنا */
   heldDays: Decimal;
 }
+
+/** أيام الرصيد تُعرض وتُدفع بثلاث خانات */
+export const leaveDays = (days: Decimal.Value): Decimal =>
+  new Decimal(days).toDecimalPlaces(3);
+
+/** الرصيد الكامل كما يخرج في الردود */
+export const fullBalanceView = (full: FullLeaveBalance) => ({
+  from: full.from,
+  paidUntil: full.paidUntil,
+  years: full.years,
+  earnedDays: full.earnedDays.toNumber(),
+  reservedDays: full.reservedDays.toNumber(),
+  usedDays: full.usedDays,
+  settledDays: full.settledDays.toNumber(),
+  adjustmentDays: full.adjustmentDays.toNumber(),
+  totalDays: full.totalDays.toNumber(),
+  days: full.availableDays.toNumber(),
+});
+export type FullLeaveBalanceView = ReturnType<typeof fullBalanceView>;
 
 /** فرق تقريب المرحَّل عند الذكرى (3 خانات) ليس رصيداً */
 const ROUNDING_SLACK = new Decimal('0.01');
@@ -150,10 +197,10 @@ export class LeaveAccrualService {
   }
 
   /**
-   * رصيد التسوية الكاملة: كل ما استُحق منذ بداية الخدمة — أو منذ آخر تسوية
-   * كاملة — ولم يؤخذ إجازةً ولا دُفع. حد الترحيل ينظم ما يُطلب إجازةً ولا يُسقط حق
-   * الموظف في أيامه، فلا يُطبَّق هنا. ولا يقل عن الرصيد المتاح: ما أخذه زيادةً في
-   * دورة أُغلقت لم يُرحَّل عليه.
+   * رصيد الموظف كاملاً: كل ما استُحق منذ بداية الخدمة — أو منذ آخر تسوية كاملة —
+   * ولم يؤخذ إجازةً ولا دُفع، سنةً سنة. حد الترحيل ينظم ما يُطلب إجازةً ولا يُسقط
+   * حق الموظف في أيامه، فلا يُطبَّق هنا. ولا يقل عن الرصيد المتاح: ما أخذه زيادةً
+   * في دورة أُغلقت لم يُرحَّل عليه.
    */
   async fullBalance(
     contract: Contract,
@@ -168,85 +215,158 @@ export class LeaveAccrualService {
     const paid = settlements.find(
       (s) => s.settlementType === SettlementType.FULL,
     );
-    const settledDays = (
-      paid ? settlements.slice(0, settlements.indexOf(paid)) : settlements
-    ).reduce((total, s) => total + s.unusedLeaveDays, 0);
-    const reserved = new Decimal(paid?.reservedLeaveDays ?? 0);
-
+    const partial = paid
+      ? settlements.slice(0, settlements.indexOf(paid))
+      : settlements;
     const start = dayKeyOf(contract.startDate);
-    const from =
-      paid?.paidUntil && paid.paidUntil > start ? paid.paidUntil : start;
+    const paidUntil =
+      paid?.paidUntil && paid.paidUntil > start ? paid.paidUntil : null;
+    const from = paidUntil ?? start;
     const until = dayKeyOf(accruedUntil);
+
     const cycles = await manager.find(LeaveBalance, {
       where: { employeeId, tenantId, accrualStartDate: Not(IsNull()) },
       order: { accrualStartDate: 'ASC', year: 'DESC' },
     });
-    const spans = this.allowanceSpans(
-      cycles,
-      from,
-      until,
-      balance.totalAllowance,
-    );
-
-    let serviceDays = 0;
-    let unpaidDays = 0;
-    let earnedDays = new Decimal(0);
-    for (const [i, span] of spans.entries()) {
-      const next = spans[i + 1]?.from;
-      const days = this.dateUtils.calculateDurationDays(
-        span.from,
-        next ?? until,
-        false,
-      );
-      const unpaid = await this.getUnpaidDaysInPeriod(
+    const leaves = await this.leaveRepo.find({
+      select: { id: true, type: true, startDate: true, endDate: true },
+      where: {
         employeeId,
         tenantId,
-        span.from,
-        next ? subDays(new Date(`${next}T00:00:00`), 1) : until,
-      );
-      serviceDays += days;
-      unpaidDays += unpaid;
-      earnedDays = earnedDays.plus(
-        this.dailyAccrualRate(span.allowance).times(Math.max(days - unpaid, 0)),
-      );
-    }
-    const usedDays = await this.getConsumedAnnualDaysInPeriod(
-      employeeId,
-      tenantId,
+        type: In([LeaveType.ANNUAL, LeaveType.UNPAID]),
+        status: LeaveStatus.APPROVED,
+        endDate: MoreThanOrEqual(new Date(`${from}T00:00:00`)),
+      },
+    });
+    const years = this.serviceYears(
+      start,
       from,
+      until,
+      this.allowanceSpans(cycles, from, until, balance.totalAllowance),
+      leaves.filter((l) => l.type === LeaveType.UNPAID),
     );
-    const availableDays = Decimal.max(
-      reserved.plus(earnedDays).minus(usedDays).minus(settledDays),
-      0,
-    );
-
-    if (availableDays.plus(ROUNDING_SLACK).lt(accrual.availableDays)) {
-      return {
-        from: dayKeyOf(accrualStartDate),
-        serviceDays: accrual.serviceDays,
-        unpaidDays: accrual.unpaidDays,
-        annualLeaveDays: balance.totalAllowance,
-        earnedDays: accrual.earnedDays,
-        carriedOverDays: accrual.carriedOverDays,
-        usedDays: accrual.consumedAnnualDays,
-        settledDays: balance.consumedDays,
-        availableDays: accrual.availableDays,
-        heldDays: new Decimal(0),
-      };
+    // ما قبل المدة (تسوية بتاريخ أقدم) على أولها، وما بعدها (إجازة قادمة) على آخرها
+    const yearOf = (day: Date | string): LeaveYear =>
+      years.findLast((y) => y.from <= dayKeyOf(day)) ?? years[0];
+    for (const leave of leaves) {
+      if (leave.type !== LeaveType.ANNUAL || dayKeyOf(leave.startDate) < from)
+        continue;
+      yearOf(leave.startDate).usedDays += this.dateUtils.calculateDurationDays(
+        leave.startDate,
+        leave.endDate,
+        true,
+      );
     }
-    const held = availableDays.minus(accrual.availableDays);
+    for (const settlement of partial) {
+      const year = yearOf(settlement.settlementDate);
+      year.settledDays = leaveDays(
+        new Decimal(year.settledDays).plus(settlement.unusedLeaveDays),
+      ).toNumber();
+    }
+    for (const year of years) {
+      year.remainingDays = new Decimal(year.earnedDays)
+        .minus(year.usedDays)
+        .minus(year.settledDays)
+        .toNumber();
+    }
+
+    const sum = (of: (year: LeaveYear) => number): Decimal =>
+      years.reduce((total, year) => total.plus(of(year)), new Decimal(0));
+    const reservedDays = new Decimal(paid?.reservedLeaveDays ?? 0);
+    const net = sum((y) => y.remainingDays).plus(reservedDays);
+    // الدورة المفتوحة بلا تقريبها لصفر: دَينه فيها باقٍ عليه، ودَين ما قبلها لا
+    const cycle = accrual.carriedOverDays
+      .plus(accrual.earnedDays)
+      .minus(accrual.consumedAnnualDays)
+      .minus(balance.consumedDays);
+    const adjustmentDays =
+      until >= dayKeyOf(accrualStartDate) && net.plus(ROUNDING_SLACK).lt(cycle)
+        ? leaveDays(cycle.minus(net))
+        : new Decimal(0);
+    const totalDays = net.plus(adjustmentDays);
+    const availableDays = Decimal.max(totalDays, 0);
+    const held = leaveDays(availableDays.minus(accrual.availableDays));
     return {
       from,
-      serviceDays,
-      unpaidDays,
-      annualLeaveDays: spans.length === 1 ? spans[0].allowance : null,
-      earnedDays,
-      carriedOverDays: reserved,
-      usedDays,
-      settledDays,
+      paidUntil,
+      years,
+      earnedDays: sum((y) => y.earnedDays),
+      reservedDays,
+      usedDays: sum((y) => y.usedDays).toNumber(),
+      settledDays: sum((y) => y.settledDays),
+      adjustmentDays,
+      totalDays,
       availableDays,
       heldDays: held.gt(ROUNDING_SLACK) ? held : new Decimal(0),
     };
+  }
+
+  /** المدة سنوات خدمة (من ذكرى التعيين لذكراه)، وما اكتُسب في كل منها */
+  private serviceYears(
+    start: string,
+    from: string,
+    until: string,
+    spans: { from: string; allowance: number }[],
+    unpaid: Pick<LeaveRequest, 'startDate' | 'endDate'>[],
+  ): LeaveYear[] {
+    const anniversaries: string[] = [];
+    for (let year = Number(start.slice(0, 4)) + 1; ; year++) {
+      const day = dayKeyOf(this.dateUtils.anniversaryForYear(start, year));
+      if (day >= until) break;
+      anniversaries.push(day);
+    }
+    const cuts = [
+      ...new Set([from, ...anniversaries, ...spans.map((s) => s.from)]),
+    ]
+      .filter((day) => day >= from)
+      .sort();
+
+    const years: LeaveYear[] = [];
+    for (const [i, cut] of cuts.entries()) {
+      const next = cuts[i + 1];
+      const last = next ? this.dayBefore(next) : until;
+      const { allowance } = spans.findLast((s) => s.from <= cut) ?? spans[0];
+      const serviceDays = this.dateUtils.calculateDurationDays(
+        cut,
+        next ?? until,
+        false,
+      );
+      const unpaidDays = unpaid.reduce(
+        (total, l) =>
+          total +
+          this.dateUtils.clipDaysToPeriod(l.startDate, l.endDate, cut, last),
+        0,
+      );
+      if (!years.length || anniversaries.includes(cut)) {
+        years.push({
+          year: anniversaries.filter((day) => day <= cut).length + 1,
+          from: cut,
+          to: last,
+          serviceDays: 0,
+          unpaidDays: 0,
+          allowance,
+          earnedDays: 0,
+          usedDays: 0,
+          settledDays: 0,
+          remainingDays: 0,
+        });
+      }
+      const year = years[years.length - 1];
+      year.to = last;
+      year.allowance = allowance;
+      year.serviceDays += serviceDays;
+      year.unpaidDays += unpaidDays;
+      year.earnedDays = leaveDays(
+        this.dailyAccrualRate(allowance)
+          .times(Math.max(serviceDays - unpaidDays, 0))
+          .plus(year.earnedDays),
+      ).toNumber();
+    }
+    return years;
+  }
+
+  private dayBefore(day: string): string {
+    return dayKeyOf(subDays(new Date(`${day}T00:00:00`), 1));
   }
 
   /** المدة مقسومة حيث تغيّر سقف السنة: كل دورة بالسقف الذي جرت به */

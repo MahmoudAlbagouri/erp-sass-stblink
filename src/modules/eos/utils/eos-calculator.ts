@@ -49,6 +49,10 @@ export interface EosResult {
   basis: WageBase | null;
   /** الأجر الذي حُسبت به */
   wage: Decimal;
+  /** المدة التي تُصرف عنها بالسنوات والشهور والأيام */
+  period: ServiceSpan;
+  /** كيف جُمعت أشهر الأجر، شريحة شريحة (قبل السقف وأثر السبب) */
+  lines: EosLine[];
   /** عدد أشهر الأجر المستحقة (قبل أثر الاستقالة) */
   months: Decimal;
   /** ما بقي منها بسبب الانتهاء: 1 = كاملة */
@@ -60,11 +64,14 @@ export interface EosResult {
 const ZERO = new Decimal(0);
 const fraction = ([n, d]: MonthFraction): Decimal => new Decimal(n).div(d);
 
-/**
- * ✅ مدة الخدمة تقويمياً (سنوات كاملة + شهور + أيام) بدل قسمة الأيام على 365،
- * حتى لا يقع الموظف في الشريحة الخطأ (2 أو 5 أو 10 سنين) بفروق السنوات الكبيسة.
- */
-export function serviceYearsBetween(startDate: Date, endDate: Date): Decimal {
+/** مدة تقويمية: سنوات كاملة ثم شهور ثم أيام */
+export interface ServiceSpan {
+  years: number;
+  months: number;
+  days: number;
+}
+
+export function serviceSpan(startDate: Date, endDate: Date): ServiceSpan {
   let years = endDate.getFullYear() - startDate.getFullYear();
   let months = endDate.getMonth() - startDate.getMonth();
   let days = endDate.getDate() - startDate.getDate();
@@ -78,27 +85,62 @@ export function serviceYearsBetween(startDate: Date, endDate: Date): Decimal {
     years -= 1;
     months += 12;
   }
+  return { years, months, days };
+}
+
+/**
+ * ✅ مدة الخدمة تقويمياً (سنوات كاملة + شهور + أيام) بدل قسمة الأيام على 365،
+ * حتى لا يقع الموظف في الشريحة الخطأ (2 أو 5 أو 10 سنين) بفروق السنوات الكبيسة.
+ */
+export function serviceYearsBetween(startDate: Date, endDate: Date): Decimal {
+  const { years, months, days } = serviceSpan(startDate, endDate);
   return new Decimal(years)
     .plus(new Decimal(months).dividedBy(12))
     .plus(new Decimal(days).dividedBy(365));
 }
 
-/** أشهر الأجر المستحقة عن مدة، شريحة فوق شريحة */
-export function monthsDue(tiers: readonly EosTier[], years: Decimal): Decimal {
-  let months = ZERO;
-  let from = ZERO;
-  for (const tier of tiers) {
-    const to =
-      tier.toYears === undefined
-        ? years
-        : Decimal.min(years, new Decimal(tier.toYears));
-    if (to.gt(from))
-      months = months.plus(to.minus(from).times(fraction(tier.perYear)));
-    from = Decimal.max(from, to);
-    if (tier.toYears === undefined || years.lte(tier.toYears)) break;
-  }
-  return months;
+/** ما استحقه من شريحة: سنواته فيها × ما تعطيه عن كل سنة */
+export interface EosLine {
+  fromYear: number;
+  /** null = ما بعدها بلا حد */
+  toYear: number | null;
+  perYear: MonthFraction;
+  years: Decimal;
+  months: Decimal;
 }
+
+/** أشهر الأجر المستحقة عن الخدمة من `after` إلى `years`، شريحة فوق شريحة */
+export function tierLines(
+  tiers: readonly EosTier[],
+  years: Decimal,
+  after: Decimal = ZERO,
+): EosLine[] {
+  const lines: EosLine[] = [];
+  let fromYear = 0;
+  for (const { toYears, perYear } of tiers) {
+    const from = Decimal.max(after, fromYear);
+    const to = toYears === undefined ? years : Decimal.min(years, toYears);
+    if (to.gt(from)) {
+      const inTier = to.minus(from);
+      lines.push({
+        fromYear,
+        toYear: toYears ?? null,
+        perYear,
+        years: inTier,
+        months: inTier.times(fraction(perYear)),
+      });
+    }
+    fromYear = toYears ?? fromYear;
+  }
+  return lines;
+}
+
+const monthsOf = (lines: readonly EosLine[]): Decimal =>
+  lines.reduce((total, line) => total.plus(line.months), ZERO);
+
+/** أشهر الأجر المستحقة عن مدة، شريحة فوق شريحة */
+export const monthsDue = (tiers: readonly EosTier[], years: Decimal): Decimal =>
+  monthsOf(tierLines(tiers, years));
 
 const wageOn = (basis: WageBase, input: EosInput): Decimal => {
   const basic = new Decimal(input.basicSalary || 0);
@@ -131,10 +173,13 @@ export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
       ? input.paidUntil
       : input.startDate;
   const periodYears = serviceYearsBetween(from, input.endDate);
+  const period = serviceSpan(from, input.endDate);
   const nothing = (note: string): EosResult => ({
     amount: ZERO,
     serviceYears,
     periodYears,
+    period,
+    lines: [],
     countedYears: ZERO,
     basis: rule?.basis ?? null,
     wage: rule ? wageOn(rule.basis, input) : ZERO,
@@ -169,13 +214,12 @@ export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
   }
   const wage = wageOn(rule.basis, input);
   const tiers = special?.tiers ?? rule.tiers;
-  const total = monthsDue(tiers, serviceYearsBetween(input.startDate, end));
+  const servedYears = serviceYearsBetween(input.startDate, end);
+  const paidYears = serviceYearsBetween(input.startDate, from);
+  const total = monthsDue(tiers, servedYears);
   const cap =
     rule.capMonths === undefined ? total : new Decimal(rule.capMonths);
-  const paid = Decimal.min(
-    monthsDue(tiers, serviceYearsBetween(input.startDate, from)),
-    cap,
-  );
+  const paid = Decimal.min(monthsDue(tiers, paidYears), cap);
   const months = Decimal.max(Decimal.min(total, cap).minus(paid), 0);
   let note: string | null =
     end === input.endDate
@@ -199,6 +243,10 @@ export function eosOf(rule: EosRule | null, input: EosInput): EosResult {
     amount: wage.times(months).times(factor),
     serviceYears,
     periodYears,
+    period,
+    lines: tierLines(tiers, servedYears, paidYears).filter((line) =>
+      line.months.gt(0),
+    ),
     countedYears: serviceYearsBetween(from, end),
     basis: rule.basis,
     wage,

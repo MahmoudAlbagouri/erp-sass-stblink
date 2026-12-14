@@ -8,6 +8,7 @@ import {
   Index,
 } from 'typeorm';
 import { Employee } from '../../employees/entities/employee.entity';
+import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 
 @Entity('leave_balances')
 @Index(['employeeId', 'year'], { unique: true }) // لمنع تكرار السنة للموظف الواحد
@@ -30,7 +31,14 @@ export class LeaveBalance {
   @Column({ type: 'int', default: 30 })
   totalAllowance!: number;
 
-  @Column({ type: 'int', default: 0 })
+  /** ما سُوّي نقداً من الدورة المفتوحة (بكسوره) */
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 3,
+    default: 0,
+    transformer: decimalTransformer,
+  })
   consumedDays!: number;
 
   /**

@@ -8,7 +8,7 @@ import {
   IsDateString,
   IsEnum,
   IsIn,
-  IsInt,
+  IsNumber,
   IsOptional,
   IsPositive,
   IsString,
@@ -35,11 +35,14 @@ export class ConfirmSettlementDto {
   })
   settlementType!: SettlementType;
 
-  /** إلزامي فقط في حالة PARTIAL — عدد الأيام المطلوب صرفها نقدياً */
+  /** إلزامي فقط في حالة PARTIAL — عدد الأيام المطلوب صرفها، ويقبل كسر اليوم */
   @ValidateIf(
     (o: ConfirmSettlementDto) => o.settlementType === SettlementType.PARTIAL,
   )
-  @IsInt({ message: 'عدد الأيام يجب أن يكون رقماً صحيحاً' })
+  @IsNumber(
+    { maxDecimalPlaces: 3 },
+    { message: 'عدد الأيام غير صالح (ثلاث خانات عشرية على الأكثر)' },
+  )
   @IsPositive({ message: 'عدد الأيام يجب أن يكون أكبر من صفر' })
   daysToSettle?: number;
 

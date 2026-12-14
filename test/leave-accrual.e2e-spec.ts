@@ -21,6 +21,30 @@ import { Tenant } from '../src/modules/tenants/entities/tenant.entity';
 import { createTenantFixture, TenantFixture } from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
 
+interface LeaveYearView {
+  year: number;
+  from: string;
+  to: string;
+  serviceDays: number;
+  unpaidDays: number;
+  allowance: number;
+  earnedDays: number;
+  usedDays: number;
+  settledDays: number;
+  remainingDays: number;
+}
+interface FullBalance {
+  from: string;
+  paidUntil: string | null;
+  years: LeaveYearView[];
+  earnedDays: number;
+  reservedDays: number;
+  usedDays: number;
+  settledDays: number;
+  adjustmentDays: number;
+  totalDays: number;
+  days: number;
+}
 interface Standing {
   availableDays: number;
   serviceDays: number;
@@ -35,16 +59,8 @@ interface Standing {
   dailyRate: number;
   heldDays: number;
   carryOverCap: number;
-  full: {
-    from: string;
-    annualLeaveDays: number | null;
-    earnedDays: number;
-    carriedOverDays: number;
-    usedDays: number;
-    settledDays: number;
-    days: number;
-    payDays: number;
-  };
+  monthlySalary: number;
+  full: FullBalance;
 }
 interface EosView {
   id: string;
@@ -53,6 +69,16 @@ interface EosView {
   months: number;
   serviceYears: number;
   totalServiceYears?: number;
+  gross: number;
+  period: { years: number; months: number; days: number };
+  lines: {
+    fromYear: number;
+    toYear: number | null;
+    perYear: [number, number];
+    years: number;
+    months: number;
+    amount: number;
+  }[];
   serviceFrom: string;
   serviceUntil: string;
   contractEnded: boolean;
@@ -397,15 +423,15 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
       30 + earned(daysBetween(plusMonths(start, 36), dayKey())),
       1,
     );
-    expect(before.full).toMatchObject({ from: start, annualLeaveDays: 30 });
+    expect(before.full).toMatchObject({ from: start, paidUntil: null });
     expect(before.full.days).toBeCloseTo(earned(1180), 2);
-    expect(before.full.payDays).toBe(Math.ceil(earned(1180)));
     expect(before.heldDays).toBeCloseTo(
       before.full.days - before.availableDays,
       2,
     );
+    // بالكسر لا باليوم الكامل: الراتب ÷ 30 × الأيام المعروضة
     expect(before.totalAmountIfFull).toBeCloseTo(
-      before.full.payDays * before.dailyRate,
+      (before.monthlySalary / 30) * before.full.days,
       2,
     );
     const summary = data<{ heldDays: number }>(
@@ -421,18 +447,24 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
 
     // بتاريخ قبل الذكرى الأخيرة: يُدفع ما قبله، وما بعده يبدأ عدّاً جديداً
     const paidOn = dayKey(-100);
-    const settled = data<{ unusedLeaveDays: number }>(
+    const settled = data<{ unusedLeaveDays: number; totalAmount: number }>(
       await settle(worker.id, { settlementDate: paidOn }).expect(201),
     );
-    expect(settled.unusedLeaveDays).toBe(Math.ceil(earned(1080)));
+    expect(settled.unusedLeaveDays).toBeCloseTo(earned(1080), 2);
+    expect(Number(settled.totalAmount)).toBeCloseTo(
+      250 * settled.unusedLeaveDays,
+      2,
+    );
 
     await carryOver(worker.id);
     const after = await standing(worker.id);
     expect(after).toMatchObject({
       accrualFrom: paidOn,
       heldDays: 0,
-      full: { from: paidOn, settledDays: 0 },
+      full: { from: paidOn, paidUntil: paidOn, settledDays: 0 },
     });
+    // سنة الخدمة تبقى برقمها: الرابعة، والأولى هنا بقية الثالثة
+    expect(after.full.years.map((y) => y.year)).toEqual([3, 4]);
     expect(after.availableDays).toBeCloseTo(earned(100), 2);
     expect(after.full.days).toBeCloseTo(earned(100), 2);
 
@@ -458,7 +490,7 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     await settle(worker.id).expect(201);
     // إجازته القادمة دُفع الباقي بعد خصمها: محجوزة له لا دَين عليه
     expect((await standing(worker.id)).full).toMatchObject({
-      carriedOverDays: 5,
+      reservedDays: 5,
       usedDays: 5,
       settledDays: 0,
       days: 0,
@@ -493,6 +525,89 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     expect(after.full.days).toBeCloseTo(before.full.days - 60, 2);
   });
 
+  it('shows the balance year by year, and the years add up to it', async () => {
+    const start = dayKey(-900);
+    const worker = await hire(start);
+    const second = plusMonths(start, 12);
+    const third = plusMonths(start, 24);
+    await annualLeave(worker.id, dayKey(-800), dayKey(-791)); // الأولى: 10
+    await annualLeave(worker.id, dayKey(-400), dayKey(-397)); // الثانية: 4
+    await dataSource.getRepository(LeaveRequest).save({
+      employeeId: worker.id,
+      tenantId: tenant.tenantId,
+      type: LeaveType.UNPAID,
+      status: LeaveStatus.APPROVED,
+      startDate: new Date(dayKey(-50)),
+      endDate: new Date(dayKey(-41)),
+    });
+    await carryOver(worker.id);
+    await settle(worker.id, {
+      settlementType: 'PARTIAL',
+      daysToSettle: 2.5,
+    }).expect(201);
+
+    const { full } = data<{ full: FullBalance }>(
+      await api().get(`/leaves/summary/${worker.id}`).set(admin()).expect(200),
+    );
+    expect(full.years).toMatchObject([
+      { year: 1, from: start, usedDays: 10, settledDays: 0, unpaidDays: 0 },
+      { year: 2, from: second, usedDays: 4, settledDays: 0, unpaidDays: 0 },
+      { year: 3, from: third, usedDays: 0, settledDays: 2.5, unpaidDays: 10 },
+    ]);
+    expect(full.years[0].to).toBe(
+      dayKeyOf(new Date(new Date(`${second}T12:00:00`).getTime() - DAY_MS)),
+    );
+    expect(full.years[2].to).toBe(dayKey());
+    expect(full.years[2].earnedDays).toBeCloseTo(
+      earned(daysBetween(third, dayKey()) - 10),
+      2,
+    );
+    for (const y of full.years) {
+      expect(y.remainingDays).toBeCloseTo(
+        y.earnedDays - y.usedDays - y.settledDays,
+        3,
+      );
+    }
+    const sum = full.years.reduce((total, y) => total + y.remainingDays, 0);
+    expect(full.totalDays).toBeCloseTo(sum, 3);
+    expect(full.days).toBe(full.totalDays);
+    expect(full.days).toBeCloseTo(earned(890) - 14 - 2.5, 2);
+  });
+
+  it('does not charge the overdraft of a closed year, and says so', async () => {
+    const start = dayKey(-500);
+    const worker = await hire(start);
+    await annualLeave(worker.id, dayKey(-200), dayKey(-166)); // 35 من 30
+    await carryOver(worker.id);
+
+    const now = await standing(worker.id);
+    const current = earned(daysBetween(plusMonths(start, 12), dayKey()));
+    expect(now.availableDays).toBeCloseTo(current, 2);
+    expect(now.full.years[0].remainingDays).toBeCloseTo(earned(365) - 35, 1);
+    expect(now.full.adjustmentDays).toBeCloseTo(5, 1);
+    expect(now.full.days).toBeCloseTo(current, 2);
+    expect(now.heldDays).toBe(0);
+  });
+
+  it('pays part of a day: the available balance to the last fraction', async () => {
+    const worker = await hire(dayKey(-100));
+    const { availableDays } = await standing(worker.id);
+    expect(availableDays).toBe(8.219);
+    await settle(worker.id, {
+      settlementType: 'PARTIAL',
+      daysToSettle: 8.22,
+    }).expect(400);
+    const paid = data<{ unusedLeaveDays: number; totalAmount: number }>(
+      await settle(worker.id, {
+        settlementType: 'PARTIAL',
+        daysToSettle: availableDays,
+      }).expect(201),
+    );
+    expect(paid.unusedLeaveDays).toBe(8.219);
+    expect(Number(paid.totalAmount)).toBe(2054.75); // 7500 ÷ 30 × 8.219
+    expect((await standing(worker.id)).availableDays).toBe(0);
+  });
+
   it('counts each cycle by the yearly days it ran with', async () => {
     const start = dayKey(-900);
     const worker = await hire(start);
@@ -505,7 +620,7 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
 
     const { full } = await standing(worker.id);
     const changed = plusMonths(start, 24);
-    expect(full.annualLeaveDays).toBeNull();
+    expect(full.years.map((y) => y.allowance)).toEqual([30, 30, 21]);
     expect(full.days).toBeCloseTo(
       earned(daysBetween(start, changed)) +
         (daysBetween(changed, dayKey()) * 21) / 365,
@@ -571,6 +686,17 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
         1,
       );
       expect(second.months).toBeGreaterThan(2); // شهر لكل سنة لا نصفه
+      // الشرائح تشرح المبلغ: مجموعها هو المستحق
+      expect(whole.lines).toMatchObject([
+        { fromYear: 0, toYear: 5, perYear: [1, 2], years: 5, months: 2.5 },
+        { fromYear: 5, toYear: null, perYear: [1, 1] },
+      ]);
+      expect(whole.lines[0].amount + whole.lines[1].amount).toBeCloseTo(
+        whole.gross,
+        2,
+      );
+      expect(whole.period).toMatchObject({ years: 7, months: 1 });
+      expect(second.period.years).toBe(2);
       expect((await accruedEos(worker.id)).amount).toBeCloseTo(
         second.amount,
         1,

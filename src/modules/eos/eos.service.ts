@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
 import { scopedEmployeeWhere } from '../branches/branch-scope';
+import Decimal from 'decimal.js';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import {
   EndOfService,
@@ -291,6 +292,21 @@ export class EOSService {
     },
     decimals: number,
   ): EosCalculation {
+    const gross = roundMoney(result.wage.times(result.months), decimals);
+    const amounts = result.lines.map((line) =>
+      roundMoney(result.wage.times(line.months), decimals),
+    );
+    const uncapped = result.lines.reduce(
+      (total, line) => total.plus(line.months),
+      new Decimal(0),
+    );
+    // مجموع الأسطر هو المستحق: فرق التقريب على آخرها (إلا ما قصّه السقف)
+    if (amounts.length && uncapped.minus(result.months).abs().lt('0.0001')) {
+      amounts[amounts.length - 1] = amounts
+        .slice(0, -1)
+        .reduce((left, amount) => left.minus(amount), new Decimal(gross))
+        .toNumber();
+    }
     return {
       country,
       serviceFrom,
@@ -306,6 +322,16 @@ export class EOSService {
       wage: roundMoney(result.wage, decimals),
       serviceYears: result.periodYears.toDecimalPlaces(3).toNumber(),
       countedYears: result.countedYears.toDecimalPlaces(3).toNumber(),
+      period: result.period,
+      lines: result.lines.map((line, i) => ({
+        fromYear: line.fromYear,
+        toYear: line.toYear,
+        perYear: line.perYear,
+        years: line.years.toDecimalPlaces(3).toNumber(),
+        months: line.months.toDecimalPlaces(3).toNumber(),
+        amount: amounts[i],
+      })),
+      gross,
       months: result.months.toDecimalPlaces(4).toNumber(),
       factor: result.factor.toDecimalPlaces(4).toNumber(),
       note: result.note,

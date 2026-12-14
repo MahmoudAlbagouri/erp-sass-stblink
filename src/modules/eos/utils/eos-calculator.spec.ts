@@ -192,6 +192,33 @@ describe('نهاية الخدمة بقانون الدولة', () => {
       );
     });
 
+    it('الشرائح تُشرح سطراً سطراً، ومجموعها أشهر الأجر', () => {
+      const line = (l: ReturnType<typeof eos>['lines'][number]) => [
+        l.fromYear,
+        l.toYear,
+        l.years.toNumber(),
+        l.months.toNumber(),
+      ];
+      const whole = eos('SA', { years: 8, months: 6 });
+      expect(whole.lines.map(line)).toEqual([
+        [0, 5, 5, 2.5],
+        [5, null, 3.5, 3.5],
+      ]);
+      expect(whole.months.toNumber()).toBe(6);
+      expect(whole.period).toEqual({ years: 8, months: 6, days: 0 });
+      // ثانية من سنته الرابعة: بقية الشريحة الأولى ثم الثانية
+      const second = eos('SA', { years: 8, months: 6, paidYears: 4 });
+      expect(second.lines.map(line)).toEqual([
+        [0, 5, 1, 0.5],
+        [5, null, 3.5, 3.5],
+      ]);
+      expect(second.period).toEqual({ years: 4, months: 6, days: 0 });
+      expect(eos('SA', { years: 1, reason: RESIGNATION }).lines).toHaveLength(
+        1,
+      );
+      expect(eos('DZ', { years: 7 }).lines).toEqual([]);
+    });
+
     it('السقف للخدمة كلها لا لكل عقد', () => {
       const whole = eos('AE', { years: 40 });
       const second = eos('AE', { years: 40, paidYears: 10 });

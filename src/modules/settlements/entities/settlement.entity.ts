@@ -9,6 +9,7 @@ import {
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
+import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 
 export enum SettlementType {
   FULL = 'FULL',
@@ -43,15 +44,21 @@ export class Settlement {
   @Column({ name: 'reserved_leave_days', type: 'int', default: 0 })
   reservedLeaveDays!: number;
 
-  /** عدد أيام الإجازة غير المستخدمة وقت التسوية */
-  @Column({ name: 'unused_leave_days', type: 'int' })
+  /** الأيام المدفوعة بكسورها (قبل 14 ديسمبر 2026 كانت تُقرَّب لأعلى) */
+  @Column({
+    name: 'unused_leave_days',
+    type: 'decimal',
+    precision: 10,
+    scale: 3,
+    transformer: decimalTransformer,
+  })
   unusedLeaveDays!: number;
 
   /** أجر اليوم الواحد = totalSalary / 30 */
   @Column({ name: 'daily_rate', type: 'decimal', precision: 13, scale: 3 })
   dailyRate!: number;
 
-  /** إجمالي المبلغ = unusedLeaveDays * dailyRate */
+  /** المبلغ = الراتب الإجمالي ÷ 30 × unusedLeaveDays */
   @Column({ name: 'total_amount', type: 'decimal', precision: 13, scale: 3 })
   totalAmount!: number;
 

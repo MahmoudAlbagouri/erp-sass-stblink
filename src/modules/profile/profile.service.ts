@@ -7,7 +7,10 @@ import { User } from '../users/entities/user.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Salary } from '../salaries/entities/salary.entity';
-import { LeaveAccrualService } from '../leaves/leave-accrual.service';
+import {
+  LeaveAccrualService,
+  leaveDays,
+} from '../leaves/leave-accrual.service';
 import {
   LeaveRequest,
   LeaveType,
@@ -85,7 +88,9 @@ export class ProfileService {
         contract,
         new Date(),
       );
-      const consumedDays = accrual.consumedAnnualDays + balance.consumedDays;
+      const consumedDays = leaveDays(balance.consumedDays)
+        .plus(accrual.consumedAnnualDays)
+        .toNumber();
       const remaining = accrual.availableDays.toDecimalPlaces(2).toNumber();
       const total = consumedDays + remaining;
       leaveAnalysis = {

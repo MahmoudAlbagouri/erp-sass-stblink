@@ -18,8 +18,10 @@ import {
 import { SalariesService } from '../salaries/salaries.service';
 import { ContractsService } from '../contracts/contracts.service';
 import {
-  type FullLeaveBalance,
+  fullBalanceView,
+  type FullLeaveBalanceView,
   LeaveAccrualService,
+  leaveDays,
 } from '../leaves/leave-accrual.service';
 import { LeavePolicyService } from '../leaves/config/leave-policy.config';
 import { dayKeyOf } from '../../common/utils/date.utils';
@@ -30,20 +32,6 @@ import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 
-/** كيف وصل الرصيد إلى رقمه */
-export interface LeaveBreakdown {
-  from: string;
-  serviceDays: number;
-  unpaidDays: number;
-  /** سقف السنة (null = تغيّر خلال المدة) */
-  annualLeaveDays: number | null;
-  earnedDays: number;
-  carriedOverDays: number;
-  usedDays: number;
-  settledDays: number;
-  days: number;
-}
-
 /** الرصيد المتاح (بحد الترحيل) في الحقول، ورصيد التسوية الكاملة في `full` */
 export interface SettlementPreview {
   employeeId: string;
@@ -52,6 +40,9 @@ export interface SettlementPreview {
   year: number;
   serviceDays: number;
   availableDays: number;
+  /** الراتب الإجمالي الذي يُقسم على 30 */
+  monthlySalary: number;
+  /** أجر اليوم (مقرّب للعرض؛ المبلغ من الراتب ÷ 30 بلا تقريب) */
   dailyRate: number;
   totalAmountIfFull: number;
   /** بداية الدورة المحسوبة: بداية العقد، أو آخر ذكرى تعيين أو تسوية كاملة */
@@ -69,30 +60,11 @@ export interface SettlementPreview {
   settledDays: number;
   unpaidDays: number;
   /** التسوية الكاملة: كل أيامه منذ بداية الخدمة أو آخر تسوية كاملة، بلا حد ترحيل */
-  full: LeaveBreakdown & {
-    /** الأيام التي تُدفع (تُقرَّب لأعلى) */
-    payDays: number;
-  };
+  full: FullLeaveBalanceView;
   /** أيام فوق حد الترحيل: تُصرف في التسوية الكاملة وحدها */
   heldDays: number;
   carryOverCap: number;
 }
-
-const days3 = (days: Decimal): number => days.toDecimalPlaces(3).toNumber();
-/** ما يُدفع: يوم كامل عن كسره (من نفس الرقم الذي يُعرض) */
-const payableDays = (days: Decimal): number => Math.ceil(days3(days));
-
-const breakdownOf = (full: FullLeaveBalance): LeaveBreakdown => ({
-  from: full.from,
-  serviceDays: full.serviceDays,
-  unpaidDays: full.unpaidDays,
-  annualLeaveDays: full.annualLeaveDays,
-  earnedDays: days3(full.earnedDays),
-  carriedOverDays: days3(full.carriedOverDays),
-  usedDays: full.usedDays,
-  settledDays: full.settledDays,
-  days: days3(full.availableDays),
-});
 
 @Injectable()
 export class SettlementsService {
@@ -150,7 +122,6 @@ export class SettlementsService {
     const { balance, accrualStartDate, accruedUntil, contractEnded, accrual } =
       standing;
     const full = await this.accrualService.fullBalance(contract, standing);
-    const payDays = payableDays(full.availableDays);
 
     const dailyRate = new Decimal(salary.totalSalary).dividedBy(30);
     const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
@@ -160,20 +131,24 @@ export class SettlementsService {
       settlementDate: day,
       year: currentYear,
       serviceDays: accrual.serviceDays,
-      availableDays: days3(accrual.availableDays),
+      availableDays: leaveDays(accrual.availableDays).toNumber(),
+      monthlySalary: roundMoney(salary.totalSalary, decimals),
       dailyRate: roundMoney(dailyRate, decimals),
-      totalAmountIfFull: roundMoney(dailyRate.times(payDays), decimals),
+      totalAmountIfFull: roundMoney(
+        dailyRate.times(full.availableDays),
+        decimals,
+      ),
       accrualFrom: dayKeyOf(accrualStartDate),
       accrualUntil: dayKeyOf(accruedUntil),
       contractEnded,
       annualLeaveDays: balance.totalAllowance,
-      earnedDays: days3(accrual.earnedDays),
+      earnedDays: leaveDays(accrual.earnedDays).toNumber(),
       carriedOverDays: accrual.carriedOverDays.toNumber(),
       usedDays: accrual.consumedAnnualDays,
       settledDays: balance.consumedDays,
       unpaidDays: accrual.unpaidDays,
-      full: { ...breakdownOf(full), payDays },
-      heldDays: days3(full.heldDays),
+      full: fullBalanceView(full),
+      heldDays: full.heldDays.toNumber(),
       carryOverCap: this.leavePolicy.get().maxCarryOverDays,
     };
   }
@@ -222,7 +197,9 @@ export class SettlementsService {
             queryRunner.manager,
           )
         : null;
-      const availableDays = full?.availableDays ?? accrual.availableDays;
+      // ما يُعرض هو ما يُدفع: نفس الأيام بكسورها، بلا تقريب ليوم كامل
+      const availableDays =
+        full?.availableDays ?? leaveDays(accrual.availableDays);
       const dailyRate = new Decimal(salary.totalSalary).dividedBy(30);
 
       let daysToDeduct: Decimal;
@@ -243,15 +220,15 @@ export class SettlementsService {
         }
         if (requested.greaterThan(availableDays)) {
           throw new BadRequestException(
-            `عدد الأيام المطلوب صرفها (${requested.toFixed(2)}) يتجاوز الرصيد المتاح (${availableDays.toFixed(2)} يوم)`,
+            `عدد الأيام المطلوب صرفها (${requested.toString()}) يتجاوز الرصيد المتاح (${availableDays.toString()} يوم)`,
           );
         }
         daysToDeduct = requested;
       }
 
-      const roundedDays = payableDays(daysToDeduct);
+      const paidDays = daysToDeduct.toNumber();
       const decimals = await moneyDecimalsOf(queryRunner.manager, tenantId);
-      const totalAmount = roundMoney(dailyRate.times(roundedDays), decimals);
+      const totalAmount = roundMoney(dailyRate.times(daysToDeduct), decimals);
 
       const paidFrom = full?.from ?? dayKeyOf(accrualStartDate);
       let paidUntil = dayKeyOf(accruedUntil);
@@ -281,7 +258,9 @@ export class SettlementsService {
           });
         }
       } else {
-        balance.consumedDays += roundedDays;
+        balance.consumedDays = daysToDeduct
+          .plus(balance.consumedDays)
+          .toNumber();
       }
 
       await queryRunner.manager.save(LeaveBalance, balance);
@@ -294,14 +273,14 @@ export class SettlementsService {
         paidFrom,
         paidUntil,
         reservedLeaveDays,
-        unusedLeaveDays: roundedDays,
+        unusedLeaveDays: paidDays,
         dailyRate: roundMoney(dailyRate, decimals),
         totalAmount,
         notes:
           dto.notes ??
           (isFull
             ? 'تسوية كاملة بدل الاجازة'
-            : `تسوية جزئية (${roundedDays} يوم)`),
+            : `تسوية جزئية (${paidDays} يوم)`),
         // ✅ الصرف يكون افتراضياً غير مفعل عند الإنشاء
         isDisbursed: false,
         payoutMethod: dto.payoutMethod ?? PayoutMethod.PAYROLL,
@@ -316,13 +295,13 @@ export class SettlementsService {
         employeeId: dto.employeeId,
         tenantId,
         action: LeaveBalanceAction.SETTLEMENT,
-        daysChange: -roundedDays,
+        daysChange: -paidDays,
         balanceAfter: parseFloat(remainingAfter.toFixed(3)),
         referenceId: saved.id,
         cycleYear: settlementYear,
         notes: `تسوية ${
           isFull ? 'كاملة' : 'جزئية'
-        } بتاريخ ${dto.settlementDate} — ${roundedDays} يوم بقيمة ${totalAmount}`,
+        } بتاريخ ${dto.settlementDate} — ${paidDays} يوم بقيمة ${totalAmount}`,
       });
 
       await queryRunner.commitTransaction();
@@ -330,7 +309,7 @@ export class SettlementsService {
         tenantId,
         settlementId: saved.id,
         employeeId: saved.employeeId,
-        days: roundedDays,
+        days: paidDays,
         amount: Number(totalAmount),
       });
       settled = saved;

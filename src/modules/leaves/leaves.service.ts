@@ -21,7 +21,11 @@ import {
 import { CreateLeaveDto } from './dto/create-leave.dto';
 import { SetLeaveBalanceDto } from './dto/set-leave-balance.dto';
 import { ContractsService } from '../contracts/contracts.service';
-import { LeaveAccrualService } from './leave-accrual.service';
+import {
+  fullBalanceView,
+  type FullLeaveBalanceView,
+  LeaveAccrualService,
+} from './leave-accrual.service';
 import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
@@ -62,6 +66,8 @@ export interface EmployeeLeaveSummaryResult {
   contractEnded: boolean;
   /** أيام فوق حد الترحيل: لا تُطلب إجازةً، وتُصرف في التسوية الكاملة */
   heldDays: number;
+  /** الرصيد كله سنةً سنة، ومجموعه (المتاح + ما فوق حد الترحيل) */
+  full: FullLeaveBalanceView;
   requests: EmployeeLeaveRequestSummary[]; // ✅ عدد أيام كل إجازة طلبها
 }
 
@@ -109,7 +115,8 @@ export class LeavesService {
       settledDays: balance.consumedDays,
       accruedUntil: dayKeyOf(accruedUntil),
       contractEnded,
-      heldDays: full.heldDays.toDecimalPlaces(3).toNumber(),
+      heldDays: full.heldDays.toNumber(),
+      full: fullBalanceView(full),
     };
   }
 
@@ -162,6 +169,7 @@ export class LeavesService {
       accruedUntil: accrual.accruedUntil,
       contractEnded: accrual.contractEnded,
       heldDays: accrual.heldDays,
+      full: accrual.full,
       requests,
     };
   }

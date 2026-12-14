@@ -7,7 +7,8 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import type { WageBase } from '../../../common/constants/labor';
+import type { MonthFraction, WageBase } from '../../../common/constants/labor';
+import type { ServiceSpan } from '../utils/eos-calculator';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { User } from '../../users/entities/user.entity';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -34,6 +35,20 @@ export interface EosCalculation {
   /** آخر يوم حُسبت له الخدمة: تاريخ الانتهاء، أو نهاية العقد إن سبقته */
   serviceUntil?: string;
   countedYears: number;
+  /** المدة المصروف عنها تقويمياً (غائبة في السجلات الأقدم) */
+  period?: ServiceSpan;
+  /** شرائحها: السنوات في كل شريحة × ما تعطيه عن السنة = أشهر أجر ومبلغها */
+  lines?: {
+    fromYear: number;
+    toYear: number | null;
+    /** جزء من أجر الشهر عن كل سنة: [1, 2] نصف شهر */
+    perYear: MonthFraction;
+    years: number;
+    months: number;
+    amount: number;
+  }[];
+  /** المستحق قبل أثر السبب (بعد السقف) */
+  gross?: number;
   /** أشهر الأجر المستحقة قبل أثر السبب */
   months: number;
   factor: number;
