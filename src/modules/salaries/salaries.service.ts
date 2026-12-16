@@ -10,6 +10,22 @@ import { PaymentMethodEnum } from '../../common/enums/salary.enums';
 import { assertBankAccount } from '../../common/utils/iban.util';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { assertCohort } from '../hr-settings/insurance.util';
+import { Contract } from '../contracts/entities/contract.entity';
+import { SalaryChangeReason } from './entities/salary-change.entity';
+import {
+  SALARY_AMOUNT_FIELDS,
+  amountsInForce,
+  amountsOf,
+  ensureSalaryHistory,
+  givenAmounts,
+  recordSalaryChange,
+  sameAmounts,
+  totalOf,
+  type SalaryActor,
+} from './salary-history';
+import { assertEffectiveDay } from './salary-history.service';
+import { dayKeyOf } from '../../common/utils/date.utils';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
 
 @Injectable()
 export class SalariesService {
@@ -18,31 +34,14 @@ export class SalariesService {
     private readonly hrSettings: HrSettingsService,
   ) {}
 
-  // نستخدم النوع الصحيح بدلاً من any
-  private calculateTotal(
-    data:
-      | CreateSalaryDto
-      | UpdateSalaryDto
-      | Partial<
-          Pick<
-            Salary,
-            | 'basicSalary'
-            | 'housingAllowance'
-            | 'transportAllowance'
-            | 'otherAllowances'
-          >
-        >,
-  ): number {
-    return (
-      Number(data.basicSalary || 0) +
-      Number(data.housingAllowance || 0) +
-      Number(data.transportAllowance || 0) +
-      Number(data.otherAllowances || 0)
-    );
-  }
-
-  async create(dto: CreateSalaryDto, tenantId: string) {
-    const totalSalary = this.calculateTotal(dto);
+  /** أول راتب للموظف، ويُفتح سجله: يسري من بداية عقده (أو اليوم) */
+  async create(
+    dto: CreateSalaryDto,
+    tenantId: string,
+    actor: SalaryActor | null = null,
+  ) {
+    const { effectiveDate, ...fields } = dto;
+    const totalSalary = totalOf(amountsOf(fields));
     // ✅ الآيبان يُحفظ فقط عند الدفع البنكي (منظّف من المسافات)
     const country = await this.hrSettings.countryOf(tenantId);
     assertCohort(country, dto.insuranceCohort);
@@ -50,8 +49,28 @@ export class SalariesService {
       dto.paymentMethod === PaymentMethodEnum.BANK
         ? assertBankAccount(dto.iban, country)
         : null;
-    const salary = this.repo.create({ ...dto, iban, tenantId, totalSalary });
-    return await this.repo.save(salary);
+    return this.repo.manager.transaction(async (manager) => {
+      const salary = await manager.save(
+        manager.create(Salary, { ...fields, iban, tenantId, totalSalary }),
+      );
+      const { today } = await tenantCalendarOf(manager, tenantId);
+      const contract = await manager.findOne(Contract, {
+        select: { startDate: true },
+        where: { employeeId: salary.employeeId, tenantId },
+        order: { startDate: 'ASC' },
+      });
+      const from =
+        effectiveDate ?? (contract ? dayKeyOf(contract.startDate) : today);
+      assertEffectiveDay(from, today);
+      await recordSalaryChange(manager, {
+        salary,
+        effectiveFrom: from,
+        amounts: amountsOf(salary),
+        reason: SalaryChangeReason.INITIAL,
+        actor,
+      });
+      return salary;
+    });
   }
 
   // ✅ تحديث findAll لجلب بيانات الموظف
@@ -72,14 +91,62 @@ export class SalariesService {
     return salary;
   }
 
-  async update(id: string, dto: UpdateSalaryDto, tenantId: string) {
-    const salary = await this.repo.findOne({ where: { id, tenantId } });
-    if (!salary) throw new NotFoundException('الراتب غير موجود');
-
+  /**
+   * تعديل الراتب. المبالغ لا تُكتب على الصف مباشرة: تُسجَّل في سجل الراتب بتاريخ
+   * سريانها (الافتراضي اليوم) وسببها، ثم يُطابَق الصف مع ما يسري اليوم — فتغيير
+   * يبدأ بعد اليوم يُجدول ولا يمس المسير حتى يومه.
+   */
+  async update(
+    id: string,
+    dto: UpdateSalaryDto,
+    tenantId: string,
+    actor: SalaryActor | null = null,
+  ) {
+    const { effectiveDate, changeReason, changeNote, ...fields } = dto;
     const country = await this.hrSettings.countryOf(tenantId);
     assertCohort(country, dto.insuranceCohort);
-    Object.assign(salary, dto);
-    salary.totalSalary = this.calculateTotal(salary);
+    return this.repo.manager.transaction(async (manager) => {
+      const salary = await manager.findOne(Salary, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!salary) throw new NotFoundException('الراتب غير موجود');
+      const given = givenAmounts(fields);
+      const rest = { ...fields };
+      for (const field of SALARY_AMOUNT_FIELDS) delete rest[field];
+      this.applyDetails(salary, rest, dto, country);
+      await manager.save(Salary, salary);
+
+      if (Object.keys(given).length) {
+        const { today } = await tenantCalendarOf(manager, tenantId);
+        const day = effectiveDate ?? today;
+        assertEffectiveDay(day, today);
+        await ensureSalaryHistory(manager, salary);
+        const base = await amountsInForce(manager, salary, day);
+        const amounts = amountsOf({ ...base, ...given });
+        if (!sameAmounts(amounts, base)) {
+          await recordSalaryChange(manager, {
+            salary,
+            effectiveFrom: day,
+            amounts,
+            reason: changeReason ?? SalaryChangeReason.OTHER,
+            note: changeNote,
+            actor,
+          });
+        }
+      }
+      return manager.findOneByOrFail(Salary, { id, tenantId });
+    });
+  }
+
+  /** ما سوى المبالغ: التأمينات والضريبة وطريقة الدفع والحساب البنكي */
+  private applyDetails(
+    salary: Salary,
+    rest: Omit<UpdateSalaryDto, (typeof SALARY_AMOUNT_FIELDS)[number]>,
+    dto: UpdateSalaryDto,
+    country: string,
+  ): void {
+    Object.assign(salary, rest);
 
     // ✅ مواءمة طريقة الدفع والآيبان بعد الدمج
     // (فحص الـ DTO لا يكفي في التحديث الجزئي: قد يصل iban بدون paymentMethod)
@@ -91,8 +158,6 @@ export class SalariesService {
     } else {
       salary.iban = null;
     }
-
-    return await this.repo.save(salary);
   }
 
   async findByEmployeeIds(ids: string[]) {

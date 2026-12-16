@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { addMonths } from 'date-fns';
@@ -23,6 +24,17 @@ import { DomainEvents } from '../../common/events/domain-events';
 import { FilesService } from '../files/files.service';
 import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
 import { dayKeyOf } from '../../common/utils/date.utils';
+import { PERMS } from '../../common/constants/permissions';
+import { Salary } from '../salaries/entities/salary.entity';
+import { SalaryChangeReason } from '../salaries/entities/salary-change.entity';
+import {
+  amountsInForce,
+  amountsOf,
+  dayAfter,
+  ensureSalaryHistory,
+  givenAmounts,
+  recordSalaryChange,
+} from '../salaries/salary-history';
 
 /** العقد كما تعرضه الصفحات: الموظف ومرفقاته (تصل بروابط موقَّعة) */
 const CONTRACT_RELATIONS = ['employee', 'attachments'];
@@ -143,6 +155,15 @@ export class ContractsService {
   ): Promise<Contract> {
     const { tenantId } = user;
     await this.findOne(id, tenantId); // الفروع و404
+    const canManageSalary =
+      user.isSystemAdmin ||
+      user.isSuperAdmin ||
+      (user.permissions ?? []).includes(PERMS.SALARY_MANAGE.name);
+    if (dto.salary && !canManageSalary) {
+      throw new ForbiddenException(
+        'تغيير الراتب مع التجديد يحتاج صلاحية إدارة الرواتب — جدّد بلا راتب جديد أو اطلبها',
+      );
+    }
     const renewal = await this.repo.manager.transaction(async (manager) => {
       // قفل العقد: تجديدان معاً لا يمدّانه مرتين من نفس النقطة
       const contract = await manager.findOne(Contract, {
@@ -172,6 +193,9 @@ export class ContractsService {
           WHERE u.id = $1`,
         [user.id],
       );
+      if (dto.salary) {
+        await this.renewSalary(manager, contract, previousEnd, dto, user.id);
+      }
       return manager.save(
         manager.create(ContractRenewal, {
           tenantId,
@@ -197,6 +221,36 @@ export class ContractsService {
       endDate: renewal.newEndDate,
     });
     return this.findOne(id, tenantId);
+  }
+
+  /** راتب المدة الجديدة: يسري من اليوم التالي لنهاية العقد السابقة */
+  private async renewSalary(
+    manager: EntityManager,
+    contract: Contract,
+    previousEnd: string,
+    dto: RenewContractDto,
+    userId: string,
+  ): Promise<void> {
+    const salary = await manager.findOne(Salary, {
+      where: { employeeId: contract.employeeId, tenantId: contract.tenantId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!salary) {
+      throw new BadRequestException(
+        'لا يوجد راتب مسجّل للموظف — حدّد راتبه أولاً ثم جدّد بالراتب الجديد',
+      );
+    }
+    const from = dayAfter(previousEnd);
+    await ensureSalaryHistory(manager, salary);
+    const base = await amountsInForce(manager, salary, from);
+    await recordSalaryChange(manager, {
+      salary,
+      effectiveFrom: from,
+      amounts: amountsOf({ ...base, ...givenAmounts(dto.salary ?? {}) }),
+      reason: SalaryChangeReason.RENEWAL,
+      note: dto.notes,
+      actor: { id: userId },
+    });
   }
 
   async update(

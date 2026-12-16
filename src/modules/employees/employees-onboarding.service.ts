@@ -15,6 +15,10 @@ import { Role } from '../roles/entities/role.entity';
 import { Permission } from '../permissions/entities/permission.entity';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Salary } from '../salaries/entities/salary.entity';
+import { SalaryChangeReason } from '../salaries/entities/salary-change.entity';
+import { amountsOf, recordSalaryChange } from '../salaries/salary-history';
+import { dayKeyOf } from '../../common/utils/date.utils';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { OnboardEmployeeDto } from './dto/onboard-employee.dto';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { UserStatus } from '../../common/enums/user.enums';
@@ -290,6 +294,16 @@ export class EmployeesOnboardingService {
             tenantId,
           });
           result.salary = await manager.save(Salary, newSalary);
+          // أول سطر في سجل راتبه: يسري من بداية عقده (أو اليوم بلا عقد)
+          await recordSalaryChange(manager, {
+            salary: result.salary,
+            effectiveFrom: result.contract
+              ? dayKeyOf(result.contract.startDate)
+              : (await tenantCalendarOf(manager, tenantId)).today,
+            amounts: amountsOf(result.salary),
+            reason: SalaryChangeReason.INITIAL,
+            actor: { id: currentUser.id },
+          });
         }
 
         return result;

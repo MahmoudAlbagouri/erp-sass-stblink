@@ -16,6 +16,16 @@ export enum SettlementType {
   PARTIAL = 'PARTIAL',
 }
 
+/** أيام فترة راتب واحدة في تسوية، بمبلغها */
+export interface SettlementPayPeriod {
+  /** أول يوم اكتُسبت فيه أيام هذه الفترة، وآخر يوم */
+  from: string;
+  to: string;
+  monthlySalary: number;
+  days: number;
+  amount: number;
+}
+
 @Entity('settlements')
 export class Settlement {
   @PrimaryGeneratedColumn('uuid')
@@ -54,13 +64,20 @@ export class Settlement {
   })
   unusedLeaveDays!: number;
 
-  /** أجر اليوم الواحد = totalSalary / 30 */
+  /** متوسط أجر اليوم المدفوع (المبلغ ÷ الأيام): أيام بأكثر من راتب تختلف أجورها */
   @Column({ name: 'daily_rate', type: 'decimal', precision: 13, scale: 3 })
   dailyRate!: number;
 
-  /** المبلغ = الراتب الإجمالي ÷ 30 × unusedLeaveDays */
+  /** المبلغ: كل يوم براتب الفترة التي اكتُسب فيها (سجل الراتب) */
   @Column({ name: 'total_amount', type: 'decimal', precision: 13, scale: 3 })
   totalAmount!: number;
+
+  /**
+   * كيف سُعِّر وقتها: أيام كل فترة راتب ومبلغها، منسوخة على التسوية فلا يغيّرها
+   * تعديل السجل بعدها. فارغ في التسويات قبل 16 ديسمبر 2026 (بآخر راتب).
+   */
+  @Column({ name: 'pay_periods', type: 'jsonb', nullable: true })
+  payPeriods?: SettlementPayPeriod[] | null;
 
   /** تاريخ إتمام التسوية */
   @Column({ name: 'settlement_date', type: 'date' })

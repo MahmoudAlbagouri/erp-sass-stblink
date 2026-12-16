@@ -5,7 +5,10 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { RenewalSalaryDto } from '../../salaries/dto/salary-change.dto';
 
 /** تجديد عقد: يمتد من تاريخ انتهائه الحالي بهذه المدة (بلا فجوة) */
 export class RenewContractDto {
@@ -20,4 +23,14 @@ export class RenewContractDto {
   @IsString()
   @MaxLength(500)
   notes?: string;
+
+  /**
+   * راتب جديد مع التجديد (اختياري، يحتاج صلاحية إدارة الرواتب): يسري من أول يوم
+   * في المدة الجديدة ويُسجَّل في سجل الراتب بسبب «تجديد العقد». إن كان بعد اليوم
+   * يُجدول ويُطبَّق في يومه.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RenewalSalaryDto)
+  salary?: RenewalSalaryDto;
 }

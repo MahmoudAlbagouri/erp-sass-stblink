@@ -5,6 +5,7 @@ import {
   Post,
   Body,
   Patch,
+  Delete,
   Param,
   UseGuards,
   Res,
@@ -15,6 +16,13 @@ import type { Response } from 'express';
 import { SalariesService } from './salaries.service';
 import { CreateSalaryDto } from './dto/create-salary.dto';
 import { UpdateSalaryDto } from './dto/update-salary.dto';
+import {
+  CreateSalaryChangeDto,
+  UpdateSalaryChangeDto,
+} from './dto/salary-change.dto';
+import { SalaryHistoryService } from './salary-history.service';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { CurrentUserData } from '../../common/types/auth.types';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
@@ -41,6 +49,7 @@ import { FEATURES } from '../../common/constants/features'; // ✅ استيرا�
 export class SalariesController {
   constructor(
     private readonly salariesService: SalariesService,
+    private readonly history: SalaryHistoryService,
     private readonly reportService: ReportService,
   ) {}
 
@@ -49,8 +58,59 @@ export class SalariesController {
   @Permissions(PERMS.SALARY_MANAGE)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE) // ✅ الراتب جزء من موديول الموظفين الأساسي
   @UseGuards(PermissionsGuard)
-  create(@Body() dto: CreateSalaryDto, @CurrentTenantId() tenantId: string) {
-    return this.salariesService.create(dto, tenantId);
+  create(
+    @Body() dto: CreateSalaryDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.salariesService.create(dto, tenantId, { id: user.id });
+  }
+
+  /** سجل راتب الموظف: كل فترة بتاريخ سريانها وسببها، ومن سجّلها */
+  @Get(':id/changes')
+  @Permissions(PERMS.SALARY_VIEW)
+  @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
+  @UseGuards(PermissionsGuard)
+  changes(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
+    return this.history.list(id, tenantId);
+  }
+
+  /** إضافة فترة للسجل: راتب سابق، أو تغيير قادم يُطبَّق في يومه */
+  @Post(':id/changes')
+  @Permissions(PERMS.SALARY_MANAGE)
+  @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
+  @UseGuards(PermissionsGuard)
+  addChange(
+    @Param('id') id: string,
+    @Body() dto: CreateSalaryChangeDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.history.add(id, dto, user.tenantId, { id: user.id });
+  }
+
+  /** تعديل فترة في سجل الراتب (تاريخها، مبالغها، سببها) */
+  @Patch('changes/:changeId')
+  @Permissions(PERMS.SALARY_MANAGE)
+  @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
+  @UseGuards(PermissionsGuard)
+  updateChange(
+    @Param('changeId') changeId: string,
+    @Body() dto: UpdateSalaryChangeDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.history.update(changeId, dto, user.tenantId, { id: user.id });
+  }
+
+  /** حذف فترة من سجل الراتب (لا يُحذف آخر راتب سارٍ وحده) */
+  @Delete('changes/:changeId')
+  @Permissions(PERMS.SALARY_MANAGE)
+  @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
+  @UseGuards(PermissionsGuard)
+  removeChange(
+    @Param('changeId') changeId: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.history.remove(changeId, tenantId);
   }
 
   // ✅ مسار التصدير الجماعي
@@ -168,7 +228,8 @@ export class SalariesController {
     @Param('id') id: string,
     @Body() dto: UpdateSalaryDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.salariesService.update(id, dto, tenantId);
+    return this.salariesService.update(id, dto, tenantId, { id: user.id });
   }
 }

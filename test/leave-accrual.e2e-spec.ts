@@ -488,10 +488,11 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     expect(before.full.days).toBeCloseTo(earned(800) - 15 - 6, 2);
 
     await settle(worker.id).expect(201);
-    // إجازته القادمة دُفع الباقي بعد خصمها: محجوزة له لا دَين عليه
+    // إجازته القادمة دُفع الباقي بعد خصمها: تخرج من المحجوز لها (أقدم الأيام)
+    // فلا دَين عليه ولا يبقى محجوز
     expect((await standing(worker.id)).full).toMatchObject({
-      reservedDays: 5,
-      usedDays: 5,
+      reservedDays: 0,
+      usedDays: 0,
       settledDays: 0,
       days: 0,
     });
@@ -549,10 +550,11 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     const { full } = data<{ full: FullBalance }>(
       await api().get(`/leaves/summary/${worker.id}`).set(admin()).expect(200),
     );
+    // الإجازة والصرف يخرجان من أقدم الأيام: كلها من السنة الأولى
     expect(full.years).toMatchObject([
-      { year: 1, from: start, usedDays: 10, settledDays: 0, unpaidDays: 0 },
-      { year: 2, from: second, usedDays: 4, settledDays: 0, unpaidDays: 0 },
-      { year: 3, from: third, usedDays: 0, settledDays: 2.5, unpaidDays: 10 },
+      { year: 1, from: start, usedDays: 14, settledDays: 2.5, unpaidDays: 0 },
+      { year: 2, from: second, usedDays: 0, settledDays: 0, unpaidDays: 0 },
+      { year: 3, from: third, usedDays: 0, settledDays: 0, unpaidDays: 10 },
     ]);
     expect(full.years[0].to).toBe(
       dayKeyOf(new Date(new Date(`${second}T12:00:00`).getTime() - DAY_MS)),
@@ -583,7 +585,9 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     const now = await standing(worker.id);
     const current = earned(daysBetween(plusMonths(start, 12), dayKey()));
     expect(now.availableDays).toBeCloseTo(current, 2);
-    expect(now.full.years[0].remainingDays).toBeCloseTo(earned(365) - 35, 1);
+    // السنة الأولى نفدت، والزيادة أُخذت من التالية ثم أُعفي منها (فرق الدورة)
+    expect(now.full.years[0].remainingDays).toBe(0);
+    expect(now.full.years[1].usedDays).toBeCloseTo(35 - earned(365), 1);
     expect(now.full.adjustmentDays).toBeCloseTo(5, 1);
     expect(now.full.days).toBeCloseTo(current, 2);
     expect(now.heldDays).toBe(0);

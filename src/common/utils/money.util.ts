@@ -17,6 +17,32 @@ export function roundMoney(value: Decimal.Value, decimals: number): number {
  * عدد خانات عملة الشركة. يُقرأ عند بداية كل عملية تحسب مبالغ (فاتورة، مسير
  * رواتب…) ثم يُمرَّر لدوال الحساب: الشركات المختلفة تُقرَّب مبالغها بشكل مختلف.
  */
+/**
+ * أجزاء مبلغ مقرّبة مجموعها = المجموع مقرّباً: فرق التقريب على آخر جزء غير صفري
+ * (حتى لا يختلف تفصيل المبلغ عنه بقرش).
+ */
+export function roundMoneyParts(
+  parts: Decimal.Value[],
+  decimals: number,
+): number[] {
+  const total = roundMoney(
+    parts.reduce<Decimal>((sum, part) => sum.plus(part), new Decimal(0)),
+    decimals,
+  );
+  const rounded = parts.map((part) => roundMoney(part, decimals));
+  const last = parts.findLastIndex((part) => !new Decimal(part).isZero());
+  if (last >= 0) {
+    rounded[last] = roundMoney(
+      rounded.reduce(
+        (left, part, i) => (i === last ? left : left.minus(part)),
+        new Decimal(total),
+      ),
+      decimals,
+    );
+  }
+  return rounded;
+}
+
 export async function moneyDecimalsOf(
   manager: EntityManager,
   tenantId: string,

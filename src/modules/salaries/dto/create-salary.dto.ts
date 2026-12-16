@@ -2,6 +2,7 @@
 import {
   IsBoolean,
   IsIn,
+  Matches,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -57,6 +58,11 @@ export class CreateSalaryDto {
   @IsNumber() @Min(0) @IsOptional() housingAllowance?: number;
   @IsNumber() @Min(0) @IsOptional() transportAllowance?: number;
   @IsNumber() @Min(0) @IsOptional() otherAllowances?: number;
+
+  /** من متى يسري أول راتب (الافتراضي بداية عقده، أو اليوم) */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'تاريخ السريان بصيغة YYYY-MM-DD' })
+  effectiveDate?: string;
 
   /** خاضع للتأمينات الاجتماعية (غيابه = كما هو؛ الافتراضي نعم) */
   @IsOptional()

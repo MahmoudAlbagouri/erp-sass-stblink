@@ -7,8 +7,16 @@ import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import { restrictToScopedBranches } from '../branches/branch-scope';
 import Decimal from 'decimal.js';
-import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
-import { Settlement, SettlementType } from './entities/settlement.entity';
+import {
+  moneyDecimalsOf,
+  roundMoney,
+  roundMoneyParts,
+} from '../../common/utils/money.util';
+import {
+  Settlement,
+  SettlementType,
+  type SettlementPayPeriod,
+} from './entities/settlement.entity';
 import { ConfirmSettlementDto } from './dto/confirm-settlement.dto';
 import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
 import {
@@ -19,9 +27,12 @@ import { SalariesService } from '../salaries/salaries.service';
 import { ContractsService } from '../contracts/contracts.service';
 import {
   fullBalanceView,
+  type FullLeaveBalance,
   type FullLeaveBalanceView,
   LeaveAccrualService,
   leaveDays,
+  leaveValueByYear,
+  priceLeaveDays,
 } from '../leaves/leave-accrual.service';
 import { LeavePolicyService } from '../leaves/config/leave-policy.config';
 import { dayKeyOf } from '../../common/utils/date.utils';
@@ -40,11 +51,17 @@ export interface SettlementPreview {
   year: number;
   serviceDays: number;
   availableDays: number;
-  /** الراتب الإجمالي الذي يُقسم على 30 */
+  /** الراتب الإجمالي الحالي (آخر راتب) */
   monthlySalary: number;
-  /** أجر اليوم (مقرّب للعرض؛ المبلغ من الراتب ÷ 30 بلا تقريب) */
+  /** أجر اليوم بالراتب الحالي (للعرض) */
   dailyRate: number;
+  /** مبلغ التسوية الكاملة: كل يوم براتب الفترة التي اكتُسب فيها */
   totalAmountIfFull: number;
+  /**
+   * الرصيد الباقي فترةً فترة من الأقدم، بأيامها ومبلغها. الجزئية تصرف من أوله
+   * (الأقدم يخرج أولاً)، والكاملة تصرفه كله.
+   */
+  payPeriods: SettlementPayPeriod[];
   /** بداية الدورة المحسوبة: بداية العقد، أو آخر ذكرى تعيين أو تسوية كاملة */
   accrualFrom: string;
   /** آخر يوم حُسب: يوم التسوية، أو نهاية العقد إن انتهى قبلها */
@@ -60,7 +77,12 @@ export interface SettlementPreview {
   settledDays: number;
   unpaidDays: number;
   /** التسوية الكاملة: كل أيامه منذ بداية الخدمة أو آخر تسوية كاملة، بلا حد ترحيل */
-  full: FullLeaveBalanceView;
+  full: FullLeaveBalanceView & {
+    /** قيمة الباقي من كل سنة (بنفس ترتيب `years`) */
+    yearValues: number[];
+    reservedValue: number;
+    adjustmentValue: number;
+  };
   /** أيام فوق حد الترحيل: تُصرف في التسوية الكاملة وحدها */
   heldDays: number;
   carryOverCap: number;
@@ -78,6 +100,63 @@ export class SettlementsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly events: DomainEvents,
   ) {}
+
+  /** أقدم `days` من الرصيد مسعّرة فترةً فترة (مقرّبة، ومجموعها هو المبلغ) */
+  private payPeriodsOf(
+    full: FullLeaveBalance,
+    days: Decimal.Value,
+    decimals: number,
+  ): { periods: SettlementPayPeriod[]; amount: number } {
+    const priced = priceLeaveDays(full.pieces, days);
+    const amounts = roundMoneyParts(
+      priced.map((period) => period.amount),
+      decimals,
+    );
+    const periods = priced.map((period, i) => ({
+      from: period.from,
+      to: period.to,
+      monthlySalary: roundMoney(period.monthly, decimals),
+      days: leaveDays(period.days).toNumber(),
+      amount: amounts[i],
+    }));
+    return {
+      periods,
+      amount: roundMoney(
+        amounts.reduce((sum, amount) => sum.plus(amount), new Decimal(0)),
+        decimals,
+      ),
+    };
+  }
+
+  /** قيمة الباقي من كل سنة ومن المحجوز وفرق الدورة، مقرّبة ومجموعها المبلغ */
+  private valuesOf(full: FullLeaveBalance, decimals: number) {
+    const byYear = leaveValueByYear(full.pieces);
+    const extra = (
+      pick: (piece: FullLeaveBalance['pieces'][number]) => boolean,
+    ) =>
+      full.pieces
+        .filter((piece) => piece.year === null && pick(piece))
+        .reduce(
+          (sum, piece) =>
+            sum.plus(piece.remaining.times(piece.monthly).dividedBy(30)),
+          new Decimal(0),
+        );
+    const reserved = extra((piece) => piece.to < full.from);
+    const adjustment = extra((piece) => piece.to >= full.from);
+    const rounded = roundMoneyParts(
+      [
+        reserved,
+        ...full.years.map((year) => byYear.get(year.year) ?? 0),
+        adjustment,
+      ],
+      decimals,
+    );
+    return {
+      reservedValue: rounded[0],
+      yearValues: rounded.slice(1, -1),
+      adjustmentValue: rounded[rounded.length - 1],
+    };
+  }
 
   /**
    * يوم التسوية: المختار أو اليوم بتقويم الشركة، ولا يكون في المستقبل — الرصيد
@@ -125,6 +204,7 @@ export class SettlementsService {
 
     const dailyRate = new Decimal(salary.totalSalary).dividedBy(30);
     const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
+    const pay = this.payPeriodsOf(full, full.availableDays, decimals);
 
     return {
       employeeId,
@@ -134,10 +214,8 @@ export class SettlementsService {
       availableDays: leaveDays(accrual.availableDays).toNumber(),
       monthlySalary: roundMoney(salary.totalSalary, decimals),
       dailyRate: roundMoney(dailyRate, decimals),
-      totalAmountIfFull: roundMoney(
-        dailyRate.times(full.availableDays),
-        decimals,
-      ),
+      totalAmountIfFull: pay.amount,
+      payPeriods: pay.periods,
       accrualFrom: dayKeyOf(accrualStartDate),
       accrualUntil: dayKeyOf(accruedUntil),
       contractEnded,
@@ -147,7 +225,7 @@ export class SettlementsService {
       usedDays: accrual.consumedAnnualDays,
       settledDays: balance.consumedDays,
       unpaidDays: accrual.unpaidDays,
-      full: fullBalanceView(full),
+      full: { ...fullBalanceView(full), ...this.valuesOf(full, decimals) },
       heldDays: full.heldDays.toNumber(),
       carryOverCap: this.leavePolicy.get().maxCarryOverDays,
     };
@@ -190,17 +268,16 @@ export class SettlementsService {
       );
       const { balance, accrualStartDate, accruedUntil, accrual } = standing;
       const isFull = dto.settlementType === SettlementType.FULL;
-      const full = isFull
-        ? await this.accrualService.fullBalance(
-            contract,
-            standing,
-            queryRunner.manager,
-          )
-        : null;
+      // الرصيد كاملاً بقطعه: منه تُسعَّر الكاملة والجزئية (الأقدم يخرج أولاً)
+      const full = await this.accrualService.fullBalance(
+        contract,
+        standing,
+        queryRunner.manager,
+      );
       // ما يُعرض هو ما يُدفع: نفس الأيام بكسورها، بلا تقريب ليوم كامل
-      const availableDays =
-        full?.availableDays ?? leaveDays(accrual.availableDays);
-      const dailyRate = new Decimal(salary.totalSalary).dividedBy(30);
+      const availableDays = isFull
+        ? full.availableDays
+        : leaveDays(accrual.availableDays);
 
       let daysToDeduct: Decimal;
       if (isFull) {
@@ -228,9 +305,11 @@ export class SettlementsService {
 
       const paidDays = daysToDeduct.toNumber();
       const decimals = await moneyDecimalsOf(queryRunner.manager, tenantId);
-      const totalAmount = roundMoney(dailyRate.times(daysToDeduct), decimals);
+      // كل يوم براتب الفترة التي اكتُسب فيها (سجل الراتب)
+      const pay = this.payPeriodsOf(full, daysToDeduct, decimals);
+      const totalAmount = pay.amount;
 
-      const paidFrom = full?.from ?? dayKeyOf(accrualStartDate);
+      const paidFrom = isFull ? full.from : dayKeyOf(accrualStartDate);
       let paidUntil = dayKeyOf(accruedUntil);
       let reservedLeaveDays = 0;
       if (isFull) {
@@ -274,8 +353,12 @@ export class SettlementsService {
         paidUntil,
         reservedLeaveDays,
         unusedLeaveDays: paidDays,
-        dailyRate: roundMoney(dailyRate, decimals),
+        dailyRate: roundMoney(
+          new Decimal(totalAmount).dividedBy(daysToDeduct),
+          Math.max(decimals, 3),
+        ),
         totalAmount,
+        payPeriods: pay.periods,
         notes:
           dto.notes ??
           (isFull
