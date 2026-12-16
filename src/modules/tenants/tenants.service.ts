@@ -20,6 +20,45 @@ import {
 import { normalizePhone } from '../../common/utils/phone.util';
 import type { TenantLocale } from '../../common/types/auth.types';
 import type { TenantBranding } from './tenant-logo';
+import { SubscriptionStatus } from '../../common/enums/subscription.enums';
+
+/**
+ * حالة الشركة كما تظهر لمالك المنصة: حالة آخر اشتراك، و`none` لشركة بلا اشتراك.
+ */
+export type TenantListStatus = SubscriptionStatus | 'none';
+
+interface TenantSubscriptionSummary {
+  /** الحالة الفعلية لآخر اشتراك (التجريبي/النشط الذي فات تاريخه = منتهٍ) */
+  status: TenantListStatus;
+  /** اسم خطة آخر اشتراك */
+  planName: string | null;
+  /** تاريخ انتهاء آخر اشتراك (فارغ = بلا نهاية) */
+  subscriptionEndsAt: Date | null;
+}
+
+export type TenantListItem = Tenant & TenantSubscriptionSummary;
+
+interface LatestSubscription {
+  status: SubscriptionStatus;
+  endDate: Date | null;
+  planName: string | null;
+}
+
+/**
+ * الانتهاء في الاشتراكات "كسول": الحالة في القاعدة تبقى تجريبي/نشط حتى يُفحص
+ * الحساب. القائمة تعرض الحقيقة دون أن تكتب في القاعدة.
+ */
+function effectiveStatus(
+  status: SubscriptionStatus,
+  endDate: Date | null,
+  now: Date,
+): SubscriptionStatus {
+  const running =
+    status === SubscriptionStatus.ACTIVE || status === SubscriptionStatus.TRIAL;
+  return running && endDate && endDate < now
+    ? SubscriptionStatus.EXPIRED
+    : status;
+}
 
 @Injectable()
 export class TenantsService {
@@ -65,8 +104,56 @@ export class TenantsService {
     return savedTenant;
   }
 
-  async findAll(): Promise<Tenant[]> {
-    return this.tenantRepository.find({ order: { created_at: 'DESC' } });
+  /**
+   * قائمة الشركات لمالك المنصة، ومع كل شركة حالة آخر اشتراك لها
+   * (استعلام واحد للكل لا استعلام لكل شركة).
+   */
+  async findAll(): Promise<TenantListItem[]> {
+    const tenants = await this.tenantRepository.find({
+      order: { created_at: 'DESC' },
+    });
+    return this.withSubscriptions(tenants);
+  }
+
+  /** شركة واحدة بنفس شكل صف القائمة (بعد إنشائها من لوحة مالك المنصة) */
+  async findListItem(id: string): Promise<TenantListItem> {
+    const [item] = await this.withSubscriptions([await this.findOne(id)], id);
+    return item;
+  }
+
+  private async withSubscriptions(
+    tenants: Tenant[],
+    onlyTenantId?: string,
+  ): Promise<TenantListItem[]> {
+    const latest = await this.latestSubscriptions(onlyTenantId);
+    const now = new Date();
+    return tenants.map((tenant) => {
+      const sub = latest.get(tenant.id);
+      return Object.assign(tenant, {
+        status: sub ? effectiveStatus(sub.status, sub.endDate, now) : 'none',
+        planName: sub?.planName ?? null,
+        subscriptionEndsAt: sub?.endDate ?? null,
+      } satisfies TenantSubscriptionSummary);
+    });
+  }
+
+  /** آخر اشتراك لكل شركة (الأحدث إنشاءً، وهو نفس ما يعتمد عليه الدخول) */
+  private async latestSubscriptions(
+    onlyTenantId?: string,
+  ): Promise<Map<string, LatestSubscription>> {
+    const rows = await this.entityManager.query<
+      (LatestSubscription & { tenantId: string })[]
+    >(
+      `SELECT DISTINCT ON (s."tenantId")
+              s."tenantId" AS "tenantId", s.status, s."endDate" AS "endDate",
+              COALESCE(NULLIF(p."nameAr", ''), p.name) AS "planName"
+         FROM subscriptions s
+         LEFT JOIN plans p ON p.id = s."planId"
+        WHERE $1::uuid IS NULL OR s."tenantId" = $1::uuid
+        ORDER BY s."tenantId", s.created_at DESC`,
+      [onlyTenantId ?? null],
+    );
+    return new Map(rows.map((row) => [row.tenantId, row]));
   }
 
   async findOne(id: string): Promise<Tenant> {

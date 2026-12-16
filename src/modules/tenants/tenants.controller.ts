@@ -65,11 +65,13 @@ export class TenantsController {
   /** إضافة شركة (لمالك النظام) */
   @Post()
   @SystemAdmin()
-  create(@Body() createTenantDto: CreateTenantDto) {
-    return this.tenantsService.create(createTenantDto);
+  async create(@Body() createTenantDto: CreateTenantDto) {
+    const tenant = await this.tenantsService.create(createTenantDto);
+    // بنفس شكل صف القائمة (مع حالة الاشتراك) ليظهر الكارت صحيحاً فوراً
+    return this.tenantsService.findListItem(tenant.id);
   }
 
-  /** قائمة الشركات (لمالك النظام) */
+  /** قائمة الشركات (لمالك النظام) مع حالة آخر اشتراك */
   @Get()
   @SystemAdmin()
   findAll() {
