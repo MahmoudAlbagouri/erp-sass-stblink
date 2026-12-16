@@ -57,3 +57,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Dynamic uploads
 uploads/
+# أرشيف تصفير الشركات (tenant-reset.service)
+backups/

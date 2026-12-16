@@ -102,6 +102,7 @@ export const NOTIFICATION_TYPES = {
   // الاشتراك والمنصة
   subscription: type('الاشتراك', 'subscription', 'crown', false),
   tenant_registered: type('شركة جديدة', 'system', 'building-2'),
+  tenant_reset: type('تصفير حساب شركة', 'system', 'rotate-ccw'),
   general: type('عام', 'system', 'info'),
 } satisfies Record<string, NotificationTypeDef>;
 

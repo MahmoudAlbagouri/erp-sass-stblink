@@ -8,6 +8,8 @@ import {
   Param,
   Delete,
   ForbiddenException,
+  HttpCode,
+  ParseUUIDPipe,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -16,6 +18,8 @@ import { TenantsService } from './tenants.service';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { SetTenantLogoDto } from './dto/set-tenant-logo.dto';
+import { ResetTenantDto } from './dto/reset-tenant.dto';
+import { TenantResetService } from './tenant-reset.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { SystemAdminGuard } from '../../common/guards/system-admin.guard';
 import { SystemAdmin } from '../../common/decorators/system-admin.decorator';
@@ -32,7 +36,10 @@ import {
 @Controller('tenants')
 @UseGuards(JwtAuthGuard, SystemAdminGuard)
 export class TenantsController {
-  constructor(private readonly tenantsService: TenantsService) {}
+  constructor(
+    private readonly tenantsService: TenantsService,
+    private readonly tenantReset: TenantResetService,
+  ) {}
 
   /** شركة المستخدم (مالك النظام بلا شركة: في وضع الدعم يحملها توكنه) */
   private ownTenant(user: CurrentUserData): string {
@@ -117,6 +124,32 @@ export class TenantsController {
       );
     }
     return this.tenantsService.update(id, updateTenantDto);
+  }
+
+  /**
+   * معاينة تصفير حساب شركة (لمالك النظام): ما سيُحذف وما يبقى (الشركة، الاشتراك،
+   * مديرها الأول)، بلا أي أثر.
+   */
+  @Get(':id/reset-preview')
+  @SystemAdmin()
+  resetPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenantReset.preview(id);
+  }
+
+  /**
+   * تصفير حساب شركة بطلب صاحبها (لمالك النظام): تعود كأنها سجّلت الآن وتبدأ
+   * أرقامها من أولها. يتطلب اسم الشركة بالضبط وكلمة مرور مالك النظام، ويُؤرشف
+   * المحذوف 30 يوماً على السيرفر.
+   */
+  @Post(':id/reset')
+  @SystemAdmin()
+  @HttpCode(200)
+  reset(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResetTenantDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.tenantReset.reset(id, dto.confirmName, dto.password, user);
   }
 
   /** حذف شركة (لمالك النظام) */

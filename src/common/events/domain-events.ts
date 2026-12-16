@@ -217,6 +217,15 @@ export interface DomainEventMap {
     adminEmail: string;
     country?: string | null;
   };
+  /** صُفّر حساب شركة (مالك المنصة): بقي صفها واشتراكها ومالكها فقط */
+  'tenant.reset': {
+    tenantId: string;
+    companyName: string;
+    actorName: string;
+    ownerEmail: string;
+    totalRows: number;
+    archive: string;
+  };
   'subscription.updated': TenantEvent & {
     action: 'renewed' | 'plan_changed' | 'status_changed' | 'cancelled';
     status: string;

@@ -1,5 +1,6 @@
 // src/modules/notifications/listeners/platform.listener.ts
-// المنصة: شركة جديدة تسجّل (لمالك النظام)، وتغيّر اشتراك شركة (لمديريها).
+// المنصة: شركة جديدة تسجّل وتصفير حساب شركة (لمالك النظام)، وتغيّر اشتراك
+// شركة (لمديريها).
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { getCountry } from '../../../common/constants/countries';
@@ -53,6 +54,28 @@ export class PlatformListener {
       link: '/dashboard/companies',
       to: Audience.systemAdmins(),
       dedupeKey: `tenant_registered:${e.tenantId}`,
+    });
+  }
+
+  /** سجل على مستوى المنصة: سجلات الشركة نفسها (والتدقيق) حُذفت مع التصفير */
+  @OnEvent('tenant.reset', EVENT)
+  async onTenantReset(e: DomainEventMap['tenant.reset']): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: null,
+      type: 'tenant_reset',
+      severity: 'warning',
+      title: `صُفّر حساب شركة: ${e.companyName}`,
+      body: `بواسطة ${e.actorName} — حُذف ${e.totalRows} سجلاً وبقي حساب ${e.ownerEmail}`,
+      details: [
+        { label: 'الشركة', value: e.companyName },
+        { label: 'بواسطة', value: e.actorName },
+        { label: 'السجلات المحذوفة', value: String(e.totalRows) },
+        { label: 'الحساب الباقي', value: e.ownerEmail },
+        { label: 'الأرشيف', value: e.archive },
+      ],
+      entity: { type: 'tenant', id: e.tenantId },
+      link: '/dashboard/companies',
+      to: Audience.systemAdmins(),
     });
   }
 
