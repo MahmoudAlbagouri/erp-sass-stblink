@@ -209,6 +209,14 @@ export interface DomainEventMap {
     closingCash: number;
     cashDifference: number;
   };
+  /**
+   * سند قبض أو سداد على وردية كاشير أُلغي أو صُحّح من لوحة التحكم: موديول
+   * الكاشير يعيد حساب درجها إن كانت مقفّلة (لا عجزاً وهمياً على الكاشير).
+   */
+  'pos.shift_payments_changed': TenantEvent & {
+    shiftId: string;
+    details: string;
+  };
 
   // ─── المنصة والاشتراك ─────────────────────────────
   'tenant.registered': {

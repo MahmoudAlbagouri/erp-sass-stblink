@@ -138,6 +138,18 @@ export class PurchaseInvoice extends TenantOwnedEntity {
   remaining?: number;
   paymentStatus?: PaymentStatus;
   linesCount?: number;
+  /**
+   * ما سدّدها (في عرض الفاتورة الواحدة): سداداتها، وما وُزّع عليها من
+   * سدادات على الحساب
+   */
+  settlements?: {
+    paymentId: string;
+    number: string;
+    paymentDate: string;
+    method: string;
+    amount: number;
+    kind: 'direct' | 'allocated';
+  }[];
 
   @AfterLoad()
   protected computeDerived(): void {

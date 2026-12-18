@@ -24,6 +24,8 @@ const CASHIER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 /** صنف "رسوم التوصيل" وطاولة المطبخ: يحل محلهما ما في هذه القاعدة */
 const FEE = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+/** مورد يسدده الكاشير من الدرج */
+const SUPPLIER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 (existsSync(DUMP) ? describe : describe.skip)(
   'Flutter POS wire contract (e2e)',
@@ -63,6 +65,7 @@ const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
           'pos_module',
           'delivery_module',
           'restaurant_module',
+          'purchasing_module',
         ],
       });
       auth.Authorization = `Bearer ${tenant.adminToken}`;
@@ -126,6 +129,9 @@ const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
       const tableId = data<{ id: string }>(
         await post('/pos/restaurant/tables', { name: 'T1', seats: 4 }),
       ).id;
+      const supplierId = data<{ id: string }>(
+        await post('/purchasing/suppliers', { name: 'مؤسسة التوريد' }),
+      ).id;
 
       const dump = JSON.parse(
         readFileSync(DUMP, 'utf8')
@@ -136,7 +142,9 @@ const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
           .split(FEE)
           .join(feeProductId)
           .split(TABLE)
-          .join(tableId),
+          .join(tableId)
+          .split(SUPPLIER)
+          .join(supplierId),
       ) as {
         operations: { id: string; type: string; payload: object }[];
         expect: Record<
@@ -144,6 +152,11 @@ const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
           { number: string; total: string }
         >;
         quote: string;
+        /** غائب في ملف من نسخة تطبيق أقدم */
+        payments?: Record<
+          'receipt' | 'supplier',
+          { number: string; amount: string }
+        >;
       };
       const synced = await api()
         .post('/pos/device/sync')
@@ -218,6 +231,31 @@ const TABLE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
       const orders = await get('/delivery/orders');
       expect(orders.status).toBe(200);
       expect(JSON.stringify(orders.body)).toContain('حي النخيل، شارع 5');
+
+      // القبض من العميل والسداد للمورد على الدرج: برقم الجهاز وعلى الوردية
+      if (dump.payments) {
+        const [receipt] = await dataSource.query<
+          { amount: string; customerId: string | null; shiftId: string }[]
+        >(
+          `SELECT amount, "customerId", "shiftId" FROM customer_payments
+            WHERE "tenantId" = $1 AND number = $2`,
+          [tenant.tenantId, dump.payments.receipt.number],
+        );
+        expect(Number(receipt.amount)).toBe(
+          Number(dump.payments.receipt.amount),
+        );
+        expect(receipt.customerId).not.toBeNull();
+        expect(receipt.shiftId).not.toBeNull();
+        const [paid] = await dataSource.query<
+          { amount: string; supplierId: string; shiftId: string }[]
+        >(
+          `SELECT amount, "supplierId", "shiftId" FROM supplier_payments
+            WHERE "tenantId" = $1 AND number = $2`,
+          [tenant.tenantId, dump.payments.supplier.number],
+        );
+        expect(paid).toMatchObject({ supplierId, shiftId: receipt.shiftId });
+        expect(Number(paid.amount)).toBe(Number(dump.payments.supplier.amount));
+      }
 
       // الرفع مرة ثانية (انقطاع بعد الإرسال) لا يكرر شيئاً
       const again = await api()

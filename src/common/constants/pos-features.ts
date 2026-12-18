@@ -21,6 +21,8 @@ export const POS_FEATURE_KEYS = [
   'quickPay',
   'autoPrint',
   'cashMoves',
+  'customerPayments',
+  'supplierPayments',
   'manualDrawer',
   'returns',
   'scaleBarcode',
@@ -48,6 +50,7 @@ export const POS_FEATURE_REQUIRES: Partial<
 > = {
   addCustomer: 'customers',
   creditSales: 'customers',
+  customerPayments: 'customers',
 };
 
 export interface PosFeatureDefinition {
@@ -156,6 +159,18 @@ export const POS_FEATURE_GROUPS: PosFeatureGroup[] = [
         key: 'cashMoves',
         label: 'إيداع وسحب نقدي',
         description: 'مصروف نثري أو فكّة من الدرج بسبب (F9).',
+      },
+      {
+        key: 'customerPayments',
+        label: 'قبض من عميل على حسابه',
+        description:
+          'العميل يسدّد ما عليه للكاشير: يدخل الدرج على الوردية، يُطبع إيصاله، ويُوزَّع على فواتيره.',
+      },
+      {
+        key: 'supplierPayments',
+        label: 'سداد لمورد من الدرج',
+        description:
+          'مندوب المورد يأخذ فلوسه من المحل: تخرج من الدرج على حساب المورد بإيصال.',
       },
       {
         key: 'manualDrawer',

@@ -89,11 +89,13 @@ export const POS_AUDIT_ACTIONS = [
  *   stock_overdrawn   بيع نزل بالرصيد تحت الصفر في مخزن لا يسمح بذلك
  *   sale_anomaly      ضريبة تخالف نسبة الصنف، أو سعر تحت الحد بلا موافقة مشرف
  *   late_after_close  عملية وصلت بعد تقفيل ورديتها فأُعيد حساب الوردية
+ *   payment_changed   سند قبض أو سداد على الوردية أُلغي أو صُحّح بعد تقفيلها
  */
 export const POS_SERVER_AUDIT_ACTIONS = [
   'stock_overdrawn',
   'sale_anomaly',
   'late_after_close',
+  'payment_changed',
 ] as const;
 export type PosServerAuditAction = (typeof POS_SERVER_AUDIT_ACTIONS)[number];
 

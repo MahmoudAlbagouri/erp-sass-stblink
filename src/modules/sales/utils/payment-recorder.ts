@@ -13,6 +13,10 @@ import {
 const NUMBER_PREFIX = 'RC-';
 
 export interface PaymentRecord {
+  /** معرّف يولّده الجهاز (سند قبض من شاشة الكاشير): إعادة رفعه لا تكرّره */
+  id?: string;
+  /** رقم طبعه الجهاز (`POS1-R000001`)؛ غيره تسلسلي من السيرفر */
+  number?: string | null;
   customerId?: string | null;
   invoiceId?: string | null;
   salesReturnId?: string | null;
@@ -27,6 +31,8 @@ export interface PaymentRecord {
   createdById?: string | null;
   /** وردية الكاشير التي دخل المبلغ درجها أو خرج منه */
   shiftId?: string | null;
+  /** السند الذي يصحّحه هذا السند */
+  replacesPaymentId?: string | null;
 }
 
 /**
@@ -43,13 +49,16 @@ export async function recordPayment(
 ): Promise<CustomerPayment> {
   return manager.save(
     manager.create(CustomerPayment, {
+      ...(record.id ? { id: record.id } : {}),
       tenantId,
-      number: await nextDocumentNumber(
-        manager,
-        'customer_payments',
-        NUMBER_PREFIX,
-        tenantId,
-      ),
+      number:
+        record.number ??
+        (await nextDocumentNumber(
+          manager,
+          'customer_payments',
+          NUMBER_PREFIX,
+          tenantId,
+        )),
       branchId: await branchOf(manager, tenantId, record),
       customerId: record.customerId ?? null,
       invoiceId: record.invoiceId ?? null,
@@ -62,6 +71,7 @@ export async function recordPayment(
       note: record.note ?? null,
       createdById: record.createdById ?? null,
       shiftId: record.shiftId ?? null,
+      replacesPaymentId: record.replacesPaymentId ?? null,
     }),
   );
 }

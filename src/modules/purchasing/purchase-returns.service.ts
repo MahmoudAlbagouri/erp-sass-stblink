@@ -41,6 +41,10 @@ import {
   computeReturnShare,
   sumMoney,
 } from '../../common/utils/document-totals.util';
+import {
+  reallocateParty,
+  SUPPLIER_SETTLEMENT,
+} from '../../common/utils/settlement-allocation.util';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
 
 const REFERENCE_TYPE = 'purchase_return';
@@ -269,6 +273,13 @@ export class PurchaseReturnsService {
           postedAt: new Date(),
           postedById: userId ?? null,
         },
+      );
+      // صافي الفاتورة نقص: ما وُزّع عليها زائداً يعود على الحساب لغيرها
+      await reallocateParty(
+        manager,
+        SUPPLIER_SETTLEMENT,
+        tenantId,
+        invoice.supplierId,
       );
     });
 

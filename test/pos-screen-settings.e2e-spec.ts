@@ -162,7 +162,7 @@ describe('POS screen settings (e2e)', () => {
     ]);
     expect(
       initial.groups.flatMap((g) => g.features.map((f) => f.key)),
-    ).toHaveLength(22);
+    ).toHaveLength(24);
 
     const market = data<ScreenSettings>(
       await patch('/pos/screen-settings', { template: 'supermarket' }),

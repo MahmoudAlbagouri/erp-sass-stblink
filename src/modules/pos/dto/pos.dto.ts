@@ -673,6 +673,110 @@ export class PosCustomerOp {
   taxNumber?: string;
 }
 
+/**
+ * قبض من عميل على حسابه من شاشة الكاشير: المبلغ دخل الدرج (أو الشبكة) وطُبع
+ * إيصاله. لا يُرفض — ما لا يُفهم من حقوله يُهمل.
+ */
+export class PosCustomerPaymentOp {
+  /** معرّف ولّده الجهاز: يصير معرّف السند (إعادة الرفع لا تكرّره) */
+  @IsUUID()
+  id!: string;
+
+  @IsUUID()
+  shiftId!: string;
+
+  @IsUUID()
+  customerId!: string;
+
+  /** بلا قيد دقة: السيرفر يقرّب لخانات العملة */
+  @IsNumber()
+  @Min(0.001, { message: 'مبلغ القبض يجب أن يكون أكبر من صفر' })
+  amount!: number;
+
+  /** cash أو card — غيرهما يُعامل نقدياً */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  method?: string;
+
+  /** رقم الإيصال كما طبعه الجهاز (`POS1-R000001`) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  number?: string;
+
+  /** رقم عملية الشبكة */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsDateString()
+  receivedAt!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  cashierName?: string;
+}
+
+/**
+ * سداد لمورد من درج الكاشير (مندوب المورد أخذ فلوسه من المحل): نقد خرج من
+ * الدرج وطُبع إيصاله. لا يُرفض.
+ */
+export class PosSupplierPaymentOp {
+  /** معرّف ولّده الجهاز: يصير معرّف السداد (إعادة الرفع لا تكرّره) */
+  @IsUUID()
+  id!: string;
+
+  @IsUUID()
+  shiftId!: string;
+
+  @IsUUID()
+  supplierId!: string;
+
+  /** بلا قيد دقة: السيرفر يقرّب لخانات العملة */
+  @IsNumber()
+  @Min(0.001, { message: 'مبلغ السداد يجب أن يكون أكبر من صفر' })
+  amount!: number;
+
+  /** رقم الإيصال كما طبعه الجهاز (`POS1-P000001`) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  number?: string;
+
+  /** رقم فاتورة المورد الورقية أو اسم المندوب */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsDateString()
+  paidAt!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  cashierName?: string;
+
+  /** المشرف الذي وافق برقمه السري */
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  approvedBy?: string;
+}
+
 export const POS_OPERATION_TYPES = [
   'shift.open',
   'customer.create',
@@ -680,6 +784,8 @@ export const POS_OPERATION_TYPES = [
   'quote.create',
   'return',
   'cash.move',
+  'customer.payment',
+  'supplier.payment',
   'audit',
   'shift.close',
   'kitchen.send',

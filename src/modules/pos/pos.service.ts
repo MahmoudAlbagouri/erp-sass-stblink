@@ -7,6 +7,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -24,13 +25,22 @@ import {
 import { FEATURES } from '../../common/constants/features';
 import { sumMoney } from '../../common/utils/document-totals.util';
 import { SalesPaymentMethod } from '../sales/entities/customer-payment.entity';
-import { roundMoney } from '../../common/utils/money.util';
+import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { CatalogSettingsService } from '../catalog/catalog-settings.service';
 import { ProductCategory } from '../catalog/entities/product-category.entity';
 import { Product, ProductType } from '../catalog/entities/product.entity';
 import { ProductsService } from '../catalog/products.service';
 import { WarehousesService } from '../inventory/warehouses.service';
 import { CustomersService } from '../sales/customers.service';
+import { CustomerPaymentsService } from '../sales/customer-payments.service';
+import { dateOnly } from '../sales/utils/payment-recorder';
+import { SupplierPaymentsService } from '../purchasing/supplier-payments.service';
+import {
+  PosSupplierForDevice,
+  SuppliersService,
+} from '../purchasing/suppliers.service';
+import { tenantTimezoneOf } from '../../common/utils/timezone.util';
+import type { DomainEventMap } from '../../common/events/domain-events';
 import { Customer } from '../sales/entities/customer.entity';
 import { SalesQuote } from '../sales/entities/sales-quote.entity';
 import { SalesSettings } from '../sales/entities/sales-settings.entity';
@@ -54,16 +64,18 @@ import {
   PosAuditOp,
   PosCashMoveOp,
   PosCustomerOp,
+  PosCustomerPaymentOp,
   PosOperationDto,
   PosQuoteOp,
   PosReturnOp,
   PosSaleOp,
   PosShiftQueryDto,
+  PosSupplierPaymentOp,
   PosSyncDto,
   UpdatePosDeviceDto,
 } from './dto/pos.dto';
 import { PosDevice, PosShift, PosShiftStatus } from './entities/pos.entity';
-import { PromotionType } from './entities/pos-extras.entity';
+import { CashMovementType, PromotionType } from './entities/pos-extras.entity';
 import {
   cashierCouldReturn,
   PosCashierForDevice,
@@ -144,6 +156,11 @@ export interface PosBootstrap {
   stock: { productId: string; quantity: number }[];
   /** ما على كل عميل الآن (غير الصفري؛ القائمة كاملة دائماً) — لحد الائتمان */
   customerBalances: { id: string; balance: number }[];
+  /**
+   * الموردون الفعّالون وما لهم الآن (القائمة كاملة دائماً) — للسداد من الدرج.
+   * فارغة إن كانت ميزة «سداد لمورد من الدرج» مقفلة.
+   */
+  suppliers: PosSupplierForDevice[];
   /** العروض والأسعار الخاصة السارية (القائمة كاملة دائماً) */
   promotions: PosPromotionForDevice[];
   /** باركود الميزان وما يحتاج موافقة مشرف */
@@ -227,6 +244,9 @@ type ShiftFigures = Pick<
   | 'creditTotal'
   | 'cashIn'
   | 'cashOut'
+  | 'customerReceiptsCash'
+  | 'customerReceiptsCard'
+  | 'supplierPaidCash'
   | 'expectedCash'
 >;
 
@@ -238,6 +258,8 @@ const LATE_OPERATION_LABELS: Partial<Record<PosOperationDto['type'], string>> =
     sale: 'فاتورة',
     return: 'مرتجع',
     'cash.move': 'حركة درج',
+    'customer.payment': 'قبض من عميل',
+    'supplier.payment': 'سداد لمورد',
   };
 
 @Injectable()
@@ -261,6 +283,9 @@ export class PosService {
     private readonly restaurant: RestaurantService,
     private readonly subscriptions: SubscriptionManagerService,
     private readonly events: DomainEvents,
+    private readonly customerPayments: CustomerPaymentsService,
+    private readonly supplierPayments: SupplierPaymentsService,
+    private readonly suppliers: SuppliersService,
   ) {}
 
   // ══════════════════════════ الأجهزة ══════════════════════════
@@ -487,6 +512,11 @@ export class PosService {
       this.extras.findPromotionsForDevice(tenantId, serverTime),
     ]);
 
+    const posOptions = resolvePosOptions(settings.posOptions);
+    const suppliers = posOptions.features.supplierPayments
+      ? await this.suppliers.findForPos(tenantId)
+      : [];
+
     await this.devices.update({ id: deviceId }, { lastSeenAt: serverTime });
     const tenant = await this.tenantProfile(
       tenantId,
@@ -517,8 +547,9 @@ export class PosService {
       offlinePolicy: { ...POS_OFFLINE_POLICY },
       stock,
       customerBalances,
+      suppliers,
       promotions,
-      posOptions: resolvePosOptions(settings.posOptions),
+      posOptions,
       delivery,
       restaurant,
     };
@@ -678,6 +709,18 @@ export class PosService {
           affectedShiftId = op.shiftId;
           break;
         }
+        case 'customer.payment': {
+          const op = await validated(PosCustomerPaymentOp, operation.payload);
+          duplicate = await this.recordCustomerPayment(op, device);
+          affectedShiftId = op.shiftId;
+          break;
+        }
+        case 'supplier.payment': {
+          const op = await validated(PosSupplierPaymentOp, operation.payload);
+          duplicate = await this.recordSupplierPayment(op, device);
+          affectedShiftId = op.shiftId;
+          break;
+        }
         case 'audit': {
           const op = await validated(PosAuditOp, operation.payload);
           duplicate = await this.extras.recordAudit(
@@ -820,6 +863,7 @@ export class PosService {
           shiftId: shift.id,
           warehouseId: device.warehouseId,
           customerId: op.customerId ?? null,
+          delivery: !!op.delivery,
           pricesIncludeTax: op.pricesIncludeTax,
           lines: op.lines,
           payments: op.payments,
@@ -1087,6 +1131,169 @@ export class PosService {
     return !!cashier && cashierCouldReturn(cashier, issuedAt);
   }
 
+  /**
+   * قبض من عميل على حسابه من الشاشة: يُسجَّل على ورديته ويوزَّع على فواتيره.
+   * عميل غير معروف (حُذف) لا يُسقط المبلغ: يُسجَّل بلا عميل ويُبلَّغ عنه.
+   * @returns true إذا كان مسجّلاً من قبل (رفع مكرر)
+   */
+  private async recordCustomerPayment(
+    op: PosCustomerPaymentOp,
+    device: PosDevice,
+  ): Promise<boolean> {
+    const shift = await this.shiftOf(op.shiftId, device);
+    const { tenantId } = device;
+    const customer = await this.customers
+      .findOne(op.customerId, tenantId)
+      .catch(() => null);
+    const receivedAt = new Date(op.receivedAt);
+    const decimals = await moneyDecimalsOf(this.shifts.manager, tenantId);
+    const amount = roundMoney(op.amount, decimals);
+    const method =
+      op.method === SalesPaymentMethod.CARD
+        ? SalesPaymentMethod.CARD
+        : SalesPaymentMethod.CASH;
+
+    const duplicate = await this.customerPayments.recordFromPos(
+      {
+        id: op.id,
+        number: this.deviceNumber(op.number, device),
+        customerId: customer?.id ?? null,
+        shiftId: shift.id,
+        branchId: await this.branchOf(device),
+        paymentDate: dateOnly(
+          receivedAt,
+          await tenantTimezoneOf(this.shifts.manager, tenantId),
+        ),
+        amount,
+        method,
+        reference: op.reference ?? null,
+        note: op.note ?? null,
+      },
+      tenantId,
+    );
+    if (!duplicate && !customer) {
+      await this.extras.recordServerAudit(device, shift, {
+        action: 'sale_anomaly',
+        amount,
+        occurredAt: receivedAt,
+        details: `قبض ${op.number ?? ''} لعميل غير موجود — سُجّل بلا عميل`,
+      });
+    }
+    return duplicate;
+  }
+
+  /**
+   * سداد لمورد من الدرج: يُسجَّل على ورديته (يُطرح من المفترض في الدرج)
+   * ويوزَّع على فواتيره. مورد غير معروف (حُذف) لا يُسقط المبلغ: يُسجَّل حركة
+   * سحب من الدرج بسببها.
+   * @returns true إذا كان مسجّلاً من قبل (رفع مكرر)
+   */
+  private async recordSupplierPayment(
+    op: PosSupplierPaymentOp,
+    device: PosDevice,
+  ): Promise<boolean> {
+    const shift = await this.shiftOf(op.shiftId, device);
+    const { tenantId } = device;
+    const supplier = await this.suppliers
+      .findOne(op.supplierId, tenantId)
+      .catch(() => null);
+    const paidAt = new Date(op.paidAt);
+    const decimals = await moneyDecimalsOf(this.shifts.manager, tenantId);
+    const amount = roundMoney(op.amount, decimals);
+
+    if (!supplier) {
+      return this.extras.recordCashMove(
+        {
+          id: op.id,
+          shiftId: shift.id,
+          type: CashMovementType.OUT,
+          amount,
+          reason:
+            `سداد لمورد غير موجود ${op.number ?? ''} ${op.reference ?? ''}`.trim(),
+          occurredAt: op.paidAt,
+          cashierName: op.cashierName,
+          approvedBy: op.approvedBy,
+        },
+        shift,
+        device,
+      );
+    }
+
+    return this.supplierPayments.recordFromPos(
+      {
+        id: op.id,
+        number: this.deviceNumber(op.number, device),
+        supplierId: supplier.id,
+        shiftId: shift.id,
+        branchId: await this.branchOf(device),
+        paymentDate: dateOnly(
+          paidAt,
+          await tenantTimezoneOf(this.shifts.manager, tenantId),
+        ),
+        amount,
+        reference: op.reference ?? null,
+        note:
+          [op.note, op.approvedBy ? `بموافقة ${op.approvedBy}` : null]
+            .filter(Boolean)
+            .join(' — ') || null,
+      },
+      tenantId,
+    );
+  }
+
+  /** رقم طبعه الجهاز يُعتمد إن كان ببادئته؛ غيره رقم من السيرفر */
+  private deviceNumber(
+    number: string | undefined,
+    device: PosDevice,
+  ): string | null {
+    return number && number.startsWith(`${device.code}-`) ? number : null;
+  }
+
+  /** فرع مخزن الجهاز */
+  private async branchOf(device: PosDevice): Promise<string> {
+    const [row] = await this.devices.manager.query<{ branchId: string }[]>(
+      `SELECT "branchId" FROM warehouses WHERE "id" = $1 AND "tenantId" = $2`,
+      [device.warehouseId, device.tenantId],
+    );
+    return row.branchId;
+  }
+
+  /**
+   * سند على وردية أُلغي أو صُحّح من لوحة التحكم: وردية مقفّلة يُعاد حسابها
+   * (المعدود يبقى، والفرق يتغير) ويُسجَّل ذلك في تدقيقها.
+   */
+  @OnEvent('pos.shift_payments_changed', { async: true })
+  async onShiftPaymentsChanged(
+    event: DomainEventMap['pos.shift_payments_changed'],
+  ): Promise<void> {
+    const shift = await this.shifts.findOne({
+      where: { id: event.shiftId, tenantId: event.tenantId },
+    });
+    if (!shift || shift.status !== PosShiftStatus.CLOSED) return;
+    const device = await this.devices.findOne({
+      where: { id: shift.deviceId },
+      withDeleted: true,
+    });
+    if (!device) return;
+
+    const figures = (await this.shiftFigures(shift.tenantId, [shift])).get(
+      shift.id,
+    )!;
+    const cashDifference = sumMoney([
+      shift.closingCash ?? 0,
+      -figures.expectedCash,
+    ]);
+    await this.shifts.update(
+      { id: shift.id },
+      { ...figures, cashDifference, recalculatedAt: new Date() },
+    );
+    await this.extras.recordServerAudit(device, shift, {
+      action: 'payment_changed',
+      amount: cashDifference,
+      details: `${event.details} بعد تقفيل الوردية — الفرق صار ${cashDifference} (كان ${shift.cashDifference})`,
+    });
+  }
+
   /** فاتورة برقمها لاختيار ما يُرجَع منها (أي فاتورة صادرة للشركة) */
   async lookupInvoice(
     number: string,
@@ -1197,10 +1404,11 @@ export class PosService {
     shifts: PosShift[],
   ): Promise<Map<string, ShiftFigures>> {
     const ids = shifts.map((s) => s.id);
-    const [totals, refunds, moves] = await Promise.all([
+    const [totals, refunds, moves, suppliers] = await Promise.all([
       this.invoices.shiftTotals(tenantId, ids),
       this.returns.shiftRefunds(tenantId, ids),
       this.extras.shiftCashMoves(tenantId, ids),
+      this.supplierPayments.shiftPayments(tenantId, ids),
     ]);
 
     const result = new Map<string, ShiftFigures>();
@@ -1210,6 +1418,8 @@ export class PosService {
       const drawer = moves.get(shift.id)!;
       const cashTotal = sales.byMethod.cash ?? 0;
       const cashRefunds = back.byMethod.cash ?? 0;
+      const customerReceiptsCash = sales.receiptsByMethod.cash ?? 0;
+      const supplierPaidCash = suppliers.get(shift.id)!.cash;
       result.set(shift.id, {
         invoicesCount: sales.invoicesCount,
         salesTotal: sales.salesTotal,
@@ -1221,12 +1431,17 @@ export class PosService {
         creditTotal: sales.creditTotal,
         cashIn: drawer.cashIn,
         cashOut: drawer.cashOut,
+        customerReceiptsCash,
+        customerReceiptsCard: sales.receiptsByMethod.card ?? 0,
+        supplierPaidCash,
         expectedCash: sumMoney([
           shift.openingCash,
           cashTotal,
+          customerReceiptsCash,
           -cashRefunds,
           drawer.cashIn,
           -drawer.cashOut,
+          -supplierPaidCash,
         ]),
       });
     }

@@ -248,6 +248,21 @@ export class PosShift {
   @Column(money)
   cashOut!: number;
 
+  /**
+   * ما قُبض من عملاء على حساباتهم خلال الوردية (نقداً) — من شاشة الكاشير أو
+   * من لوحة التحكم على هذه الوردية. ليس مبيعات: يدخل الدرج فقط.
+   */
+  @Column(money)
+  customerReceiptsCash!: number;
+
+  /** ما قُبض من عملاء على حساباتهم بالشبكة خلال الوردية */
+  @Column(money)
+  customerReceiptsCard!: number;
+
+  /** ما دُفع لموردين من الدرج (مندوب المورد أخذ من الدرج) */
+  @Column(money)
+  supplierPaidCash!: number;
+
   /** مرات فتح الدرج يدوياً بلا بيع (للمراجعة) */
   @Column({ type: 'int', default: 0 })
   drawerOpens!: number;

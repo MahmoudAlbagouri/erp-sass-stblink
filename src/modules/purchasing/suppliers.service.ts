@@ -21,6 +21,11 @@ import {
 } from './dto/purchasing.dto';
 import { Supplier } from './entities/supplier.entity';
 import { sumMoney } from '../../common/utils/document-totals.util';
+import { searchCondition } from '../../common/utils/arabic-search.util';
+import {
+  reallocateParty,
+  SUPPLIER_SETTLEMENT,
+} from '../../common/utils/settlement-allocation.util';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 
 const CODE_PREFIX = 'SUP-';
@@ -38,6 +43,16 @@ const BALANCE_SQL = `(
   - COALESCE((SELECT SUM(p."amount") FROM supplier_payments p
                WHERE p."supplierId" = "supplier"."id" AND p."status" = 'posted'), 0)
 )`;
+
+/** مورد كما تحتاجه شاشة الكاشير للسداد من الدرج */
+export interface PosSupplierForDevice {
+  id: string;
+  code: string;
+  name: string;
+  phone: string | null;
+  /** المستحق له الآن (سالب = مدين لنا) — يُطبع على إيصال السداد */
+  balance: number;
+}
 
 export type StatementEntryType = 'invoice' | 'return' | 'payment';
 
@@ -108,11 +123,13 @@ export class SuppliersService {
 
     const search = query.search?.trim();
     if (search) {
-      qb.andWhere(
-        `(supplier.name ILIKE :like OR supplier.code ILIKE :like
-          OR supplier.phone ILIKE :like OR supplier.taxNumber ILIKE :like)`,
-        { like: `%${search}%` },
-      );
+      // «احمد» تجد «أحمد»، والهاتف بأي صيغة
+      const { sql, params } = searchCondition(search, {
+        text: ['supplier.name'],
+        phone: ['supplier.phone'],
+        exact: ['supplier.code', 'supplier.taxNumber'],
+      });
+      qb.andWhere(sql, params);
     }
     if (query.isActive !== undefined) {
       qb.andWhere('supplier.isActive = :isActive', {
@@ -154,6 +171,28 @@ export class SuppliersService {
   }
 
   /** مورد فعّال تابع للشركة — لإنشاء مستند جديد عليه */
+  /** الموردون الفعّالون وما لهم (لشاشة الكاشير: السداد من الدرج) */
+  async findForPos(tenantId: string): Promise<PosSupplierForDevice[]> {
+    const rows = await this.suppliers
+      .createQueryBuilder('supplier')
+      .select('supplier.id', 'id')
+      .addSelect('supplier.code', 'code')
+      .addSelect('supplier.name', 'name')
+      .addSelect('supplier.phone', 'phone')
+      .addSelect(BALANCE_SQL, 'balance')
+      .where('supplier.tenantId = :tenantId', { tenantId })
+      .andWhere('supplier.isActive = true')
+      .orderBy('supplier.name', 'ASC')
+      .getRawMany<{
+        id: string;
+        code: string;
+        name: string;
+        phone: string | null;
+        balance: string;
+      }>();
+    return rows.map((row) => ({ ...row, balance: Number(row.balance) }));
+  }
+
   async findActive(
     id: string,
     tenantId: string,
@@ -310,7 +349,16 @@ export class SuppliersService {
       await this.assertNameFree(dto.name, tenantId, id);
     }
 
-    await this.suppliers.update({ id, tenantId }, dto);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(Supplier, { id, tenantId }, dto);
+      // الرصيد الافتتاحي أول ما تسدّده الدفعات على الحساب: تغيّره يعيد التوزيع
+      if (
+        dto.openingBalance !== undefined &&
+        Number(dto.openingBalance) !== Number(supplier.openingBalance)
+      ) {
+        await reallocateParty(manager, SUPPLIER_SETTLEMENT, tenantId, id);
+      }
+    });
     return this.findOne(id, tenantId);
   }
 

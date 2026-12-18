@@ -191,6 +191,8 @@ Authorization:       Bearer <توكن المستخدم>   ← اختياري
   pinHash, pinIterations`.
 - `returnsAllowed` — لورديات بلا كاشير.
 - `offlinePolicy` — `warnAfterHours` و `blockAfterHours`.
+- `suppliers` — حين تكون ميزة «سداد لمورد» مفعّلة: `id, code, name, phone,
+  balance`.
 
 ### الرقم السري
 
@@ -232,6 +234,8 @@ Authorization:       Bearer <توكن المستخدم>   ← اختياري
 | `suspended` | رسالة توقف الاشتراك (فارغة = سارٍ) |
 | `shift`, `counter`, `lastSync`, `cashierName`, `drawer` | كما كانت |
 | `quotes`, `quoteCounter` | عروض الأسعار على هذه الشاشة وعدّادها المستقل |
+| `drawerPayments`, `paymentCounters` | سندات القبض من العملاء والسداد للموردين على الوردية، وعدّادا أرقامهما (`R` و`P`). فتح وردية يُبقي منها ما لم يُرفع بعد |
+| `suppliers` | الموردون وأرصدتهم (لسداد الدرج) |
 
 العملة والتوقيت: `stores/pos` يضع `tenant` في `auth.setDeviceLocale()` ما دامت
 شاشة الكاشير مفتوحة، وله الأولوية على ما في التوكن.

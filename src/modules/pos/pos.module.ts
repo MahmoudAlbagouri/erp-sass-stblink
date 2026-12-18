@@ -7,6 +7,7 @@ import { CatalogModule } from '../catalog/catalog.module';
 import { DeliveryModule } from '../delivery/delivery.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { SalesModule } from '../sales/sales.module';
+import { PurchasingModule } from '../purchasing/purchasing.module';
 import { QuotaResolver } from '../subscriptions/interfaces/quota-resolver.interface';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { PosCashier, PosDevice, PosShift } from './entities/pos.entity';
@@ -82,6 +83,7 @@ export class PosDevicesQuotaResolver implements QuotaResolver {
     CatalogModule, // ProductsService, CatalogSettingsService
     InventoryModule, // WarehousesService
     SalesModule, // SalesInvoicesService, CustomersService, SalesSettingsService
+    PurchasingModule, // SupplierPaymentsService: سداد لمورد من الدرج
     SubscriptionsModule, // SubscriptionGuard
     DeliveryModule, // البيع "توصيل" من الكاشير
     ManufacturingModule, // الوصفات: هالك الأطباق

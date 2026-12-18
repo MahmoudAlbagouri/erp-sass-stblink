@@ -18,6 +18,7 @@ import {
   nextDocumentNumber,
 } from '../../common/utils/document-number.util';
 import { computeLine, sumMoney } from '../../common/utils/document-totals.util';
+import { searchCondition } from '../../common/utils/arabic-search.util';
 import {
   startOfDayInZone,
   tenantCalendarOf,
@@ -60,6 +61,11 @@ import {
 } from './entities/sales-invoice.entity';
 import { SalesSettings } from './entities/sales-settings.entity';
 import { SalesSettingsService } from './sales-settings.service';
+import {
+  CUSTOMER_SETTLEMENT,
+  invoiceSettlements,
+  reallocateParty,
+} from '../../common/utils/settlement-allocation.util';
 import { dateOnly, recordPayment } from './utils/payment-recorder';
 import { buildZatcaQr, computeInvoiceHash } from './utils/zatca.util';
 
@@ -110,6 +116,8 @@ export interface PosSaleInput {
   shiftId: string;
   warehouseId: string;
   customerId?: string | null;
+  /** بيع توصيل (معه أوردر): رصيد العميل على الحساب لا يُخصم منه */
+  delivery?: boolean;
   pricesIncludeTax: boolean;
   lines: {
     productId: string;
@@ -151,10 +159,15 @@ export interface PosSaleInput {
 export interface ShiftTotals {
   invoicesCount: number;
   salesTotal: number;
-  /** ما قُبض في الوردية نفسها لكل طريقة دفع: { cash: 120, card: 80 } */
+  /** ما قُبض على مبيعات الوردية نفسها لكل طريقة دفع: { cash: 120, card: 80 } */
   byMethod: Record<string, number>;
-  /** ما بيع على الحساب (آجل): المبيعات − ما قُبض في الوردية */
+  /** ما بيع على الحساب (آجل): المبيعات − ما قُبض عليها في الوردية */
   creditTotal: number;
+  /**
+   * قبض من عملاء على حساباتهم دخل درج الوردية (ليس مبيعاتها): من شاشة
+   * الكاشير، أو من لوحة التحكم على هذه الوردية
+   */
+  receiptsByMethod: Record<string, number>;
 }
 
 interface FinalizeOptions {
@@ -168,6 +181,11 @@ interface FinalizeOptions {
   shiftId?: string;
   /** بيع وقع فعلاً (كاشير): يُسجَّل ولو نزل الرصيد تحت الصفر */
   allowNegativeStock?: boolean;
+  /**
+   * فاتورة توصيل (أوردر من الكاشير): يحصّلها الطيار أو شركة الشحن، فلا يُخصم
+   * منها رصيد العميل على الحساب
+   */
+  delivery?: boolean;
 }
 
 /** سطر فاتورة كاشير مقابل بيانات صنفه في السيرفر (للإبلاغ، لا للرفض) */
@@ -263,10 +281,12 @@ export class SalesInvoicesService {
 
     const search = query.search?.trim();
     if (search) {
-      qb.andWhere(
-        '(invoice.number ILIKE :like OR customer.name ILIKE :like OR customer.phone ILIKE :like)',
-        { like: `%${search}%` },
-      );
+      const { sql, params } = searchCondition(search, {
+        text: ['customer.name'],
+        phone: ['customer.phone'],
+        exact: ['invoice.number'],
+      });
+      qb.andWhere(sql, params);
     }
     if (query.status) {
       qb.andWhere('invoice.status = :status', { status: query.status });
@@ -322,6 +342,12 @@ export class SalesInvoicesService {
     assertWarehouseVisible(invoice.warehouseId, 'فاتورة البيع غير موجودة');
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    invoice.settlements = await invoiceSettlements(
+      this.dataSource.manager,
+      CUSTOMER_SETTLEMENT,
+      tenantId,
+      id,
+    );
     // ما على العميل الآن: يُطبع على الفاتورة (إجمالي الآجل عليه)
     if (invoice.customer) {
       invoice.customer.balance =
@@ -401,31 +427,42 @@ export class SalesInvoicesService {
         GROUP BY "shiftId"`,
       [tenantId, shiftIds],
     );
+    // قبض على فاتورة بيعت في نفس الوردية = دفع البيع؛ غيره قبض على الحساب
     const methods = await this.invoices.query<
-      { shiftId: string; method: string; amount: string }[]
+      { shiftId: string; method: string; receipt: boolean; amount: string }[]
     >(
-      `SELECT p."shiftId", p."method", SUM(p."amount") AS "amount"
+      `SELECT p."shiftId", p."method",
+              (i."id" IS NULL OR i."shiftId" IS DISTINCT FROM p."shiftId") AS "receipt",
+              SUM(p."amount") AS "amount"
          FROM customer_payments p
+         LEFT JOIN sales_invoices i ON i."id" = p."invoiceId"
         WHERE p."tenantId" = $1 AND p."shiftId" = ANY($2::uuid[])
           AND p."status" = 'posted' AND p."direction" = 'in'
-        GROUP BY p."shiftId", p."method"`,
+        GROUP BY 1, 2, 3`,
       [tenantId, shiftIds],
     );
 
+    const byMethodOf = (rows: typeof methods) => {
+      const totals: Record<string, number> = {};
+      for (const m of rows) {
+        totals[m.method] = sumMoney([totals[m.method] ?? 0, Number(m.amount)]);
+      }
+      return totals;
+    };
     for (const shiftId of shiftIds) {
       const row = sales.find((s) => s.shiftId === shiftId);
-      const paid = methods.filter((m) => m.shiftId === shiftId);
+      const own = methods.filter((m) => m.shiftId === shiftId);
+      const paid = own.filter((m) => !m.receipt);
       const salesTotal = Number(row?.total ?? 0);
       result.set(shiftId, {
         invoicesCount: row?.count ?? 0,
         salesTotal,
-        byMethod: Object.fromEntries(
-          paid.map((m) => [m.method, Number(m.amount)]),
-        ),
+        byMethod: byMethodOf(paid),
         creditTotal: Math.max(
           sumMoney([salesTotal, ...paid.map((m) => -Number(m.amount))]),
           0,
         ),
+        receiptsByMethod: byMethodOf(own.filter((m) => m.receipt)),
       });
     }
     return result;
@@ -811,6 +848,7 @@ export class SalesInvoicesService {
             shiftId: sale.shiftId,
             // البضاعة خرجت مع العميل: رصيد الشاشة كان قديماً، لا يُرفض البيع
             allowNegativeStock: true,
+            delivery: sale.delivery,
           },
         );
         return { id: invoice.id, overdrawn };
@@ -1235,6 +1273,16 @@ export class SalesInvoicesService {
         createdById: userId,
         shiftId: options.shiftId,
       });
+    }
+
+    // ─── ما للعميل على الحساب (دفعة مقدمة) يغطي ما بقي من الفاتورة ───
+    if (invoice.customerId && !invoice.isDelivery && !options.delivery) {
+      await reallocateParty(
+        manager,
+        CUSTOMER_SETTLEMENT,
+        tenantId,
+        invoice.customerId,
+      );
     }
     return overdrawn;
   }

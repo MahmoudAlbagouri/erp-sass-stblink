@@ -1,3 +1,5 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DomainEvents } from '../src/common/events/domain-events';
 import { Bom } from '../src/modules/manufacturing/entities/bom.entity';
 import { WorkCenter } from '../src/modules/manufacturing/entities/work-center.entity';
 import { BomsService } from '../src/modules/manufacturing/boms.service';
@@ -184,6 +186,7 @@ describe('sales module', () => {
       customers,
       invoices,
       dataSource,
+      new DomainEvents(new EventEmitter2()),
     );
   });
 
@@ -764,7 +767,8 @@ describe('sales module', () => {
       const cancelled = await payments.cancel(onInvoice.id, tenantA);
 
       expect(cancelled.status).toBe(CustomerPaymentStatus.CANCELLED);
-      expect((await invoices.findOne(invoice.id, tenantA)).remaining).toBe(23);
+      // الدفعة على الحساب (5) موزّعة على الفاتورة: المتبقي عليها 18 لا 23
+      expect((await invoices.findOne(invoice.id, tenantA)).remaining).toBe(18);
       expect(await balanceOf()).toBe(18);
       await expect(payments.cancel(onInvoice.id, tenantA)).rejects.toThrow(
         'ملغي بالفعل',

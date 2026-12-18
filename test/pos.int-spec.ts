@@ -1,3 +1,8 @@
+import { CustomerPaymentsService } from '../src/modules/sales/customer-payments.service';
+import { SupplierPaymentsService } from '../src/modules/purchasing/supplier-payments.service';
+import { SupplierPayment } from '../src/modules/purchasing/entities/supplier-payment.entity';
+import { SuppliersService } from '../src/modules/purchasing/suppliers.service';
+import { Supplier } from '../src/modules/purchasing/entities/supplier.entity';
 import { Bom } from '../src/modules/manufacturing/entities/bom.entity';
 import { WorkCenter } from '../src/modules/manufacturing/entities/work-center.entity';
 import { BomsService } from '../src/modules/manufacturing/boms.service';
@@ -299,6 +304,21 @@ describe('pos module', () => {
       {} as RestaurantService,
       { hasFeature: () => Promise.resolve(false) } as never,
       { emit: jest.fn() } as unknown as DomainEvents,
+      new CustomerPaymentsService(
+        dataSource.getRepository(CustomerPayment),
+        customers,
+        invoices,
+        dataSource,
+        { emit: jest.fn() } as unknown as DomainEvents,
+      ),
+      new SupplierPaymentsService(
+        dataSource.getRepository(SupplierPayment),
+        {} as never,
+        {} as never,
+        dataSource,
+        { emit: jest.fn() } as unknown as DomainEvents,
+      ),
+      new SuppliersService(dataSource.getRepository(Supplier), dataSource),
     );
   });
 

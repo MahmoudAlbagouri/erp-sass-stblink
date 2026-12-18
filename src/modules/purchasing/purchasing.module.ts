@@ -56,6 +56,6 @@ import { SuppliersService } from './suppliers.service';
     PurchaseReturnsService,
     SupplierPaymentsService,
   ],
-  exports: [SuppliersService, PurchaseInvoicesService],
+  exports: [SuppliersService, PurchaseInvoicesService, SupplierPaymentsService],
 })
 export class PurchasingModule {}

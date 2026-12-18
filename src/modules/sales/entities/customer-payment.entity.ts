@@ -1,7 +1,16 @@
 // src/modules/sales/entities/customer-payment.entity.ts
-import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import {
+  Column,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+} from 'typeorm';
+import type { PaymentCancelReason } from '../../../common/constants/payment-cancel-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
+import type { CustomerPaymentAllocation } from './customer-payment-allocation.entity';
 import { Customer } from './customer.entity';
 import { SalesInvoice } from './sales-invoice.entity';
 
@@ -131,4 +140,42 @@ export class CustomerPayment extends TenantOwnedEntity {
   @Index()
   @Column({ type: 'uuid', nullable: true })
   shiftId?: string | null;
+
+  // ─── الإلغاء والتصحيح: السند لا يُعدَّل، يُلغى (بسببه) ويحل محله غيره ───
+  /** سبب الإلغاء من قائمة ثابتة (`PAYMENT_CANCEL_REASONS`) */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  cancelReason?: PaymentCancelReason | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  cancelNote?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  cancelledById?: string | null;
+
+  /** السند الذي صحّحه هذا السند (أُلغي وحل هذا محله) */
+  @Column({ type: 'uuid', nullable: true })
+  replacesPaymentId?: string | null;
+
+  @ManyToOne(() => CustomerPayment, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'replacesPaymentId' })
+  replacesPayment?: CustomerPayment | null;
+
+  /** السند الذي حل محل هذا عند تصحيحه */
+  @Column({ type: 'uuid', nullable: true })
+  replacedById?: string | null;
+
+  @ManyToOne(() => CustomerPayment, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'replacedById' })
+  replacedBy?: CustomerPayment | null;
+
+  /** توزيع الدفعة على الحساب على الفواتير */
+  @OneToMany('CustomerPaymentAllocation', 'payment')
+  allocations?: CustomerPaymentAllocation[];
+
+  // ─── قيمة محسوبة (ليست عموداً) ───
+  /** ما لم يُوزَّع من دفعة على الحساب: رصيد للعميل */
+  unallocated?: number;
 }

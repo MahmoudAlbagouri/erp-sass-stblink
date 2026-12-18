@@ -33,6 +33,22 @@
   بلا أثر كأي مسودة.
 - **السداد**: على فاتورة (لا يتجاوز المتبقي عليها) أو على الحساب. إلغاؤه يعيد
   المبلغ مستحقاً.
+- **توزيع السداد على الفواتير** (`supplier_payment_allocations`): نفس قاعدة
+  المبيعات ([sales.md](sales.md)). السداد على الحساب يُوزَّع الأقدم أولاً: الرصيد
+  الافتتاحي ثم الفواتير المعتمدة بتاريخ استحقاقها. ما زاد يبقى «مقدّماً للمورد»
+  ويُخصم من فاتورته التالية. واليدوي اختياري ويسبق التلقائي، والتلقائي يُعاد
+  حسابه مع كل تغيير. فلا تبقى فاتورة شراء «غير مدفوعة» وقد سُدّد ما عليها.
+- **إلغاء فاتورة معتمدة** عليها توزيع تلقائي من سداد على الحساب: يعود المبلغ
+  رصيداً يُوزَّع على غيرها. أما السداد عليها مباشرة أو المختار لها يدوياً فيُلغى
+  أولاً.
+- **الإلغاء بسبب والتصحيح** كالقبض: سبب من `PAYMENT_CANCEL_REASONS`، والتصحيح
+  (`POST /purchasing/payments/:id/correct`) إلغاء + سند جديد مرتبط في معاملة
+  واحدة.
+- **سداد من درج الكاشير**: مندوب المورد يأخذ فلوسه من المحل، فالسند يحمل فرعه
+  وورديته (`branchId`، `shiftId`) ويُطرح من المفترض في الدرج. يأتي من الشاشة
+  (عملية `supplier.payment`، رقمها `POS1-P000001`) أو من لوحة التحكم على وردية
+  مفتوحة (`GET /purchasing/payments/open-shifts`، نقداً فقط). مورد حُذف قبل
+  الرفع: يُسجَّل المبلغ سحباً من الدرج بسببه فلا يضيع.
 - المبالغ تُقرَّب لخانات عملة الشركة.
 - **منشأة غير مسجّلة في الضريبة** (`sales_settings.vatRegistered = false`): لا
   تسترد ضريبة مشترياتها، فعند الاعتماد تدخل البضاعة بتكلفة **شاملة الضريبة**
@@ -45,6 +61,7 @@
 ## علاقته بباقي النظام
 
 - يعتمد على `catalog` و`inventory` (`StockService.apply`).
+- `pos` يسجّل سداد الموردين من الدرج عبر `SupplierPaymentsService.recordFromPos`.
 - `dashboard` يقرأ إجمالي المشتريات والمستحق وأكبر الموردين.
 
 ## صفحات الواجهة
@@ -69,10 +86,11 @@
 | `purchase_invoice_lines` | `PurchaseInvoiceLine` | `purchase-invoice.entity.ts` |
 | `purchase_returns` | `PurchaseReturn` | `purchase-return.entity.ts` |
 | `purchase_return_lines` | `PurchaseReturnLine` | `purchase-return.entity.ts` |
+| `supplier_payment_allocations` | `SupplierPaymentAllocation` | `supplier-payment-allocation.entity.ts` |
 | `supplier_payments` | `SupplierPayment` | `supplier-payment.entity.ts` |
 | `suppliers` | `Supplier` | `supplier.entity.ts` |
 
-### المسارات (21)
+### المسارات (23)
 
 **فواتير الشراء** — `purchase-invoices.controller.ts` (القسم في Swagger: «فواتير الشراء»)
 
@@ -100,8 +118,10 @@
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
 | GET | `/purchasing/payments` | قائمة سدادات الموردين | عرض فواتير الشراء `view_purchases` | موديول المشتريات والموردين `purchasing_module` |
-| POST | `/purchasing/payments` | تسجيل سداد لمورد (على فاتورة أو على الحساب) | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
-| POST | `/purchasing/payments/:id/cancel` | إلغاء سداد: يعود المبلغ مستحقاً | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
+| GET | `/purchasing/payments/open-shifts` | ورديات الكاشير المفتوحة: لسداد خرج من درج وردية | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
+| POST | `/purchasing/payments` | تسجيل سداد لمورد (على فاتورة، أو على الحساب يوزَّع على فواتيره) | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
+| POST | `/purchasing/payments/:id/cancel` | إلغاء سداد بسببه: يعود المبلغ مستحقاً | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
+| POST | `/purchasing/payments/:id/correct` | تصحيح سداد: يُلغى بسببه ويصدر بدله سداد مرتبط به بالبيانات الصحيحة | سداد الموردين `manage_supplier_payments` | موديول المشتريات والموردين `purchasing_module` |
 
 **الموردون** — `suppliers.controller.ts` (القسم في Swagger: «الموردون»)
 

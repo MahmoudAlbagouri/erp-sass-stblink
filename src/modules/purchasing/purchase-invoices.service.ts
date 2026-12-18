@@ -16,6 +16,13 @@ import {
   resolvePagination,
 } from '../../common/dto/pagination.dto';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
+import {
+  invoiceSettlements,
+  lockParty,
+  reallocateParty,
+  releaseInvoiceAuto,
+  SUPPLIER_SETTLEMENT,
+} from '../../common/utils/settlement-allocation.util';
 import { CatalogSettingsService } from '../catalog/catalog-settings.service';
 import { ProductType } from '../catalog/entities/product.entity';
 import { ProductsService } from '../catalog/products.service';
@@ -171,6 +178,12 @@ export class PurchaseInvoicesService {
     assertWarehouseVisible(invoice.warehouseId, 'فاتورة الشراء غير موجودة');
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    invoice.settlements = await invoiceSettlements(
+      this.dataSource.manager,
+      SUPPLIER_SETTLEMENT,
+      tenantId,
+      id,
+    );
     return invoice;
   }
 
@@ -381,6 +394,13 @@ export class PurchaseInvoicesService {
           postedById: userId ?? null,
         },
       );
+      // سداد على الحساب سبق الفاتورة (دفعة مقدمة للمورد) يغطيها
+      await reallocateParty(
+        manager,
+        SUPPLIER_SETTLEMENT,
+        tenantId,
+        invoice.supplierId,
+      );
     });
 
     return this.findOne(id, tenantId);
@@ -396,9 +416,26 @@ export class PurchaseInvoicesService {
     userId?: string,
   ): Promise<PurchaseInvoice> {
     await this.dataSource.transaction(async (manager) => {
-      const invoice = await this.lock(manager, id, tenantId);
+      // المورد قبل الفاتورة: نفس ترتيب الأقفال في السداد والتوزيع
+      const owner = await manager.findOne(PurchaseInvoice, {
+        where: { id, tenantId },
+        select: ['id', 'supplierId'],
+      });
+      if (owner) {
+        await lockParty(
+          manager,
+          SUPPLIER_SETTLEMENT,
+          tenantId,
+          owner.supplierId,
+        );
+      }
+      let invoice = await this.lock(manager, id, tenantId);
 
       if (invoice.status === PurchaseInvoiceStatus.POSTED) {
+        // ما وُزّع عليها تلقائياً من سداد على الحساب يعود رصيداً للتوزيع على
+        // غيرها؛ السداد عليها مباشرة أو المختار لها يدوياً يُلغى أولاً
+        await releaseInvoiceAuto(manager, SUPPLIER_SETTLEMENT, tenantId, id);
+        invoice = await this.lock(manager, id, tenantId);
         if (invoice.paidAmount > 0 || invoice.returnedAmount > 0) {
           throw new BadRequestException(
             'لا يمكن إلغاء فاتورة عليها سداد أو مرتجع — ألغِ السداد أولاً أو سجّل مرتجع شراء',
@@ -436,6 +473,14 @@ export class PurchaseInvoicesService {
         { id, tenantId },
         { status: PurchaseInvoiceStatus.CANCELLED },
       );
+      if (invoice.postedAt) {
+        await reallocateParty(
+          manager,
+          SUPPLIER_SETTLEMENT,
+          tenantId,
+          invoice.supplierId,
+        );
+      }
     });
 
     return this.findOne(id, tenantId);

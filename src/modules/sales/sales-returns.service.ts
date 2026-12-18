@@ -14,6 +14,11 @@ import {
 } from '../../common/dto/pagination.dto';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import {
+  CUSTOMER_SETTLEMENT,
+  lockParty,
+  reallocateParty,
+} from '../../common/utils/settlement-allocation.util';
+import {
   computeReturnShare,
   sumMoney,
 } from '../../common/utils/document-totals.util';
@@ -404,6 +409,15 @@ export class SalesReturnsService {
     {
       const salesReturn = await this.lock(manager, id, tenantId);
       assertDraft(salesReturn, 'إصدار');
+      // العميل قبل الفاتورة: نفس ترتيب الأقفال في القبض والتوزيع
+      if (salesReturn.customerId) {
+        await lockParty(
+          manager,
+          CUSTOMER_SETTLEMENT,
+          tenantId,
+          salesReturn.customerId,
+        );
+      }
 
       // قفل الفاتورة: مرتجعان متزامنان لا يُرجعان معاً أكثر من المباع
       const invoice = await this.invoices.lock(
@@ -543,6 +557,16 @@ export class SalesReturnsService {
           issuedById: userId ?? null,
         },
       );
+
+      // صافي الفاتورة نقص: ما وُزّع عليها زائداً يعود على الحساب لغيرها
+      if (invoice.customerId) {
+        await reallocateParty(
+          manager,
+          CUSTOMER_SETTLEMENT,
+          tenantId,
+          invoice.customerId,
+        );
+      }
     }
   }
 

@@ -1,3 +1,5 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { DomainEvents } from '../src/common/events/domain-events';
 import { StockLotsService } from '../src/modules/inventory/stock-lots.service';
 import { DataSource } from 'typeorm';
 import { CatalogSettingsService } from '../src/modules/catalog/catalog-settings.service';
@@ -152,6 +154,7 @@ describe('purchasing module', () => {
       suppliers,
       invoices,
       dataSource,
+      new DomainEvents(new EventEmitter2()),
     );
   });
 

@@ -23,7 +23,13 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import {
+  PAYMENT_CANCEL_REASON_MESSAGE,
+  PAYMENT_CANCEL_REASONS,
+  type PaymentCancelReason,
+} from '../../../common/constants/payment-cancel-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
+import { PaymentAllocationDto } from '../../../common/dto/payment-settlement.dto';
 import { PurchaseInvoiceStatus } from '../entities/purchase-invoice.entity';
 import { PurchaseReturnStatus } from '../entities/purchase-return.entity';
 import {
@@ -330,6 +336,81 @@ export class CreateSupplierPaymentDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  /**
+   * توزيع يدوي لسداد على الحساب على فواتير المورد المفتوحة (لا مع `invoiceId`).
+   * الباقي — أو الكل إن تُرك — يوزَّع تلقائياً: الرصيد الافتتاحي ثم الأقدم
+   * استحقاقاً.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentAllocationDto)
+  allocations?: PaymentAllocationDto[];
+
+  /**
+   * وردية كاشير مفتوحة خرج المبلغ من درجها (نقدي): يُطرح من درجها عند
+   * التقفيل. القائمة من `GET /purchasing/payments/open-shifts`.
+   */
+  @IsOptional()
+  @IsUUID()
+  shiftId?: string;
+}
+
+/**
+ * تصحيح سداد: يُلغى بسببه ويصدر بدله سداد جديد مرتبط به (في معاملة واحدة).
+ * ما يُترك يؤخذ من السداد القديم.
+ */
+export class CorrectSupplierPaymentDto {
+  /** سبب التصحيح (`PAYMENT_CANCEL_REASONS`) — مطلوب */
+  @IsIn(PAYMENT_CANCEL_REASONS, { message: PAYMENT_CANCEL_REASON_MESSAGE })
+  reason!: PaymentCancelReason;
+
+  /** ما حدث بالتفصيل */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reasonNote?: string;
+
+  /** المبلغ الصحيح */
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.01, { message: 'المبلغ يجب أن يكون أكبر من صفر' })
+  amount!: number;
+
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  paymentDate?: string;
+
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  method?: PaymentMethod;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  /**
+   * المورد الصحيح إن سُجّل على غيره: السداد الجديد على حسابه (لا يبقى على
+   * فاتورة المورد الأول).
+   */
+  @IsOptional()
+  @IsUUID()
+  supplierId?: string;
+
+  /** توزيع يدوي للسداد الجديد إن كان على الحساب */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentAllocationDto)
+  allocations?: PaymentAllocationDto[];
 }
 
 export class SupplierPaymentQueryDto extends PaginationQueryDto {
@@ -344,4 +425,9 @@ export class SupplierPaymentQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsEnum(SupplierPaymentStatus)
   status?: SupplierPaymentStatus;
+
+  /** سدادات وردية كاشير بعينها (من درجها) */
+  @IsOptional()
+  @IsUUID()
+  shiftId?: string;
 }

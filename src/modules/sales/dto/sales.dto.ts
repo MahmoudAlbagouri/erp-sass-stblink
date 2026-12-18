@@ -22,7 +22,13 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  PAYMENT_CANCEL_REASON_MESSAGE,
+  PAYMENT_CANCEL_REASONS,
+  type PaymentCancelReason,
+} from '../../../common/constants/payment-cancel-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
+import { PaymentAllocationDto } from '../../../common/dto/payment-settlement.dto';
 import {
   CustomerPaymentStatus,
   PAYMENT_METHOD_MESSAGE,
@@ -461,6 +467,81 @@ export class CreateCustomerPaymentDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  /**
+   * توزيع يدوي لدفعة على الحساب على فواتير العميل المفتوحة (لا مع `invoiceId`).
+   * الباقي — أو الكل إن تُرك — يوزَّع تلقائياً: الرصيد الافتتاحي ثم الأقدم
+   * استحقاقاً.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentAllocationDto)
+  allocations?: PaymentAllocationDto[];
+
+  /**
+   * وردية كاشير مفتوحة دخل المبلغ درجها (نقدي أو شبكة): يُحسب في درجها عند
+   * التقفيل. القائمة من `GET /sales/payments/open-shifts`.
+   */
+  @IsOptional()
+  @IsUUID()
+  shiftId?: string;
+}
+
+/**
+ * تصحيح سند قبض: يُلغى بسببه ويصدر بدله سند جديد مرتبط به (في معاملة واحدة).
+ * ما يُترك يؤخذ من السند القديم.
+ */
+export class CorrectCustomerPaymentDto {
+  /** سبب التصحيح (`PAYMENT_CANCEL_REASONS`) — مطلوب */
+  @IsIn(PAYMENT_CANCEL_REASONS, { message: PAYMENT_CANCEL_REASON_MESSAGE })
+  reason!: PaymentCancelReason;
+
+  /** ما حدث بالتفصيل */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reasonNote?: string;
+
+  /** المبلغ الصحيح */
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.01, { message: 'المبلغ يجب أن يكون أكبر من صفر' })
+  amount!: number;
+
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  paymentDate?: string;
+
+  @IsOptional()
+  @IsIn(PUBLIC_PAYMENT_METHODS, { message: PAYMENT_METHOD_MESSAGE })
+  method?: SalesPaymentMethod;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  /**
+   * العميل الصحيح إن سُجّل على غيره: السند الجديد دفعة على حسابه (لا يبقى على
+   * فاتورة العميل الأول).
+   */
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  /** توزيع يدوي للسند الجديد إن كان دفعة على الحساب */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentAllocationDto)
+  allocations?: PaymentAllocationDto[];
 }
 
 export class CustomerPaymentQueryDto extends PaginationQueryDto {
@@ -483,4 +564,9 @@ export class CustomerPaymentQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   branchId?: string;
+
+  /** سندات وردية كاشير بعينها */
+  @IsOptional()
+  @IsUUID()
+  shiftId?: string;
 }

@@ -29,6 +29,8 @@ export class PosFeaturesPatchDto {
   @IsOptional() @IsBoolean() quickPay?: boolean;
   @IsOptional() @IsBoolean() autoPrint?: boolean;
   @IsOptional() @IsBoolean() cashMoves?: boolean;
+  @IsOptional() @IsBoolean() customerPayments?: boolean;
+  @IsOptional() @IsBoolean() supplierPayments?: boolean;
   @IsOptional() @IsBoolean() manualDrawer?: boolean;
   @IsOptional() @IsBoolean() returns?: boolean;
   @IsOptional() @IsBoolean() scaleBarcode?: boolean;

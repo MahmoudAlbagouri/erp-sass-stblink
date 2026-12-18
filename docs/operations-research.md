@@ -70,6 +70,15 @@
 | تغيير الكاشير للسعر | `sales_invoice_lines.listPrice` (الأصلي) و`priceReason` | |
 | الخصم الفعلي | `sales_invoice_lines.discount` (عرض + كاشير + خصم فاتورة معاً) | |
 
+### التحصيل والسداد والسيولة
+
+| المسألة | المصدر | ملاحظات |
+|---|---|---|
+| **أيام التحصيل الفعلية** لكل عميل (DSO، اقتراح حد الائتمان ومهلة السداد، أولوية التحصيل) | `customer_payment_allocations` (أي سند غطّى أي فاتورة وبكم) + `customer_payments.paymentDate` مقابل `sales_invoices.invoiceDate` / `dueDate` | أُضيف 2026-12. التوزيع التلقائي الأقدم أولاً ويُعاد حسابه، فالحساب من تاريخ السند لا من وقت التوزيع |
+| **أيام السداد للموردين** (تخطيط التدفق النقدي، خصم السداد المبكر) | `supplier_payment_allocations` + `supplier_payments.paymentDate` مقابل `purchase_invoices.dueDate` | أُضيف 2026-12 |
+| **أخطاء تسجيل السندات وسببها** (أين يتكرر الخطأ: وردية، مستخدم، طريقة دفع) | `customer_payments` / `supplier_payments`: `cancelReason` (قائمة ثابتة `PAYMENT_CANCEL_REASONS`)، `cancelledAt` / `cancelledById`، والتصحيح `replacesPaymentId` (القديم مقابل الصحيح) | أُضيف 2026-12، والملغي لا يُحذف |
+| **حركة النقد في الدرج** (حجم العهدة، توقيت التوريد للخزنة) | `pos_shifts` + سندات القبض والسداد بـ `shiftId` و`method` + `pos_cash_movements` | قبض العملاء وسداد الموردين من الدرج أُضيفا 2026-12 |
+
 ### التوصيل
 
 | المسألة | المصدر | ملاحظات |

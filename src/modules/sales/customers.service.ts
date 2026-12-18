@@ -14,6 +14,11 @@ import {
 } from '../../common/dto/pagination.dto';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import { sumMoney } from '../../common/utils/document-totals.util';
+import { searchCondition } from '../../common/utils/arabic-search.util';
+import {
+  CUSTOMER_SETTLEMENT,
+  reallocateParty,
+} from '../../common/utils/settlement-allocation.util';
 import {
   CreateCustomerDto,
   CustomerQueryDto,
@@ -103,11 +108,13 @@ export class CustomersService {
 
     const search = query.search?.trim();
     if (search) {
-      qb.andWhere(
-        `(customer.name ILIKE :like OR customer.code ILIKE :like
-          OR customer.phone ILIKE :like OR customer.taxNumber ILIKE :like)`,
-        { like: `%${search}%` },
-      );
+      // «احمد» تجد «أحمد»، والهاتف بأي صيغة
+      const { sql, params } = searchCondition(search, {
+        text: ['customer.name'],
+        phone: ['customer.phone'],
+        exact: ['customer.code', 'customer.taxNumber'],
+      });
+      qb.andWhere(sql, params);
     }
     if (query.isActive !== undefined) {
       qb.andWhere('customer.isActive = :isActive', {
@@ -369,8 +376,17 @@ export class CustomersService {
     dto: UpdateCustomerDto,
     tenantId: string,
   ): Promise<Customer> {
-    await this.findOne(id, tenantId);
-    await this.customers.update({ id, tenantId }, dto);
+    const before = await this.findOne(id, tenantId);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(Customer, { id, tenantId }, dto);
+      // الرصيد الافتتاحي أول ما تسدّده الدفعات على الحساب: تغيّره يعيد التوزيع
+      if (
+        dto.openingBalance !== undefined &&
+        Number(dto.openingBalance) !== Number(before.openingBalance)
+      ) {
+        await reallocateParty(manager, CUSTOMER_SETTLEMENT, tenantId, id);
+      }
+    });
     return this.findOne(id, tenantId);
   }
 

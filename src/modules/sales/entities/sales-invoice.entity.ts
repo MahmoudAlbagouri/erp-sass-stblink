@@ -223,6 +223,18 @@ export class SalesInvoice extends TenantOwnedEntity {
   overpaid?: number;
   paymentStatus?: PaymentStatus;
   linesCount?: number;
+  /**
+   * ما سدّدها (في عرض الفاتورة الواحدة): سنداتها، وما وُزّع عليها من دفعات
+   * على الحساب
+   */
+  settlements?: {
+    paymentId: string;
+    number: string;
+    paymentDate: string;
+    method: string;
+    amount: number;
+    kind: 'direct' | 'allocated';
+  }[];
 
   @AfterLoad()
   protected computeDerived(): void {
