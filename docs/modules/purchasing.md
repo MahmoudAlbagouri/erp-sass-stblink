@@ -68,6 +68,10 @@
 
 - `/dashboard/purchasing` — الفواتير.
 - `/dashboard/purchasing/returns`، `/payments`، `/suppliers`.
+- `/dashboard/purchasing/reports` — تقارير المشتريات والموردين (انظر
+  [reports.md](reports.md)).
+- فاتورة الشراء ومرتجعها وسند السداد وكشف حساب المورد تُطبع A4 أو حرارياً
+  80/58مم وتُصدَّر صورة وPDF من زر «طباعة» (`PrintMenu`).
 
 ## المرجع
 

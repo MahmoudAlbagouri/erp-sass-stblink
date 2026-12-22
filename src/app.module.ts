@@ -56,6 +56,7 @@ import { PosModule } from './modules/pos/pos.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -141,6 +142,7 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     ManufacturingModule,
     FarmsModule,
     SalesModule,
+    ReportsModule,
     DashboardModule,
     PosModule,
     DeliveryModule,

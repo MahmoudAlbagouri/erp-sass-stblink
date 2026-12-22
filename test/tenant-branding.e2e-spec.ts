@@ -78,6 +78,41 @@ describe('Tenant branding (e2e)', () => {
     expect(data(removed)).toMatchObject({ logo: null });
   });
 
+  it('carries the seller identity for every printed document', async () => {
+    const seller = await createTenantFixture(dataSource, {
+      features: ['sales_module', 'purchasing_module'],
+    });
+    // قبل ضبط إعدادات الفوترة: لا بيانات بائع، والطباعة تكتفي باسم الشركة
+    expect(data(await branding(seller.adminToken))).toMatchObject({
+      seller: null,
+    });
+
+    const saved = await api()
+      .patch('/sales/settings')
+      .set('Authorization', `Bearer ${seller.adminToken}`)
+      .send({
+        sellerName: 'مؤسسة الأفق',
+        taxNumber: '300000000000003',
+        address: 'الرياض',
+        phone: '0112345678',
+      });
+    expect(saved.status).toBe(200);
+
+    // موظف مشتريات بلا صلاحية مبيعات يطبع فاتورة شراء بنفس الترويسة
+    const purchaser = await seller.tokenWith(['view_purchases']);
+    expect(data(await branding(purchaser))).toMatchObject({
+      seller: {
+        name: 'مؤسسة الأفق',
+        taxNumber: '300000000000003',
+        address: 'الرياض',
+        phone: '0112345678',
+      },
+    });
+    expect(data(await branding(other.adminToken))).toMatchObject({
+      seller: null,
+    });
+  });
+
   it('allows only the manager to change it, and only images', async () => {
     expect((await putLogo(await tenant.tokenWith(['view_sales']), PNG)).status).toBe(
       403,

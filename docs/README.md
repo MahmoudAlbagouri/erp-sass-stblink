@@ -187,7 +187,8 @@ scripts/docs-catalog.cjs  مولّد الكتالوج
 
 المجموعات: **النظام** (auth، tenants، plans، subscriptions، users، roles،
 permissions، branches، dashboard، profile، notifications، files، audit) ·
-**التجاري** (catalog، inventory، purchasing، sales، pos، delivery، quotation) ·
+**التجاري** (catalog، inventory، purchasing، sales، pos، delivery، quotation،
+reports) ·
 **المحاسبة** (accounting) ·
 **الموارد البشرية** (employees، departments، shifts، contracts، salaries، payroll،
 advances، loans، bonuses، deduction، leaves، resignations، eos، settlements،
@@ -230,6 +231,7 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [الملف الشخصي (`profile`)](modules/profile.md) | ما يراه المستخدم عن نفسه كموظف. | 1 | 0 |
 | [المشتريات (`purchasing`)](modules/purchasing.md) | الموردون، فواتير الشراء، مرتجعاتها، وسداد الموردين. | 23 | 7 |
 | [عروض الأسعار (`quotation`)](modules/quotation.md) | عروض أسعار تُعتمد فتتحول إلى فاتورة، وتُصدَّر PDF. | 8 | 1 |
+| [التقارير التجارية (`reports`)](modules/reports.md) | تقارير المبيعات والعملاء، المشتريات والموردين، والمخزون: شكل واحد يُعرض ويُطبع A4 أو حرارياً ويُصدَّر صورة وPDF وExcel. | 9 | 0 |
 | [مركز الطلبات (`requests`)](modules/requests.md) | كل طلبات الموظفين في مكان واحد: ما ينتظر قراري، طلباتي، وتفاصيل أي طلب ومن وافق عليه. | 7 | 0 |
 | [الاستقالات (`resignations`)](modules/resignations.md) | طلب استقالة يقدّمه الموظف وتبتّ فيه الإدارة. | 6 | 1 |
 | [الأدوار (`roles`)](modules/roles.md) | الدور (المسمى الوظيفي): مجموعة صلاحيات تُسند للمستخدمين. | 5 | 1 |
@@ -241,7 +243,7 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [الشركات (`tenants`)](modules/tenants.md) | الشركة (المستأجر): بياناتها، دولتها، عملتها، ومنطقتها الزمنية. | 10 | 1 |
 | [المستخدمون (`users`)](modules/users.md) | حسابات الدخول: دور كل مستخدم، حالته، والفروع المسموح له بها. | 6 | 1 |
 
-المجموع: 43 موديولاً، 585 مساراً، 134 جدولاً.
+المجموع: 44 موديولاً، 594 مساراً، 134 جدولاً.
 
 <!-- AUTO:END -->
 

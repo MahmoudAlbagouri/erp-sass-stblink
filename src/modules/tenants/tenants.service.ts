@@ -19,7 +19,7 @@ import {
 } from '../../common/constants/countries';
 import { normalizePhone } from '../../common/utils/phone.util';
 import type { TenantLocale } from '../../common/types/auth.types';
-import type { TenantBranding } from './tenant-logo';
+import type { TenantBranding, TenantSeller } from './tenant-logo';
 import { SubscriptionStatus } from '../../common/enums/subscription.enums';
 
 /**
@@ -220,7 +220,18 @@ export class TenantsService {
       select: { id: true, companyName: true, logo_url: true },
     });
     if (!tenant) throw new NotFoundException('الشركة غير موجودة');
-    return { companyName: tenant.companyName, logo: tenant.logo_url ?? null };
+    // استعلام مباشر لا خدمة المبيعات: لا اعتماد دائري بين الموديولين
+    const [seller] = await this.entityManager.query<TenantSeller[]>(
+      `SELECT "sellerName" AS "name", "taxNumber", "commercialRegister",
+              "address", "phone", "vatRegistered"
+         FROM sales_settings WHERE "tenantId" = $1`,
+      [id],
+    );
+    return {
+      companyName: tenant.companyName,
+      logo: tenant.logo_url ?? null,
+      seller: seller ?? null,
+    };
   }
 
   /** يرفع شعار الشركة أو يغيّره (null = يحذفه) */

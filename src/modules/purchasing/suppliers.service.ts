@@ -34,7 +34,8 @@ const CODE_PREFIX = 'SUP-';
  * المستحق للمورد — يُحسب دائماً من المستندات المعتمدة (لا عمود رصيد يُحدَّث
  * يدوياً فيخرج عن الحقيقة). `supplier` هو اسم الجدول المستعار في الاستعلام.
  */
-const BALANCE_SQL = `(
+/** المستحق للمورد الآن (الاسم المستعار "supplier") — تقرأه التقارير أيضاً */
+export const SUPPLIER_BALANCE_SQL = `(
   "supplier"."openingBalance"
   + COALESCE((SELECT SUM(i."total") FROM purchase_invoices i
                WHERE i."supplierId" = "supplier"."id" AND i."status" = 'posted'), 0)
@@ -118,7 +119,7 @@ export class SuppliersService {
 
     const qb = this.suppliers
       .createQueryBuilder('supplier')
-      .addSelect(BALANCE_SQL, 'balance')
+      .addSelect(SUPPLIER_BALANCE_SQL, 'balance')
       .where('supplier.tenantId = :tenantId', { tenantId });
 
     const search = query.search?.trim();
@@ -137,7 +138,7 @@ export class SuppliersService {
       });
     }
     if (query.withBalance) {
-      qb.andWhere(`${BALANCE_SQL} <> 0`);
+      qb.andWhere(`${SUPPLIER_BALANCE_SQL} <> 0`);
     }
 
     const total = await qb.getCount();
@@ -157,7 +158,7 @@ export class SuppliersService {
   async findOne(id: string, tenantId: string): Promise<Supplier> {
     const { entities, raw } = await this.suppliers
       .createQueryBuilder('supplier')
-      .addSelect(BALANCE_SQL, 'balance')
+      .addSelect(SUPPLIER_BALANCE_SQL, 'balance')
       .where('supplier.id = :id AND supplier.tenantId = :tenantId', {
         id,
         tenantId,
@@ -179,7 +180,7 @@ export class SuppliersService {
       .addSelect('supplier.code', 'code')
       .addSelect('supplier.name', 'name')
       .addSelect('supplier.phone', 'phone')
-      .addSelect(BALANCE_SQL, 'balance')
+      .addSelect(SUPPLIER_BALANCE_SQL, 'balance')
       .where('supplier.tenantId = :tenantId', { tenantId })
       .andWhere('supplier.isActive = true')
       .orderBy('supplier.name', 'ASC')
@@ -280,7 +281,7 @@ export class SuppliersService {
 
   async summary(tenantId: string): Promise<PurchasingSummary> {
     const [payables] = await this.suppliers.query<{ value: string }[]>(
-      `SELECT COALESCE(SUM(${BALANCE_SQL}), 0) AS "value"
+      `SELECT COALESCE(SUM(${SUPPLIER_BALANCE_SQL}), 0) AS "value"
          FROM suppliers "supplier"
         WHERE "supplier"."tenantId" = $1 AND "supplier"."deletedAt" IS NULL`,
       [tenantId],

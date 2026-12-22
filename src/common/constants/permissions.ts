@@ -380,6 +380,10 @@ export const PERMS = {
     labelAr: 'استلام التحويلات بين المخازن',
   },
   STOCKTAKE_MANAGE: { name: 'manage_stocktakes', labelAr: 'الجرد واعتماده' },
+  INVENTORY_REPORTS_VIEW: {
+    name: 'view_inventory_reports',
+    labelAr: 'تقارير المخزون (التقييم، الحركة، الراكد، حد الطلب، الصلاحية)',
+  },
 
   // ─── Purchasing (المشتريات والموردون) ───────────────
   SUPPLIER_VIEW: { name: 'view_suppliers', labelAr: 'عرض الموردين' },
@@ -403,6 +407,10 @@ export const PERMS = {
   SUPPLIER_PAYMENT_MANAGE: {
     name: 'manage_supplier_payments',
     labelAr: 'سداد الموردين',
+  },
+  PURCHASE_REPORTS_VIEW: {
+    name: 'view_purchase_reports',
+    labelAr: 'تقارير المشتريات والموردين',
   },
 
   // ─── Sales (المبيعات والعملاء) ──────────────────────
@@ -428,6 +436,10 @@ export const PERMS = {
   SALES_PROFIT_VIEW: {
     name: 'view_sales_profit',
     labelAr: 'عرض تكلفة البضاعة وأرباح المبيعات',
+  },
+  SALES_REPORTS_VIEW: {
+    name: 'view_sales_reports',
+    labelAr: 'تقارير المبيعات والعملاء',
   },
   SALES_SETTINGS_MANAGE: {
     name: 'manage_sales_settings',

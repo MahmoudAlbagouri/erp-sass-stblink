@@ -93,6 +93,8 @@
 ## صفحات الواجهة
 
 - `/dashboard/inventory` — الأرصدة.
+- `/dashboard/inventory/reports` — تقارير المخزون: التقييم، حركة الأصناف، الراكد،
+  تحت حد الطلب، والصلاحية (انظر [reports.md](reports.md)).
 - `/dashboard/inventory/movements`، `/transfers`، `/stocktakes`، `/warehouses`.
   نافذة الجرد للمراجعة والاعتماد (فيها رصيد النظام والفرق)، وزر «شاشة العدّ».
 - `/stocktake/:id` — شاشة العدّ: مسح بالباركود أو بحث بالاسم من الجوال أو
