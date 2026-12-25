@@ -23,6 +23,7 @@ import {
   SentMessagesQueryDto,
 } from './dto/send-message.dto';
 import { NotificationMessagesService } from './notification-messages.service';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 /**
  * رسائل الإدارة للموظفين: لموظفين بعينهم بصلاحية create_notification، وللجميع
@@ -52,6 +53,7 @@ export class NotificationMessagesController {
   }
 
   /** إرسال رسالة جماعية: للجميع أو لموظفي فروع أو أقسام */
+  @CompanyWide()
   @Post('broadcast')
   @Permissions(PERMS.NOTIFICATION_CREATE, PERMS.NOTIFICATION_BROADCAST)
   broadcast(@CurrentUser() user: CurrentUserData, @Body() dto: SendMessageDto) {

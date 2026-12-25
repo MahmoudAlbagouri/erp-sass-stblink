@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Deduction, DeductionStatus } from './entities/deduction.entity';
 import { CreateDeductionDto } from './dto/create-deduction.dto';
@@ -142,6 +145,7 @@ export class DeductionsService {
       relations: ['employee'],
     });
     if (!deduction) throw new NotFoundException('الخصم غير موجود');
+    assertEmployeeInTeam(deduction.employeeId, 'الخصم غير موجود');
     return deduction;
   }
 

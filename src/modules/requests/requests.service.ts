@@ -26,14 +26,18 @@ import {
 } from '../approvals/entities/request-approval.entity';
 import {
   departmentHeadOf,
-  departmentMemberIds,
   managerChain,
-  subordinateIds,
   substitutedBy,
+  teamMemberIds,
 } from '../approvals/org.util';
 import { calculateDurationDays } from '../../common/utils/date.utils';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
-import { isBranchAllowed, scopedBranchIds } from '../branches/branch-scope';
+import {
+  isBranchAllowed,
+  isEmployeeAllowed,
+  scopedBranchIds,
+  scopedEmployeeIds,
+} from '../branches/branch-scope';
 import { Bonus } from '../bonuses/entities/bonus.entity';
 import { Deduction } from '../deduction/entities/deduction.entity';
 import { Employee } from '../employees/entities/employee.entity';
@@ -275,10 +279,7 @@ export class RequestsService {
       const finalTurn = sequential
         ? `COALESCE(s.kind, 'final') = 'final'`
         : 'true';
-      const branchIds = scopedBranchIds();
-      const inBranch = branchIds
-        ? `e.branch_id = ANY(${add(branchIds)}::uuid[])`
-        : 'true';
+      const inBranch = scopeCondition(add);
       conditions.push(
         `r."employeeId" IS DISTINCT FROM ${me}::uuid`,
         `((r."employeeId" = ANY(${teamParam}::uuid[]) AND ${managerTurn})
@@ -314,10 +315,7 @@ export class RequestsService {
     const conditions: string[] = [];
     if (!user.isSuperAdmin) {
       const team = await this.teamOf(this.dataSource.manager, user);
-      const branchIds = scopedBranchIds();
-      const inBranch = branchIds
-        ? `e.branch_id = ANY(${add(branchIds)}::uuid[])`
-        : 'true';
+      const inBranch = scopeCondition(add);
       conditions.push(
         `((r.type = ANY(${add(this.permittedTypes(user, 'view'))}::text[]) AND ${inBranch})
           OR r."employeeId" = ANY(${add(team)}::uuid[]))`,
@@ -499,22 +497,13 @@ export class RequestsService {
       tenantCalendarOf(manager, user.tenantId),
       this.settings.get(user.tenantId, manager),
     ]);
-    const absent = await substitutedBy(
+    return teamMemberIds(
       manager,
       user.tenantId,
       user.employeeId,
       today,
+      policy.departmentHeadApproves,
     );
-    const people = [user.employeeId, ...absent.map((a) => a.employeeId)];
-    const teams = await Promise.all(
-      people.flatMap((id) => [
-        subordinateIds(manager, user.tenantId, id),
-        policy.departmentHeadApproves
-          ? departmentMemberIds(manager, user.tenantId, id)
-          : Promise.resolve<string[]>([]),
-      ]),
-    );
-    return [...new Set(teams.flat())].filter((id) => id !== user.employeeId);
   }
 
   /**
@@ -531,7 +520,8 @@ export class RequestsService {
     const own = user.permissions ?? [];
     if (
       (own.includes(rule.view) || own.includes(rule.approve)) &&
-      isBranchAllowed(employee.branchId)
+      isBranchAllowed(employee.branchId) &&
+      isEmployeeAllowed(employee.id)
     ) {
       return;
     }
@@ -996,3 +986,20 @@ const toRow = (row: UnionRow): RequestRow => ({
   },
   awaiting: row.awaiting,
 });
+
+/**
+ * ما تتيحه الصلاحية مقيَّد بفروع المستخدم وبفريقه إن كان نطاق دوره «فريقه فقط»
+ * (الفريق في الهيكل يمر بشرطه الخاص).
+ */
+function scopeCondition(add: (value: unknown) => string): string {
+  const branchIds = scopedBranchIds();
+  const employeeIds = scopedEmployeeIds();
+  return (
+    [
+      branchIds && `e.branch_id = ANY(${add(branchIds)}::uuid[])`,
+      employeeIds && `r."employeeId" = ANY(${add(employeeIds)}::uuid[])`,
+    ]
+      .filter(Boolean)
+      .join(' AND ') || 'true'
+  );
+}

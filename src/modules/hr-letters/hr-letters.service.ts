@@ -11,8 +11,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import Decimal from 'decimal.js';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
 } from '../branches/branch-scope';
 import { getLabor } from '../../common/constants/labor';
 import { DomainEvents } from '../../common/events/domain-events';
@@ -90,7 +90,7 @@ export class HrLettersService {
       .leftJoin('l.employee', 'e')
       .addSelect(['e.id', 'e.fullName', 'e.employeeCode', 'e.branchId'])
       .where('l.tenantId = :tenantId', { tenantId });
-    restrictToScopedBranches(qb, 'e.branchId');
+    restrictToScopedEmployeeRows(qb, 'e');
     if (q.employeeId) qb.andWhere('l.employeeId = :employeeId', q);
     if (q.type) qb.andWhere('l.type = :type', q);
     const rows = await qb
@@ -109,7 +109,7 @@ export class HrLettersService {
       .where('l.id = :id AND l.tenantId = :tenantId', { id, tenantId })
       .getOne();
     if (!letter) throw new NotFoundException(NOT_FOUND);
-    assertBranchVisible(letter.employee?.branchId, NOT_FOUND);
+    assertEmployeeVisible(letter.employee, NOT_FOUND);
     return viewOf(letter);
   }
 
@@ -216,7 +216,7 @@ export class HrLettersService {
         where: { id: letter.employeeId, tenantId },
         select: { id: true, branchId: true },
       });
-      assertBranchVisible(employee?.branchId, NOT_FOUND);
+      assertEmployeeVisible(employee, NOT_FOUND);
       if (letter.cancelledAt) throw new ConflictException('الخطاب ملغى من قبل');
       letter.cancelledAt = new Date();
       letter.cancelledById = actorUserId;
@@ -263,7 +263,7 @@ export class HrLettersService {
       relations: { department: true },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     const active = employee.status !== 'terminated';
 
     if (

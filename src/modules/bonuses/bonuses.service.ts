@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Between, DataSource, Repository } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Bonus, BonusStatus } from './entities/bonus.entity';
 import { CreateBonusDto } from './dto/create-bonus.dto';
@@ -160,6 +163,7 @@ export class BonusesService {
       relations: ['employee', 'disbursedBy'],
     });
     if (!bonus) throw new NotFoundException('المكافأة غير موجودة');
+    assertEmployeeInTeam(bonus.employeeId, 'المكافأة غير موجودة');
     return bonus;
   }
 
@@ -246,6 +250,7 @@ export class BonusesService {
   ): Promise<Bonus> {
     const bonus = await this.bonusRepo.findOne({ where: { id, tenantId } });
     if (!bonus) throw new NotFoundException('المكافأة غير موجودة');
+    assertEmployeeInTeam(bonus.employeeId, 'المكافأة غير موجودة');
     if (bonus.status !== BonusStatus.APPROVED) {
       throw new BadRequestException(
         'لا يمكن صرف مكافأة غير معتمدة (يجب اعتمادها أولاً)',

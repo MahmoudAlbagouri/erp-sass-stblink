@@ -1,8 +1,9 @@
 // إعدادات الموارد البشرية للشركة، بافتراضياتها قبل أن تحفظ شيئاً.
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { getCountry } from '../../common/constants/countries';
+import { DomainEvents } from '../../common/events/domain-events';
 import { getLabor, type WageBase } from '../../common/constants/labor';
 import Decimal from 'decimal.js';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
@@ -111,7 +112,11 @@ const numOrNull = (value: unknown): number | null =>
 
 @Injectable()
 export class HrSettingsService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    // اختياري: اختبارات التكامل تبنيه يدوياً بلا أحداث
+    @Optional() private readonly events?: DomainEvents,
+  ) {}
 
   async get(
     tenantId: string,
@@ -224,6 +229,13 @@ export class HrSettingsService {
           dto.incomeTaxEnabled ?? (incomeTaxAuto ? null : incomeTaxEnabled),
       }),
     );
+    // «رئيس القسم يعتمد» يدخل في تعريف فريق المدير: تتجدد صلاحيات النطاق فوراً
+    if (
+      dto.departmentHeadApproves !== undefined &&
+      dto.departmentHeadApproves !== current.departmentHeadApproves
+    ) {
+      this.events?.emit('org.structure_changed', { tenantId });
+    }
     return this.get(tenantId);
   }
 

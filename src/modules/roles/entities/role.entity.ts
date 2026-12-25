@@ -13,6 +13,7 @@ import {
   PermissionScope,
 } from '../../permissions/entities/permission.entity';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import type { DataScope } from '../../../common/constants/data-scope';
 
 @Entity('roles')
 export class Role {
@@ -28,6 +29,13 @@ export class Role {
     default: PermissionScope.TENANT,
   })
   scope!: PermissionScope;
+
+  /**
+   * نطاق رؤية الموظفين لأصحاب الدور: `all` كل الموظفين (الافتراضي)، `team` من
+   * تحته في الهيكل فقط (انظر branches/branch-scope.ts). مالك الشركة يرى الكل دائماً.
+   */
+  @Column({ name: 'data_scope', type: 'varchar', length: 10, default: 'all' })
+  dataScope!: DataScope;
 
   @ManyToMany(() => Permission)
   @JoinTable()

@@ -10,7 +10,11 @@ import {
   type ReportRow,
 } from '../../common/reports/report.service';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
-import { assertBranchVisible, scopedBranchIds } from '../branches/branch-scope';
+import {
+  assertBranchVisible,
+  scopedBranchIds,
+  restrictToScopedEmployees,
+} from '../branches/branch-scope';
 import { Employee } from '../employees/entities/employee.entity';
 import { shiftLabel } from '../shifts/utils/roster';
 import {
@@ -324,6 +328,7 @@ export class AttendanceSheetService {
           : ['00000000-0000-0000-0000-000000000000'],
       });
     }
+    restrictToScopedEmployees(qb, 'employee.id');
     if (filter.branchId)
       qb.andWhere('employee.branchId = :branchId', {
         branchId: filter.branchId,

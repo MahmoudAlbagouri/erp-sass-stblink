@@ -10,8 +10,8 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
 } from '../branches/branch-scope';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { DomainEvents } from '../../common/events/domain-events';
@@ -61,7 +61,7 @@ export class CustodyService {
       .leftJoin('c.employee', 'e')
       .addSelect(['e.id', 'e.fullName', 'e.employeeCode', 'e.branchId'])
       .where('c.tenantId = :tenantId', { tenantId });
-    restrictToScopedBranches(qb, 'e.branchId');
+    restrictToScopedEmployeeRows(qb, 'e');
     if (q.employeeId) qb.andWhere('c.employeeId = :employeeId', q);
     if (q.status) qb.andWhere('c.status = :status', q);
     if (q.category) qb.andWhere('c.category = :category', q);
@@ -115,7 +115,7 @@ export class CustodyService {
       where: { id: dto.employeeId, tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     if (employee.status === 'terminated') {
       throw new BadRequestException('لا تُسلَّم عهدة لموظف منتهي الخدمة');
     }
@@ -339,7 +339,7 @@ export class CustodyService {
       where: { id: custody.employeeId, tenantId },
       select: { id: true, branchId: true },
     });
-    assertBranchVisible(employee?.branchId, NOT_FOUND);
+    assertEmployeeVisible(employee, NOT_FOUND);
     return custody;
   }
 }

@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import Decimal from 'decimal.js';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import {
@@ -470,6 +473,7 @@ export class EOSService {
       relations: ['employee'],
     });
     if (!eos) throw new NotFoundException('سجل نهاية الخدمة غير موجود');
+    assertEmployeeInTeam(eos.employeeId, 'سجل نهاية الخدمة غير موجود');
     return eos;
   }
 

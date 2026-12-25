@@ -8,7 +8,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { addMonths } from 'date-fns';
 import { EntityManager, Repository, ILike, In } from 'typeorm';
-import { isBranchAllowed, scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  isEmployeeVisible,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { Contract, ContractType } from './entities/contract.entity';
 import { ContractRenewal } from './entities/contract-renewal.entity';
 import { CreateContractDto } from './dto/create-contract.dto';
@@ -137,7 +141,7 @@ export class ContractsService {
       order: { renewals: { createdAt: 'DESC' } },
     });
     // عقد موظف خارج فروع المستخدم المقيَّد: كأنه غير موجود
-    if (!contract || !isBranchAllowed(contract.employee?.branchId)) {
+    if (!contract || !isEmployeeVisible(contract.employee)) {
       throw new NotFoundException('العقد غير موجود');
     }
     return contract;
@@ -171,6 +175,7 @@ export class ContractsService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!contract) throw new NotFoundException('العقد غير موجود');
+      assertEmployeeInTeam(contract.employeeId, 'العقد غير موجود');
       const previousEnd = dayOf(contract.endDate);
       if (!previousEnd) {
         throw new BadRequestException(

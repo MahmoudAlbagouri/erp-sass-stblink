@@ -246,6 +246,12 @@ export interface DomainEventMap {
     category: string;
   };
 
+  /**
+   * تغيّر في الهيكل يمس الفرق (مدير مباشر أو قسم أو رئيس قسم أو إعداد رئيس
+   * القسم): authz يعيد حساب نطاق «فريقه فقط»
+   */
+  'org.structure_changed': TenantEvent;
+
   /** تغيّر المدير المباشر لموظف في الهيكل */
   'employee.manager_changed': TenantEvent & {
     employeeId: string;

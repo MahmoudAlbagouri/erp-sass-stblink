@@ -10,8 +10,8 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In } from 'typeorm';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
 } from '../../branches/branch-scope';
 import { DomainEvents } from '../../../common/events/domain-events';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -275,7 +275,7 @@ export class TrainingService {
       where: { id: enrollment.employeeId, tenantId },
       select: { id: true, branchId: true },
     });
-    assertBranchVisible(employee?.branchId, 'التسجيل غير موجود');
+    assertEmployeeVisible(employee, 'التسجيل غير موجود');
     return enrollment;
   }
 
@@ -287,7 +287,7 @@ export class TrainingService {
       .addSelect(['e.id', 'e.fullName', 'e.employeeCode', 'e.branchId'])
       .where('t.tenantId = :tenantId', { tenantId })
       .andWhere('t.courseId IN (:...courseIds)', { courseIds });
-    restrictToScopedBranches(qb, 'e.branchId');
+    restrictToScopedEmployeeRows(qb, 'e');
     return qb.orderBy('t.createdAt', 'ASC').getMany();
   }
 }

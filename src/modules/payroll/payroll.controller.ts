@@ -35,8 +35,10 @@ import { getLabor } from '../../common/constants/labor';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('PAYROLL'))
+@CompanyWide()
 @Controller('payroll')
 @UseGuards(JwtAuthGuard, SubscriptionGuard)
 export class PayrollController {

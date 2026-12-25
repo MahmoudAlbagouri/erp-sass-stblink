@@ -25,8 +25,10 @@ import { PERMS } from '../../../common/constants/permissions';
 import { FEATURES } from '../../../common/constants/features';
 import { BankFileQueryDto } from '../dto/bank-file.dto';
 import { PayrollBankFilesService } from './payroll-bank-files.service';
+import { CompanyWide } from '../../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('PAYROLL'))
+@CompanyWide()
 @Controller('payroll')
 @UseGuards(JwtAuthGuard, SubscriptionGuard, PermissionsGuard)
 @RequiresFeature(FEATURES.PAYROLL_MODULE)

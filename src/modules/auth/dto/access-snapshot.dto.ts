@@ -63,5 +63,11 @@ export class AccessSnapshotDto {
   permissions!: string[];
   /** الفروع المقيَّد بها؛ فارغة = كل الفروع */
   branchIds!: string[];
+  /**
+   * نطاق رؤية الموظفين من دوره: `all` كل الموظفين، `team` فريقه فقط (هو ومن تحته
+   * في الهيكل). لمن نطاقه team تُخفى الإجراءات على مستوى الشركة (المسير،
+   * الإعدادات، الأدوار…) والسيرفر يرفضها.
+   */
+  dataScope!: 'all' | 'team';
   plan!: PlanAccessDto;
 }

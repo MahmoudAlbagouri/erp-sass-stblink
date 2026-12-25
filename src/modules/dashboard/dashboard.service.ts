@@ -21,7 +21,11 @@ import {
   tenantTimezoneOf,
 } from '../../common/utils/timezone.util';
 import { AttendanceReportsService } from '../attendance/attendance-reports.service';
-import { scopedBranchIds, scopedWarehouseIds } from '../branches/branch-scope';
+import {
+  scopedBranchIds,
+  scopedWarehouseIds,
+  scopedEmployeeIds,
+} from '../branches/branch-scope';
 import { Branch } from '../branches/entities/branch.entity';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Department } from '../departments/entities/department.entity';
@@ -870,23 +874,29 @@ export class DashboardService {
     money: Money,
   ): Promise<HrOverview> {
     const manager = this.dataSource.manager;
+    // نطاق «فريقه فقط»: كل أرقام الموارد البشرية على فريقه وحده
+    const team = scopedEmployeeIds();
     /** طلبات معلّقة لموظفي الفروع. `employeeColumn`: عمود الموظف في الجدول */
     const pendingIn = (table: string, employeeColumn = 'employee_id') =>
       this.query<{ count: number }>(
         `SELECT COUNT(*)::int AS "count" FROM ${table} request
            JOIN employees employee ON employee."id" = request."${employeeColumn}"
           WHERE request."tenant_id" = $1 AND request."status" = 'pending'
-            AND ($2::uuid[] IS NULL OR employee."branch_id" = ANY($2::uuid[]))`,
-        [tenantId, branchIds],
+            AND ($2::uuid[] IS NULL OR employee."branch_id" = ANY($2::uuid[]))
+            AND ($3::uuid[] IS NULL OR employee."id" = ANY($3::uuid[]))`,
+        [tenantId, branchIds, team],
       ).then((rows) => rows[0]?.count ?? 0);
-    /** يقيّد استعلاماً فيه الموظف باسم `employee` بالفروع */
-    const inBranches = <T extends ObjectLiteral>(qb: SelectQueryBuilder<T>) =>
-      branchIds
-        ? qb.andWhere('employee.branchId IN (:...branchIds)', {
-            // قائمة فارغة = لا شيء (لا خطأ صياغة في IN)
-            branchIds: branchIds.length ? branchIds : [NO_BRANCH],
-          })
-        : qb;
+    /** يقيّد استعلاماً فيه الموظف باسم `employee` بالفروع والفريق */
+    const inBranches = <T extends ObjectLiteral>(qb: SelectQueryBuilder<T>) => {
+      if (branchIds) {
+        qb.andWhere('employee.branchId IN (:...branchIds)', {
+          // قائمة فارغة = لا شيء (لا خطأ صياغة في IN)
+          branchIds: branchIds.length ? branchIds : [NO_BRANCH],
+        });
+      }
+      if (team) qb.andWhere('employee.id = ANY(:teamIds)', { teamIds: team });
+      return qb;
+    };
 
     const { today, zone } = period;
     const windowEnd = dayKeyInZone(
@@ -978,8 +988,8 @@ export class DashboardService {
             .andWhere('employee.createdAt >= :windowStart', { windowStart })
             .getCount(),
         ]),
-        // المسير للشركة كلها: لا يُعرض ضمن أرقام فرع
-        withPayroll && !branchIds
+        // المسير للشركة كلها: لا يُعرض ضمن أرقام فرع ولا لنطاق الفريق
+        withPayroll && !branchIds && !team
           ? manager.find(Payroll, {
               where: { tenantId },
               order: { year: 'DESC', month: 'DESC' },

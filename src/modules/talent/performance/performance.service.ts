@@ -13,9 +13,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import Decimal from 'decimal.js';
 import { DataSource, EntityManager, In, Not } from 'typeorm';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
   scopedBranchIds,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
+  scopedEmployeeIds,
 } from '../../branches/branch-scope';
 import { PERMS } from '../../../common/constants/permissions';
 import { DomainEvents } from '../../../common/events/domain-events';
@@ -75,7 +76,7 @@ export class PerformanceService {
       .addSelect('COUNT(*)::int', 'count')
       .where('r.tenantId = :tenantId', { tenantId })
       .andWhere('r.cycleId IN (:...ids)', { ids: cycles.map((c) => c.id) });
-    restrictToScopedBranches(qb, 'e.branchId');
+    restrictToScopedEmployeeRows(qb, 'e');
     const rows = await qb
       .groupBy('r.cycleId')
       .addGroupBy('r.status')
@@ -197,10 +198,10 @@ export class PerformanceService {
 
   // ═══════════════════════════ التقييمات ═══════════════════════════
 
-  /** تقييمات الشركة (مقيّدة بفروع المستخدم) */
+  /** تقييمات الشركة (مقيّدة بفروع المستخدم وفريقه) */
   reviews(tenantId: string, q: ReviewQueryDto): Promise<PerformanceReview[]> {
     const qb = this.reviewQuery(tenantId);
-    restrictToScopedBranches(qb, 'e.branchId');
+    restrictToScopedEmployeeRows(qb, 'e');
     if (q.cycleId) qb.andWhere('r.cycleId = :cycleId', q);
     if (q.status) qb.andWhere('r.status = :status', q);
     return qb.orderBy('e.fullName', 'ASC').getMany();
@@ -246,7 +247,7 @@ export class PerformanceService {
     if (!own && !reviewer && !staff)
       throw new NotFoundException(REVIEW_NOT_FOUND);
     if (staff && !own && !reviewer) {
-      assertBranchVisible(review.employee?.branchId, REVIEW_NOT_FOUND);
+      assertEmployeeVisible(review.employee, REVIEW_NOT_FOUND);
     }
     return review;
   }
@@ -416,7 +417,7 @@ export class PerformanceService {
         where: { id: review.employeeId, tenantId },
         select: { id: true, branchId: true },
       });
-      assertBranchVisible(employee?.branchId, REVIEW_NOT_FOUND);
+      assertEmployeeVisible(employee, REVIEW_NOT_FOUND);
     }
     if (review.employeeId === user.employeeId) {
       throw new ForbiddenException('لا يقيّم الموظف نفسه');
@@ -443,12 +444,14 @@ export class PerformanceService {
       return chosen.filter((e) => e.status !== 'terminated');
     }
     const branches = scopedBranchIds();
+    const team = scopedEmployeeIds();
     return manager.find(Employee, {
       where: {
         tenantId,
         status: Not('terminated'),
         ...(dto.departmentId && { departmentId: dto.departmentId }),
         ...(branches && { branchId: In(branches) }),
+        ...(team && { id: In(team) }),
       },
     });
   }

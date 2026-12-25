@@ -1,13 +1,13 @@
 // src/modules/talent/talent-access.ts
-// مساعدات مشتركة: موظفو الشركة داخل فروع المستخدم، وهل يملك صلاحية بعينها
+// مساعدات مشتركة: موظفو الشركة داخل فروع المستخدم وفريقه، وهل يملك صلاحية بعينها
 // (للمدير المباشر بلا صلاحية: يملأ تقييم فريقه وحده).
 import { NotFoundException } from '@nestjs/common';
 import { EntityManager, In } from 'typeorm';
-import { assertBranchVisible } from '../branches/branch-scope';
+import { assertEmployeeVisible } from '../branches/branch-scope';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { Employee } from '../employees/entities/employee.entity';
 
-/** موظفو الشركة بالمعرّفات، كلهم داخل فروع المستخدم وإلا 404 */
+/** موظفو الشركة بالمعرّفات، كلهم داخل فروع المستخدم وفريقه وإلا 404 */
 export async function visibleEmployees(
   manager: EntityManager,
   tenantId: string,
@@ -22,7 +22,7 @@ export async function visibleEmployees(
     throw new NotFoundException('موظف غير موجود');
   }
   for (const employee of employees) {
-    assertBranchVisible(employee.branchId, 'موظف غير موجود');
+    assertEmployeeVisible(employee, 'موظف غير موجود');
   }
   return employees;
 }

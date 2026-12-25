@@ -24,6 +24,7 @@ import { UpdateShiftDto } from './dto/update-shift.dto';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 // ✅ استيراد الثوابت
 import { PERMS } from '../../common/constants/permissions';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('SHIFTS'))
 @Controller('shifts')
@@ -32,6 +33,7 @@ export class ShiftsController {
   constructor(private readonly shiftsService: ShiftsService) {}
 
   /** إضافة وقت دوام */
+  @CompanyWide()
   @Post()
   @Permissions(PERMS.SHIFT_CREATE)
   @UseGuards(PermissionsGuard)
@@ -48,6 +50,7 @@ export class ShiftsController {
   }
 
   /** تعديل وقت دوام */
+  @CompanyWide()
   @Patch(':id')
   @Permissions(PERMS.SHIFT_UPDATE)
   @UseGuards(PermissionsGuard)

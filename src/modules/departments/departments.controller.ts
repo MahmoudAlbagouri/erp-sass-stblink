@@ -19,6 +19,7 @@ import { UpdateDepartmentDto } from './dto/update-department.dto';
 import { DepartmentsOverviewDto } from './dto/department-overview.dto';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { PERMS } from '../../common/constants/permissions';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('DEPARTMENTS'))
 @Controller('departments')
@@ -27,6 +28,7 @@ export class DepartmentsController {
   constructor(private readonly departmentsService: DepartmentsService) {}
 
   /** إضافة قسم */
+  @CompanyWide()
   @Post()
   @Permissions(PERMS.DEPARTMENT_CREATE)
   @UseGuards(PermissionsGuard)
@@ -47,6 +49,7 @@ export class DepartmentsController {
 
   // ✅ لازم تكون قبل ':id' حتى لا يعتبرها Nest بارامتر id
   /** الأقسام مع عدد موظفي كل قسم */
+  @CompanyWide()
   @Get('stats')
   @Permissions(PERMS.DEPARTMENT_VIEW)
   @UseGuards(PermissionsGuard)
@@ -59,6 +62,7 @@ export class DepartmentsController {
    * وعدد موظفيه ومن بلا مدير مباشر منهم، وحالة خيار «رئيس القسم يعتمد طلبات
    * قسمه» من إعدادات الموارد البشرية.
    */
+  @CompanyWide()
   @Get('overview')
   @Permissions(PERMS.DEPARTMENT_VIEW)
   @UseGuards(PermissionsGuard)
@@ -69,6 +73,7 @@ export class DepartmentsController {
   }
 
   /** تعديل قسم */
+  @CompanyWide()
   @Patch(':id')
   @Permissions(PERMS.DEPARTMENT_UPDATE)
   @UseGuards(PermissionsGuard)
@@ -81,6 +86,7 @@ export class DepartmentsController {
   }
 
   /** حذف قسم */
+  @CompanyWide()
   @Delete(':id')
   @Permissions(PERMS.DEPARTMENT_DELETE)
   @UseGuards(PermissionsGuard)

@@ -22,7 +22,7 @@ import {
 import { BiometricSyncService } from '../attendance/biometric-sync.service';
 import { AuthzService } from '../authz/authz.service';
 import { revokeUserSessions } from '../auth/auth-sessions';
-import { assertBranchVisible } from '../branches/branch-scope';
+import { assertEmployeeVisible } from '../branches/branch-scope';
 import { Contract } from '../contracts/entities/contract.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import {
@@ -213,7 +213,7 @@ export class OffboardingService {
       where: { id: employeeId, tenantId: user.tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     return employee;
   }
 
@@ -513,7 +513,7 @@ export class OffboardingService {
       lock: { mode: 'pessimistic_write' },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     return employee;
   }
 

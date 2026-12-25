@@ -20,6 +20,7 @@ import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BranchesService } from './branches.service';
 import { CreateBranchDto, UpdateBranchDto } from './dto/branch.dto';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 /**
  * الفروع متاحة لكل الشركات مهما كانت باقتها: شركة تستخدم الموارد البشرية فقط
@@ -56,6 +57,7 @@ export class BranchesController {
   }
 
   /** إضافة فرع */
+  @CompanyWide()
   @Post()
   @Permissions(PERMS.BRANCH_MANAGE)
   @UseGuards(PermissionsGuard)
@@ -64,6 +66,7 @@ export class BranchesController {
   }
 
   /** تعديل فرع أو إيقافه */
+  @CompanyWide()
   @Patch(':id')
   @Permissions(PERMS.BRANCH_MANAGE)
   @UseGuards(PermissionsGuard)
@@ -76,6 +79,7 @@ export class BranchesController {
   }
 
   /** حذف فرع (بلا مخازن ولا مستخدمين مقيَّدين به) */
+  @CompanyWide()
   @Delete(':id')
   @Permissions(PERMS.BRANCH_MANAGE)
   @UseGuards(PermissionsGuard)

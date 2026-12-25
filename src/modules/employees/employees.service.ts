@@ -13,10 +13,13 @@ import { User } from '../users/entities/user.entity';
 import { clearTermination } from './termination-reasons';
 import { generateEmployeeCode } from './utils/employee-code.util';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
+  assertEmployeeInTeam,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
   scopedBranchIds,
+  scopedEmployeeIds,
 } from '../branches/branch-scope';
+import { DomainEvents } from '../../common/events/domain-events';
 import { resolveBranchId } from '../branches/branches.util';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { assertResidency } from './residency.util';
@@ -74,6 +77,7 @@ export class EmployeesService {
     @InjectRepository(User) private userRepo: Repository<User>,
     private readonly files: FilesService,
     private readonly hrSettings: HrSettingsService,
+    private readonly events: DomainEvents,
   ) {}
 
   private async checkNationalIdUniqueness(
@@ -179,8 +183,13 @@ export class EmployeesService {
 
   async findAll(tenantId: string): Promise<Employee[]> {
     const allowed = scopedBranchIds();
+    const team = scopedEmployeeIds();
     return this.repo.find({
-      where: { tenantId, ...(allowed ? { branchId: In(allowed) } : {}) },
+      where: {
+        tenantId,
+        ...(allowed ? { branchId: In(allowed) } : {}),
+        ...(team ? { id: In(team) } : {}),
+      },
       relations: CARD_RELATIONS,
       order: { createdAt: 'DESC' },
     });
@@ -229,7 +238,7 @@ export class EmployeesService {
     });
 
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     return employee;
   }
 
@@ -254,7 +263,7 @@ export class EmployeesService {
       .leftJoinAndSelect('employee.photo', 'photo')
       .leftJoinAndSelect('employee.manager', 'manager')
       .where('employee.tenantId = :tenantId', { tenantId });
-    restrictToScopedBranches(qb, 'employee.branchId');
+    restrictToScopedEmployeeRows(qb, 'employee');
 
     if (filters.branchId) {
       qb.andWhere('employee.branchId = :branchId', {
@@ -322,7 +331,7 @@ export class EmployeesService {
     });
 
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
 
     if (dto.nationalityType || dto.iqamaExpiryDate !== undefined) {
       assertResidency(
@@ -340,7 +349,14 @@ export class EmployeesService {
       await this.checkNationalIdUniqueness(dto.nationalId, tenantId, id);
     }
     await this.files.assertOwned(employeeFileIds(dto), tenantId);
+    const structureChanged =
+      (dto.managerId !== undefined &&
+        (dto.managerId ?? null) !== (employee.managerId ?? null)) ||
+      (dto.departmentId !== undefined &&
+        (dto.departmentId ?? null) !== (employee.departmentId ?? null));
     if (dto.managerId && dto.managerId !== employee.managerId) {
+      // من نطاقه فريقه لا ينقل موظفاً تحت مدير خارج فريقه
+      assertEmployeeInTeam(dto.managerId, 'المدير غير موجود');
       await assertManagerAllowed(
         this.repo.manager,
         tenantId,
@@ -424,6 +440,9 @@ export class EmployeesService {
         employee.id,
         employeePin(employee),
       );
+    }
+    if (structureChanged) {
+      this.events.emit('org.structure_changed', { tenantId });
     }
     return this.findForCard(employee.id, tenantId);
   }

@@ -35,8 +35,8 @@
 
 1. **الباك إند**: كيان + **هجرة** (`src/database/migrations`، الـ synchronize
    مغلق) + DTO بتعليق `/** */` فوق كل حقل يحتاج شرحاً (يظهر في Swagger) + الخدمة
-   + `@Permissions` / `@RequiresFeature` / `@CheckQuota` + تقييد الفروع للقوائم
-   (`branches/branch-scope.ts`).
+   + `@Permissions` / `@RequiresFeature` / `@CheckQuota` + تقييد الفروع والفريق
+   للقوائم (`branches/branch-scope.ts`)، و`@CompanyWide()` لإجراء على الشركة كلها.
 2. **الاختبارات**: e2e في `test/` لكل سلوك جديد (يعمل على قاعدة `*_test`)، ثم
    شغّل الـ suites المتأثرة كاملة لا الجديد وحده.
 3. **الويب**: `types/` و`stores/` والصفحة، ومرآة الصلاحيات والمميزات

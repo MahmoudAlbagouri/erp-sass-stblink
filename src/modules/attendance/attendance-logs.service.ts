@@ -16,8 +16,8 @@ import {
   Repository,
 } from 'typeorm';
 import {
-  assertBranchVisible,
-  restrictToScopedBranches,
+  assertEmployeeVisible,
+  restrictToScopedEmployeeRows,
 } from '../branches/branch-scope';
 import {
   AttendanceLog,
@@ -97,7 +97,8 @@ export class AttendanceLogsService {
       .leftJoinAndSelect('log.device', 'device')
       .where('log.tenantId = :tenantId', { tenantId: user.tenantId });
     // الحضور يتبع فرع الموظف (لا فرع الجهاز الذي بصم عليه)
-    restrictToScopedBranches(qb, 'employee.branchId');
+    // وبنطاق «فريقه فقط» لا تظهر بصمة رقم غير مربوط بموظف
+    restrictToScopedEmployeeRows(qb, 'employee');
     if (query.branchId) {
       qb.andWhere('employee.branchId = :branchId', {
         branchId: query.branchId,
@@ -155,7 +156,7 @@ export class AttendanceLogsService {
       select: { id: true, branchId: true },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
 
     const where: FindOptionsWhere<AttendanceLog> = {
       tenantId: user.tenantId,

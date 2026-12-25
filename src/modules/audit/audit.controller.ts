@@ -11,8 +11,10 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuditService } from './audit.service';
 import { AuditQueryDto, EntityAuditQueryDto } from './dto/audit-query.dto';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('AUDIT'))
+@CompanyWide()
 @Controller('audit')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Permissions(PERMS.AUDIT_VIEW)

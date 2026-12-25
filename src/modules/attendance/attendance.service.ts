@@ -5,7 +5,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, In, DataSource, EntityManager } from 'typeorm';
-import { assertBranchVisible } from '../branches/branch-scope';
+import {
+  assertBranchVisible,
+  assertEmployeeVisible,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { BiometricDevice } from './entities/biometric-device.entity';
 import {
   AttendanceLog,
@@ -83,9 +87,11 @@ export class AttendanceService {
         where: { id: log.employeeId },
         select: { id: true, branchId: true },
       });
-      assertBranchVisible(employee?.branchId, 'سجل البصمة غير موجود');
+      assertEmployeeVisible(employee, 'سجل البصمة غير موجود');
       return;
     }
+    // رقم غير مربوط: لا يراه نطاق «فريقه فقط»
+    assertEmployeeInTeam(null, 'سجل البصمة غير موجود');
     if (log.deviceId) {
       const device = await this.deviceRepo.findOne({
         where: { id: log.deviceId },
@@ -386,7 +392,7 @@ export class AttendanceService {
       where: { id: dto.employeeId, tenantId: user.tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
 
     const punchTime = new Date(dto.punchTime);
     const now = new Date();

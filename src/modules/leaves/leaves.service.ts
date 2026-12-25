@@ -7,7 +7,10 @@ import {
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import {
   LeaveRequest,
   LeaveStatus,
@@ -403,6 +406,7 @@ export class LeavesService {
       relations: LEAVE_RELATIONS,
     });
     if (!leave) throw new NotFoundException('طلب الإجازة غير موجود');
+    assertEmployeeInTeam(leave.employeeId, 'طلب الإجازة غير موجود');
     return leave;
   }
 
@@ -422,6 +426,7 @@ export class LeavesService {
     const status = dto.status as LeaveStatus;
     const leave = await this.repo.findOne({ where: { id, tenantId } });
     if (!leave) throw new NotFoundException('طلب الإجازة غير موجود في مؤسستك');
+    assertEmployeeInTeam(leave.employeeId, 'طلب الإجازة غير موجود في مؤسستك');
     assertStatusTransition(
       leave.status,
       status,

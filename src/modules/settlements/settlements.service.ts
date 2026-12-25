@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, MoreThanOrEqual, Not, Repository } from 'typeorm';
-import { restrictToScopedBranches } from '../branches/branch-scope';
+import {
+  restrictToScopedEmployeeRows,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import Decimal from 'decimal.js';
 import {
   moneyDecimalsOf,
@@ -461,6 +464,7 @@ export class SettlementsService {
     });
 
     if (!settlement) throw new NotFoundException('التسوية غير موجودة');
+    assertEmployeeInTeam(settlement.employeeId, 'التسوية غير موجودة');
     if (settlement.isDisbursed) {
       throw new BadRequestException('هذه التسوية مصروفة مسبقاً');
     }
@@ -492,7 +496,7 @@ export class SettlementsService {
       .leftJoinAndSelect('s.employee', 'employee')
       .leftJoinAndSelect('s.disbursedBy', 'disbursedBy') // ✅ جلب بيانات المستخدم الذي قام بالصرف
       .where('s.tenantId = :tenantId', { tenantId });
-    restrictToScopedBranches(qb, 'employee.branchId');
+    restrictToScopedEmployeeRows(qb, 'employee');
 
     return qb.orderBy('s.createdAt', 'DESC').getMany();
   }

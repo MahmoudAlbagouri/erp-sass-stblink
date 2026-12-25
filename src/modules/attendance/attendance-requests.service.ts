@@ -26,7 +26,11 @@ import { DomainEvents } from '../../common/events/domain-events';
 import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockRequest } from '../approvals/request-lock';
-import { assertBranchVisible, scopedBranchIds } from '../branches/branch-scope';
+import {
+  scopedBranchIds,
+  assertEmployeeVisible,
+  restrictToScopedEmployees,
+} from '../branches/branch-scope';
 import { Employee } from '../employees/entities/employee.entity';
 import { loadRoster, type Roster } from '../shifts/utils/roster';
 import { User } from '../users/entities/user.entity';
@@ -373,7 +377,7 @@ export class AttendanceRequestsService {
       relations: { employee: true },
     });
     if (!request) throw new NotFoundException('الطلب غير موجود');
-    assertBranchVisible(request.employee?.branchId, 'الطلب غير موجود');
+    assertEmployeeVisible(request.employee, 'الطلب غير موجود');
     return this.view(request, request.employee);
   }
 
@@ -556,6 +560,7 @@ export class AttendanceRequestsService {
           : ['00000000-0000-0000-0000-000000000000'],
       });
     }
+    if (scoped) restrictToScopedEmployees(qb, 'employee.id');
     const [rows, total] = await qb
       .orderBy(`(r.status = 'pending')`, 'DESC')
       .addOrderBy('r.created_at', 'DESC')

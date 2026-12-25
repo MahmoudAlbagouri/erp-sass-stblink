@@ -1,4 +1,5 @@
 // src/common/types/auth.types.ts
+import type { DataScope } from '../constants/data-scope';
 import type { Request } from 'express';
 
 /** صلاحية كما تُخزَّن داخل الـ JWT */
@@ -78,6 +79,10 @@ export interface CurrentUserData {
   timezone?: string;
   /** الفروع المقيَّد بها (فارغة = كل الفروع) */
   branchIds?: string[];
+  /** نطاق رؤية الموظفين من دوره: all أو team (انظر branches/branch-scope.ts) */
+  dataScope?: DataScope;
+  /** الفريق المسموح حين يكون النطاق team (هو ومن تحته)؛ null = كل الموظفين */
+  teamEmployeeIds?: string[] | null;
   /** جلسة الدخول التي صدر لها التوكن */
   sessionId?: string;
   /**

@@ -24,8 +24,10 @@ import {
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 // ✅ استيراد الثوابت
 import { PERMS } from '../../common/constants/permissions';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('ROLES'))
+@CompanyWide()
 @Controller('roles')
 @UseGuards(JwtAuthGuard)
 export class RolesController {

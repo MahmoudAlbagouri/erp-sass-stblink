@@ -50,6 +50,8 @@ export class RolesService {
     const roleData = {
       name: dto.name,
       scope: dto.scope,
+      // أدوار النظام لا تخص موظفي شركة
+      dataScope: isSystem ? 'all' : (dto.dataScope ?? 'all'),
       permissions: await this.resolvePermissions(
         dto.permissionIds,
         user,
@@ -119,6 +121,9 @@ export class RolesService {
     }
 
     if (dto.name) role.name = dto.name;
+    if (dto.dataScope && role.scope !== PermissionScope.SYSTEM) {
+      role.dataScope = dto.dataScope;
+    }
 
     const saved = await this.roleRepo.save(role);
     // موظفو الدور (وبدلاؤهم في التفويض) يرون التغيير من طلبهم التالي

@@ -22,7 +22,11 @@ import {
 } from 'typeorm';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
-import { assertBranchVisible, scopedBranchIds } from '../branches/branch-scope';
+import {
+  scopedBranchIds,
+  assertEmployeeVisible,
+  scopedEmployeeIds,
+} from '../branches/branch-scope';
 import { Employee } from '../employees/entities/employee.entity';
 import { ShiftAssignment } from '../shifts/entities/shift-assignment.entity';
 import { ShiftRotation } from '../shifts/entities/shift-rotation.entity';
@@ -87,7 +91,7 @@ export class ShiftPlanningService {
       select: { id: true, branchId: true },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
 
     const [{ today }, rows, shifts, rotations] = await Promise.all([
       tenantCalendarOf(manager, tenantId),
@@ -150,10 +154,11 @@ export class ShiftPlanningService {
       await this.assertTargetExists(manager, tenantId, dto);
 
       const allowed = scopedBranchIds();
+      const team = scopedEmployeeIds();
       const employees = await manager.find(Employee, {
         where: {
           tenantId,
-          id: In(ids),
+          id: In(team ? ids.filter((id) => team.includes(id)) : ids),
           ...(allowed ? { branchId: In(allowed) } : {}),
         },
         select: { id: true, shiftId: true, branchId: true },
@@ -229,7 +234,7 @@ export class ShiftPlanningService {
         where: { id: row.employeeId, tenantId },
         select: { id: true, branchId: true },
       });
-      assertBranchVisible(employee?.branchId, 'التعيين غير موجود');
+      assertEmployeeVisible(employee, 'التعيين غير موجود');
       const { today } = await tenantCalendarOf(manager, tenantId);
       if (toDayKey(row.effectiveFrom) <= today) {
         throw new ConflictException(

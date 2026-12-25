@@ -19,8 +19,10 @@ import type {
   CurrentUserData,
   JwtPayload,
 } from '../../common/types/auth.types';
+import type { DataScope } from '../../common/constants/data-scope';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { delegatedAccess } from '../approvals/delegations.util';
+import { teamMemberIds } from '../approvals/org.util';
 import { AuthSession } from '../auth/entities/auth-session.entity';
 import { TtlCache } from './ttl-cache';
 
@@ -38,6 +40,13 @@ export interface ResolvedAccess {
   permissions: readonly string[];
   /** الفروع المقيَّد بها (فارغة = كل الفروع) */
   branchIds: readonly string[];
+  /** نطاق رؤية الموظفين بعد التفويض (انظر scopeOf) */
+  dataScope: DataScope;
+  /**
+   * الفريق حين يكون النطاق team: هو نفسه ومن تحته في الهيكل (ومن ينوب عنهم،
+   * وقسمه إن كان رئيسه والشركة فعّلت ذلك). null = كل الموظفين.
+   */
+  teamEmployeeIds: readonly string[] | null;
   /** بصمة ما سبق: تتغير بتغير أي منه (X-Access-Version) */
   version: string;
 }
@@ -56,6 +65,7 @@ interface RoleEntry {
   id: string;
   name: string;
   permissions: readonly string[];
+  dataScope: DataScope;
 }
 
 const USER_TTL_MS = 60_000;
@@ -112,6 +122,10 @@ export class AuthzService {
       role: access.role,
       permissions: [...access.permissions],
       branchIds: [...access.branchIds],
+      dataScope: access.dataScope,
+      teamEmployeeIds: access.teamEmployeeIds
+        ? [...access.teamEmployeeIds]
+        : null,
       country: payload.country,
       currency: payload.currency,
       timezone: payload.timezone,
@@ -179,6 +193,18 @@ export class AuthzService {
     this.invalidateTenant(event.tenantId);
   }
 
+  /**
+   * تغيّر الهيكل (مدير مباشر، موظف جديد، رئيس قسم، نهاية خدمة): فرق «فريقه
+   * فقط» تتغير، فنمسح مستخدمي الشركة.
+   */
+  @OnEvent('employee.manager_changed')
+  @OnEvent('employee.onboarded')
+  @OnEvent('employee.terminated')
+  @OnEvent('org.structure_changed')
+  onStructureChanged(event: { tenantId: string }): void {
+    this.invalidateTenant(event.tenantId);
+  }
+
   // ─── التحميل من القاعدة ──────────────────────────────────────────────────
 
   private async loadSession(sessionId: string): Promise<SessionState | null> {
@@ -231,16 +257,29 @@ export class AuthzService {
     if (!user || user.status !== UserStatus.ACTIVE) return null;
 
     const role = user.roleId ? await this.role(user.roleId) : null;
+    const scoped = !!user.tenantId && !user.isSuperAdmin && !user.isSystemAdmin;
+    const today = scoped
+      ? (await tenantCalendarOf(this.manager, user.tenantId!)).today
+      : '';
     // صلاحيات فُوِّضت له اليوم (بديل عن موظف في إجازة): تدخل مع صلاحيات دوره
-    const delegated =
-      user.tenantId && !user.isSuperAdmin && !user.isSystemAdmin
-        ? await delegatedAccess(
-            this.manager,
-            user.tenantId,
-            user.id,
-            (await tenantCalendarOf(this.manager, user.tenantId)).today,
+    const delegated = scoped
+      ? await delegatedAccess(this.manager, user.tenantId!, user.id, today)
+      : {
+          permissions: [],
+          branchIds: [],
+          teamScoped: false,
+          fromEmployeeIds: [],
+        };
+    const dataScope = scoped ? scopeOf(role, delegated.teamScoped) : 'all';
+    const teamEmployeeIds =
+      dataScope === 'team'
+        ? await this.teamOf(
+            user.tenantId!,
+            user.employeeId,
+            today,
+            delegated.fromEmployeeIds,
           )
-        : { permissions: [], branchIds: [] };
+        : null;
 
     const permissions = [
       ...new Set([...(role?.permissions ?? []), ...delegated.permissions]),
@@ -273,19 +312,52 @@ export class AuthzService {
       role: roleClaim,
       permissions,
       branchIds,
+      dataScope,
+      teamEmployeeIds,
       version: fingerprint([
         identity,
         roleClaim?.id ?? null,
         permissions,
         branchIds,
+        dataScope,
       ]),
     };
+  }
+
+  /**
+   * هو نفسه ومن تحته، وفرق من فوّضوه صلاحياتهم اليوم — بلا ملف موظف لا فريق له
+   * فلا يرى أحداً.
+   */
+  private async teamOf(
+    tenantId: string,
+    employeeId: string | null,
+    today: string,
+    delegators: readonly string[],
+  ): Promise<string[]> {
+    if (!employeeId) return [];
+    const [settings] = await this.manager.query<{ head: boolean }[]>(
+      `SELECT "departmentHeadApproves" AS head FROM hr_settings
+        WHERE "tenantId" = $1`,
+      [tenantId],
+    );
+    const teams = await Promise.all(
+      [employeeId, ...delegators].map((id) =>
+        teamMemberIds(
+          this.manager,
+          tenantId,
+          id,
+          today,
+          settings?.head ?? false,
+        ),
+      ),
+    );
+    return [...new Set([employeeId, ...teams.flat()])].sort();
   }
 
   private role(roleId: string): Promise<RoleEntry | null> {
     return this.roles.get(roleId, async () => {
       const [row] = await this.manager.query<RoleEntry[]>(
-        `SELECT r.id, r.name,
+        `SELECT r.id, r.name, r.data_scope AS "dataScope",
                 ARRAY(SELECT p.name::text
                         FROM roles_permissions_permissions rp
                         JOIN permissions p ON p.id = rp."permissionsId"
@@ -321,6 +393,8 @@ function supportIdentity(payload: JwtPayload): CurrentUserData {
     role: null,
     permissions: [],
     branchIds: [],
+    dataScope: 'all',
+    teamEmployeeIds: null,
     supportBy: payload.supportBy,
     country: payload.country,
     currency: payload.currency,
@@ -334,4 +408,15 @@ function legacySupport(payload: JwtPayload): CurrentUserData | null {
     ...supportIdentity(payload),
     accessVersion: fingerprint(['support', payload.tenantId]),
   };
+}
+
+/**
+ * النطاق يتبع دور المستخدم نفسه. من لا صلاحيات لدوره (أو لا دور له) وجاءته
+ * صلاحيات بالتفويض من دور نطاقه «فريقه فقط» يُقيَّد بالفريق — وفريقه يشمل فريق
+ * من ينوب عنه — فلا يصير التفويض طريقاً لرؤية الشركة كلها.
+ */
+function scopeOf(role: RoleEntry | null, delegatedTeam: boolean): DataScope {
+  if (role?.dataScope === 'team') return 'team';
+  if (delegatedTeam && !role?.permissions.length) return 'team';
+  return 'all';
 }

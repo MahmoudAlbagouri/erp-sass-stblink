@@ -120,3 +120,28 @@ export async function substitutedBy(
     [tenantId, employeeId, today],
   );
 }
+
+/**
+ * فريق الموظف كما يراه النظام كله (مركز الطلبات ونطاق «فريقه فقط»): من تحته في
+ * الهيكل بكل المستويات، وموظفو قسمه إن كان رئيسه (و`departmentHead` مفعّل في
+ * الشركة)، ومثلهم لمن ينوب عنه اليوم — عداه هو.
+ */
+export async function teamMemberIds(
+  manager: EntityManager,
+  tenantId: string,
+  employeeId: string,
+  today: string,
+  departmentHead: boolean,
+): Promise<string[]> {
+  const absent = await substitutedBy(manager, tenantId, employeeId, today);
+  const people = [employeeId, ...absent.map((a) => a.employeeId)];
+  const teams = await Promise.all(
+    people.flatMap((id) => [
+      subordinateIds(manager, tenantId, id),
+      departmentHead
+        ? departmentMemberIds(manager, tenantId, id)
+        : Promise.resolve<string[]>([]),
+    ]),
+  );
+  return [...new Set(teams.flat())].filter((id) => id !== employeeId);
+}

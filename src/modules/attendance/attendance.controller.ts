@@ -50,6 +50,7 @@ import {
   assertReportFormat,
   sendReportBuffer,
 } from '../../common/reports/report.service';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 const importUpload = FileInterceptor('file', {
   storage: memoryStorage(),
@@ -69,6 +70,7 @@ export class AttendanceController {
   ) {}
 
   /** إضافة جهاز بصمة */
+  @CompanyWide()
   @Post('devices')
   @Permissions(PERMS.BIOMETRIC_DEVICE_CREATE)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -82,6 +84,7 @@ export class AttendanceController {
   }
 
   /** إرسال موظف (وبصماته المحفوظة) إلى جهاز ZKTeco ليُسجَّل عليه */
+  @CompanyWide()
   @Post('devices/:id/push-user/:employeeId')
   @Permissions(PERMS.BIOMETRIC_DEVICE_SYNC)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -95,6 +98,7 @@ export class AttendanceController {
   }
 
   /** إرسال كل الموظفين النشطين (وبصماتهم المحفوظة) لجهاز ZKTeco */
+  @CompanyWide()
   @Post('devices/:id/sync-users')
   @Permissions(PERMS.BIOMETRIC_DEVICE_SYNC)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -108,6 +112,7 @@ export class AttendanceController {
   }
 
   /** ما يُكتب في إعدادات الجهاز ليتصل بالسيرفر */
+  @CompanyWide()
   @Get('devices/:id/setup')
   @Permissions(PERMS.BIOMETRIC_DEVICE_VIEW)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -121,6 +126,7 @@ export class AttendanceController {
   }
 
   /** آخر أوامر جهاز ZKTeco وحالاتها: في الطابور، نُفّذ، رفضه الجهاز، أو لم يرد عليه */
+  @CompanyWide()
   @Get('devices/:id/commands')
   @Permissions(PERMS.BIOMETRIC_DEVICE_VIEW)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -133,6 +139,7 @@ export class AttendanceController {
   }
 
   /** مفتاح إرسال جديد لجهاز Hikvision أو API (القديم يتوقف فوراً) */
+  @CompanyWide()
   @Post('devices/:id/regenerate-key')
   @Permissions(PERMS.BIOMETRIC_DEVICE_UPDATE)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -145,6 +152,7 @@ export class AttendanceController {
    * توثيق العنوان الجديد لجهاز ZKTeco مثبّت على عنوانه (تغيّر إنترنت الفرع):
    * يقبل اتصاله التالي، ويرفع الجهاز البصمات التي احتفظ بها.
    */
+  @CompanyWide()
   @Post('devices/:id/trust-ip')
   @Permissions(PERMS.BIOMETRIC_DEVICE_UPDATE)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -154,6 +162,7 @@ export class AttendanceController {
   }
 
   /** قائمة أجهزة البصمة وحالة اتصالها */
+  @CompanyWide()
   @Get('devices')
   @Permissions(PERMS.BIOMETRIC_DEVICE_VIEW)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -163,6 +172,7 @@ export class AttendanceController {
   }
 
   /** جهاز بصمة واحد */
+  @CompanyWide()
   @Get('devices/:id')
   @Permissions(PERMS.BIOMETRIC_DEVICE_VIEW)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -172,6 +182,7 @@ export class AttendanceController {
   }
 
   /** تعديل جهاز بصمة أو إيقافه */
+  @CompanyWide()
   @Patch('devices/:id')
   @Permissions(PERMS.BIOMETRIC_DEVICE_UPDATE)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -185,6 +196,7 @@ export class AttendanceController {
   }
 
   /** حذف جهاز بصمة (بصماته المسجّلة تبقى) */
+  @CompanyWide()
   @Delete('devices/:id')
   @Permissions(PERMS.BIOMETRIC_DEVICE_DELETE)
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
@@ -249,6 +261,7 @@ export class AttendanceController {
   }
 
   /** أرقام وصلت منها بصمات ولا يقابلها موظف */
+  @CompanyWide()
   @Get('unlinked-pins')
   @Permissions(PERMS.ATTENDANCE_LOGS_VIEW)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -258,6 +271,7 @@ export class AttendanceController {
   }
 
   /** ربط رقم على الجهاز بموظف، ومعه كل البصمات التي وصلت به من قبل */
+  @CompanyWide()
   @Post('unlinked-pins/link')
   @Permissions(PERMS.ATTENDANCE_LOGS_UPDATE)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -267,6 +281,7 @@ export class AttendanceController {
   }
 
   /** معاينة ملف بصمات (Excel/CSV): أعمدته وأول صفوفه وتخمين معانيها */
+  @CompanyWide()
   @Post('import/preview')
   @ApiConsumes('multipart/form-data')
   @Permissions(PERMS.ATTENDANCE_LOGS_IMPORT)
@@ -278,6 +293,7 @@ export class AttendanceController {
   }
 
   /** استيراد بصمات من ملف صدّره برنامج أي جهاز بصمة */
+  @CompanyWide()
   @Post('import')
   @ApiConsumes('multipart/form-data')
   @Permissions(PERMS.ATTENDANCE_LOGS_IMPORT)

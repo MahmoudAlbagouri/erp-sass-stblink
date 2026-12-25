@@ -14,7 +14,12 @@ import {
   PermissionScope,
 } from '../permissions/entities/permission.entity';
 import { filterTenantAssignablePermissions } from '../permissions/utils/permission-scope.util';
-import { scopedBranchIds } from '../branches/branch-scope';
+import {
+  scopedBranchIds,
+  scopedEmployeeIds,
+  restrictToScopedEmployees,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import type { SubstituteDto } from './dto/approvals.dto';
 import { PermissionDelegation } from './entities/permission-delegation.entity';
 import type { SubstituteMode } from './substitute.types';
@@ -92,6 +97,7 @@ export class DelegationsService {
     const manager = this.dataSource.manager;
     const absent = await this.absentee(manager, tenantId, employeeId);
     const branchIds = scopedBranchIds();
+    const team = scopedEmployeeIds();
     const candidates = await manager.query<SubstituteCandidate[]>(
       `SELECT e.id, e."fullName", e."employeeCode", e."jobTitle",
               d.name AS "departmentName",
@@ -110,6 +116,7 @@ export class DelegationsService {
         WHERE e.tenant_id = $1 AND e.id <> $2 AND e.status = 'active'
           AND e."deletedAt" IS NULL
           AND ($7::uuid[] IS NULL OR e.branch_id = ANY($7::uuid[]) OR e.id = $3)
+          AND ($8::uuid[] IS NULL OR e.id = ANY($8::uuid[]) OR e.id = $3)
         ORDER BY "isManager" DESC, "isTeammate" DESC, e."fullName"`,
       [
         tenantId,
@@ -119,6 +126,7 @@ export class DelegationsService {
         from,
         to,
         branchIds,
+        team,
       ],
     );
     return {
@@ -302,6 +310,9 @@ export class DelegationsService {
         userId: user.id,
         employeeId: user.employeeId ?? null,
       });
+    } else {
+      // نطاق «فريقه فقط»: تفويضات أفراد فريقه وحدها
+      restrictToScopedEmployees(qb, 'd.fromEmployeeId');
     }
     return qb.orderBy('d.createdAt', 'DESC').take(200).getMany();
   }
@@ -312,6 +323,7 @@ export class DelegationsService {
       where: { id, tenantId: user.tenantId },
     });
     if (!delegation) throw new NotFoundException('التفويض غير موجود');
+    assertEmployeeInTeam(delegation.fromEmployeeId, 'التفويض غير موجود');
     if (delegation.revokedAt) {
       throw new BadRequestException('أُلغي هذا التفويض من قبل');
     }

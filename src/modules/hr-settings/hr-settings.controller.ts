@@ -20,6 +20,7 @@ import {
   UpdateHrSettingsDto,
 } from './dto/hr-settings.dto';
 import { HrSettingsService } from './hr-settings.service';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('HR_SETTINGS'))
 @Controller('hr-settings')
@@ -40,6 +41,7 @@ export class HrSettingsController {
   }
 
   /** تأمينات راتب قبل حفظه بنفس حساب المسير (لا يُحفظ شيء) */
+  @CompanyWide()
   @Post('insurance-preview')
   @HttpCode(200)
   @NoAudit()
@@ -51,6 +53,7 @@ export class HrSettingsController {
   }
 
   /** راتب قبل حفظه: تأميناته وضريبته وصافيه المتوقع لشهر كامل (لا يُحفظ شيء) */
+  @CompanyWide()
   @Post('pay-preview')
   @HttpCode(200)
   @NoAudit()
@@ -62,6 +65,7 @@ export class HrSettingsController {
   }
 
   /** تعديل إعدادات الموارد البشرية: التأمينات، الضريبة، القروض، المهلة، ودورة الاعتماد */
+  @CompanyWide()
   @Patch()
   @Permissions(PERMS.HR_SETTINGS_MANAGE)
   update(

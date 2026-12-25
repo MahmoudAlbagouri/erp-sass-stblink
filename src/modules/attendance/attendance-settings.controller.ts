@@ -39,6 +39,7 @@ import {
   HolidayQueryDto,
   UpdateHolidayDto,
 } from './dto/holiday.dto';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('ATTENDANCE'))
 @Controller('attendance')
@@ -63,6 +64,7 @@ export class AttendanceSettingsController {
   }
 
   /** يقفل الحضور حتى يوم، أو يرفع القفل (null) — يُسجَّل من فعل ومتى */
+  @CompanyWide()
   @Patch('lock')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -84,6 +86,7 @@ export class AttendanceSettingsController {
   }
 
   /** تعديل سياسة الحضور. إيقاف نسخ البصمات يحذف كل القوالب المحفوظة */
+  @CompanyWide()
   @Patch('settings')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -110,6 +113,7 @@ export class AttendanceSettingsController {
   }
 
   /** إضافة عطلة رسمية (يوم أو فترة) */
+  @CompanyWide()
   @Post('holidays')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -122,6 +126,7 @@ export class AttendanceSettingsController {
   }
 
   /** تعديل عطلة رسمية */
+  @CompanyWide()
   @Patch('holidays/:id')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
@@ -135,6 +140,7 @@ export class AttendanceSettingsController {
   }
 
   /** حذف عطلة رسمية */
+  @CompanyWide()
   @Delete('holidays/:id')
   @HttpCode(204)
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)

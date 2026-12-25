@@ -477,6 +477,7 @@ export class AuthService {
       locale,
       permissions: user.permissions ?? [],
       branchIds: user.branchIds ?? [],
+      dataScope: user.dataScope ?? 'all',
       plan,
     };
   }

@@ -16,7 +16,7 @@ import {
   type AttendanceStatus,
   toDayKey,
 } from '../attendance/attendance-days';
-import { scopedBranchIds } from '../branches/branch-scope';
+import { scopedBranchIds, scopedEmployeeIds } from '../branches/branch-scope';
 import { Department } from '../departments/entities/department.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import type { StoredFile } from '../files/entities/stored-file.entity';
@@ -109,6 +109,8 @@ export class OrgChartService {
     const manager = this.dataSource.manager;
     const { today, zone } = await tenantCalendarOf(manager, tenantId);
     const branchIds = scopedBranchIds();
+    // نطاق «فريقه فقط»: الشجرة تبدأ منه وتشمل من تحته فقط
+    const team = scopedEmployeeIds();
 
     const [employees, departments, withAttendance] = await Promise.all([
       manager.find(Employee, {
@@ -116,6 +118,7 @@ export class OrgChartService {
           tenantId,
           status: Not('terminated' as const),
           ...(branchIds ? { branchId: In(branchIds) } : {}),
+          ...(team ? { id: In(team) } : {}),
         },
         relations: [
           'department',
@@ -353,9 +356,15 @@ export class OrgChartService {
     if (dto.managerId) {
       await assertManagerAllowed(manager, user.tenantId, null, dto.managerId);
     }
+    const headChanged =
+      dto.managerId !== undefined && dto.managerId !== department.managerId;
     if (dto.managerId !== undefined) department.managerId = dto.managerId;
     if (dto.color !== undefined) department.color = dto.color;
     await manager.save(Department, department);
+    // رئيس القسم جزء من تعريف «الفريق»: تتجدد صلاحيات النطاق فوراً
+    if (headChanged) {
+      this.events.emit('org.structure_changed', { tenantId: user.tenantId });
+    }
   }
 
   /** من سيوضع تحت رئيس قسمه (بلا حفظ) */
@@ -397,6 +406,9 @@ export class OrgChartService {
         moved += 1;
       }
     });
+    if (moved) {
+      this.events.emit('org.structure_changed', { tenantId: user.tenantId });
+    }
     return { moved };
   }
 
@@ -439,11 +451,13 @@ export class OrgChartService {
     ids: string[],
   ): Promise<Employee[]> {
     const branchIds = scopedBranchIds();
+    const team = scopedEmployeeIds();
     const employees = await manager.find(Employee, {
       where: {
         id: In(ids),
         tenantId,
         ...(branchIds ? { branchId: In(branchIds) } : {}),
+        ...(team ? { id: In(ids.filter((id) => team.includes(id))) } : {}),
       },
     });
     if (employees.length !== new Set(ids).size) {

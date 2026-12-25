@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import {
   ResignationRequest,
   ResignationStatus,
@@ -102,6 +105,7 @@ export class ResignationsService {
     const { tenantId } = user;
     const request = await this.reqRepo.findOne({ where: { id, tenantId } });
     if (!request) throw new NotFoundException('طلب الاستقالة غير موجود');
+    assertEmployeeInTeam(request.employeeId, 'طلب الاستقالة غير موجود');
 
     if (request.status !== ResignationStatus.PENDING) {
       throw new BadRequestException(
@@ -229,6 +233,7 @@ export class ResignationsService {
       relations: ['employee'],
     });
     if (!request) throw new NotFoundException('طلب الاستقالة غير موجود');
+    assertEmployeeInTeam(request.employeeId, 'طلب الاستقالة غير موجود');
     return request;
   }
 }

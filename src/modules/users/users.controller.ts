@@ -26,8 +26,10 @@ import {
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('USERS'))
+@CompanyWide()
 @Controller('users')
 @UseGuards(JwtAuthGuard, SubscriptionGuard)
 export class UsersController {

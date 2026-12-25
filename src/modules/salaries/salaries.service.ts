@@ -2,7 +2,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { Salary } from './entities/salary.entity';
 import { CreateSalaryDto } from './dto/create-salary.dto';
 import { UpdateSalaryDto } from './dto/update-salary.dto';
@@ -95,6 +98,7 @@ export class SalariesService {
       relations: ['employee', 'employee.department'], // ✅ ضروري للتصدير الفردي
     });
     if (!salary) throw new NotFoundException('الراتب غير موجود');
+    assertEmployeeInTeam(salary.employeeId, 'الراتب غير موجود');
     return salary;
   }
 
@@ -118,6 +122,7 @@ export class SalariesService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!salary) throw new NotFoundException('الراتب غير موجود');
+      assertEmployeeInTeam(salary.employeeId, 'الراتب غير موجود');
       const given = givenAmounts(fields);
       const rest = { ...fields };
       for (const field of SALARY_AMOUNT_FIELDS) delete rest[field];

@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Advance, AdvanceStatus } from './entities/advance.entity';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
@@ -117,6 +120,7 @@ export class AdvancesService {
       relations: ['employee', 'disbursedBy'],
     });
     if (!advance) throw new NotFoundException('السلفة غير موجودة');
+    assertEmployeeInTeam(advance.employeeId, 'السلفة غير موجودة');
     return advance;
   }
 
@@ -129,6 +133,7 @@ export class AdvancesService {
     const status = dto.status as AdvanceStatus;
     const advance = await this.repo.findOne({ where: { id, tenantId } });
     if (!advance) throw new NotFoundException('السلفة غير موجودة');
+    assertEmployeeInTeam(advance.employeeId, 'السلفة غير موجودة');
     assertStatusTransition(
       advance.status,
       status,
@@ -206,6 +211,7 @@ export class AdvancesService {
   ): Promise<Advance> {
     const advance = await this.repo.findOne({ where: { id, tenantId } });
     if (!advance) throw new NotFoundException('السلفة غير موجودة');
+    assertEmployeeInTeam(advance.employeeId, 'السلفة غير موجودة');
     if (advance.status !== AdvanceStatus.APPROVED) {
       throw new BadRequestException(
         'لا يمكن صرف سلفة غير معتمدة (يجب اعتمادها أولاً)',

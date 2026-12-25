@@ -7,6 +7,10 @@
 //
 // بلا سياق (مهمة مجدولة، جهاز كاشير أو بصمة يتصل بمفتاحه، اختبار يستدعي الخدمة
 // مباشرة) أو لمستخدم غير مقيَّد: النطاق null = كل الفروع.
+//
+// ونطاق الفريق بجانبه: دور نطاقه «فريقه فقط» يرى صاحبه نفسه ومن تحته في الهيكل
+// (authz يحسبهم). الاثنان يُطبَّقان معاً (AND) على بيانات الموظفين: بدوال
+// «Employee» أدناه، لا بدوال الفروع وحدها.
 import { AsyncLocalStorage } from 'async_hooks';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { In, type ObjectLiteral, type SelectQueryBuilder } from 'typeorm';
@@ -119,13 +123,100 @@ export function restrictToScopedBranches<T extends ObjectLiteral>(
     : qb;
 }
 
+// ═══════════════════════════ نطاق الفريق ═══════════════════════════
+
+const teamStorage = new AsyncLocalStorage<readonly string[] | null>();
+
+/** ينفّذ `work` وفريق المستخدم `employeeIds` نافذ (null = كل الموظفين) */
+export function runInTeamScope<T>(
+  employeeIds: readonly string[] | null,
+  work: () => T,
+): T {
+  return teamStorage.run(employeeIds, work);
+}
+
+/** موظفو النطاق لشرط ANY، أو null إذا لم يكن الطلب مقيَّداً بفريق */
+export function scopedEmployeeIds(): string[] | null {
+  const team = teamStorage.getStore() ?? null;
+  return team ? orNothing(team) : null;
+}
+
+export function isEmployeeAllowed(employeeId?: string | null): boolean {
+  const team = teamStorage.getStore() ?? null;
+  return !team || (!!employeeId && team.includes(employeeId));
+}
+
+type EmployeeRef = { id?: string | null; branchId?: string | null };
+
+/** موظف داخل فروع المستخدم وفريقه */
+export function isEmployeeVisible(
+  employee: EmployeeRef | null | undefined,
+): boolean {
+  return isBranchAllowed(employee?.branchId) && isEmployeeAllowed(employee?.id);
+}
+
+/** موظف خارج فروع المستخدم أو فريقه يُعامل كغير موجود (404 لا 403) */
+export function assertEmployeeVisible(
+  employee: EmployeeRef | null | undefined,
+  notFoundMessage: string,
+): void {
+  if (!isEmployeeVisible(employee)) {
+    throw new NotFoundException(notFoundMessage);
+  }
+}
+
+/** سجل موظف (بمعرّفه وحده) خارج الفريق: غير موجود */
+export function assertEmployeeInTeam(
+  employeeId: string | null | undefined,
+  notFoundMessage: string,
+): void {
+  if (!isEmployeeAllowed(employeeId)) {
+    throw new NotFoundException(notFoundMessage);
+  }
+}
+
+/** يقيّد استعلاماً بفريق النطاق. `column` معرّف الموظف مثل ‎"e.id"‎ */
+export function restrictToScopedEmployees<T extends ObjectLiteral>(
+  qb: SelectQueryBuilder<T>,
+  column: string,
+): SelectQueryBuilder<T> {
+  const ids = scopedEmployeeIds();
+  return ids
+    ? qb.andWhere(`${column} = ANY(:scopedEmployeeIds)`, {
+        scopedEmployeeIds: ids,
+      })
+    : qb;
+}
+
 /**
- * شرط find لسجل يتبع موظفاً (سلفة، إجازة، عقد...): موظفو فروع النطاق فقط.
+ * بيانات موظفين: فروع النطاق وفريقه معاً. `alias` اسم جدول الموظفين في
+ * الاستعلام (يُقيَّد ‎alias.branchId‎ و‎alias.id‎).
+ */
+export function restrictToScopedEmployeeRows<T extends ObjectLiteral>(
+  qb: SelectQueryBuilder<T>,
+  alias: string,
+): SelectQueryBuilder<T> {
+  restrictToScopedBranches(qb, `${alias}.branchId`);
+  return restrictToScopedEmployees(qb, `${alias}.id`);
+}
+
+/**
+ * شرط find لسجل يتبع موظفاً (سلفة، إجازة، عقد...): موظفو فروع النطاق وفريقه.
  * يُفرد داخل where: ‎{ tenantId, ...scopedEmployeeWhere() }‎
  */
 export function scopedEmployeeWhere(): {
-  employee?: { branchId: ReturnType<typeof In<string>> };
+  employee?: {
+    branchId?: ReturnType<typeof In<string>>;
+    id?: ReturnType<typeof In<string>>;
+  };
 } {
-  const ids = scopedBranchIds();
-  return ids ? { employee: { branchId: In(ids) } } : {};
+  const branchIds = scopedBranchIds();
+  const employeeIds = scopedEmployeeIds();
+  if (!branchIds && !employeeIds) return {};
+  return {
+    employee: {
+      ...(branchIds && { branchId: In(branchIds) }),
+      ...(employeeIds && { id: In(employeeIds) }),
+    },
+  };
 }

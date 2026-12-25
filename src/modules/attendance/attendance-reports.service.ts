@@ -9,9 +9,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, DataSource, In, Repository } from 'typeorm';
 import {
-  assertBranchVisible,
   scopedBranchIds,
   scopedEmployeeWhere,
+  assertEmployeeVisible,
+  scopedEmployeeIds,
 } from '../branches/branch-scope';
 import { AttendanceLog } from './entities/attendance-log.entity';
 import { Shift } from '../shifts/entities/shift.entity';
@@ -97,11 +98,13 @@ export class AttendanceReportsService {
     const day = dayKeyInZone(dayStart, zone);
 
     const allowed = scopedBranchIds();
+    const team = scopedEmployeeIds();
     const employees = await this.dataSource.getRepository(Employee).find({
       where: {
         tenantId: user.tenantId,
         status: 'active',
         ...(allowed ? { branchId: In(allowed) } : {}),
+        ...(team ? { id: In(team) } : {}),
       },
       relations: ['shift'],
       order: { fullName: 'ASC' },
@@ -237,7 +240,7 @@ export class AttendanceReportsService {
       relations: ['shift'],
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
-    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+    assertEmployeeVisible(employee, 'الموظف غير موجود');
     return this.monthlyReportFor(employee, month, year);
   }
 

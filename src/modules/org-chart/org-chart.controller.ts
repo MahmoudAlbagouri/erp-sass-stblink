@@ -31,6 +31,7 @@ import {
   UpdateOrgEmployeeDto,
 } from './dto/org-chart.dto';
 import { OrgChartService } from './org-chart.service';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('ORG_CHART'))
 @Controller('org-chart')
@@ -47,6 +48,7 @@ export class OrgChartController {
   }
 
   /** نقل موظف أو أكثر تحت مدير في الهيكل */
+  @CompanyWide()
   @Patch('move')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'employee' })
@@ -59,6 +61,7 @@ export class OrgChartController {
   }
 
   /** ترتيب من يتبعون مديراً واحداً */
+  @CompanyWide()
   @Patch('reorder')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   async reorder(@CurrentUser() user: CurrentUserData, @Body() dto: ReorderDto) {
@@ -67,6 +70,7 @@ export class OrgChartController {
   }
 
   /** تعديل بطاقة موظف من الهيكل: مسماه وقسمه ومديره وصورته */
+  @CompanyWide()
   @Patch('employees/:id')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'employee' })
@@ -80,6 +84,7 @@ export class OrgChartController {
   }
 
   /** رئيس قسم ولونه في الهيكل */
+  @CompanyWide()
   @Patch('departments/:id')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'department' })
@@ -93,6 +98,7 @@ export class OrgChartController {
   }
 
   /** معاينة التوزيع التلقائي على رؤساء الأقسام (بلا حفظ) */
+  @CompanyWide()
   @Post('auto-assign/preview')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   autoAssignPreview(
@@ -103,6 +109,7 @@ export class OrgChartController {
   }
 
   /** التوزيع التلقائي: كل موظف بلا مدير تحت رئيس قسمه */
+  @CompanyWide()
   @Post('auto-assign')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'employee' })

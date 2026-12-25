@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import type { TaxCategory } from '../hr-settings/income-tax.util';
 import { PayrollTaxService } from './payroll-tax.service';
+import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 const CATEGORY_LABEL: Record<TaxCategory, string> = {
   main: 'جهة عمل أصلية',
@@ -32,6 +33,7 @@ const CATEGORY_LABEL: Record<TaxCategory, string> = {
 };
 
 @ApiTags(apiTag('PAYROLL'))
+@CompanyWide()
 @Controller('payroll-tax')
 @UseGuards(JwtAuthGuard, SubscriptionGuard, PermissionsGuard)
 export class PayrollTaxController {

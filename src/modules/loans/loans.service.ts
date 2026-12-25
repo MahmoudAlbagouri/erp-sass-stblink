@@ -8,7 +8,10 @@ import Decimal from 'decimal.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
-import { scopedEmployeeWhere } from '../branches/branch-scope';
+import {
+  scopedEmployeeWhere,
+  assertEmployeeInTeam,
+} from '../branches/branch-scope';
 import { Loan, LoanStatus } from './entities/loan.entity';
 import { CreateLoanDto, MIN_LOAN_INSTALLMENTS } from './dto/create-loan.dto';
 import { DomainEvents } from '../../common/events/domain-events';
@@ -221,6 +224,7 @@ export class LoansService {
       relations: ['employee'],
     });
     if (!loan) throw new NotFoundException('القرض غير موجود');
+    assertEmployeeInTeam(loan.employeeId, 'القرض غير موجود');
     return loan;
   }
 
@@ -233,6 +237,7 @@ export class LoansService {
     const status = dto.status as LoanStatus;
     const loan = await this.repo.findOne({ where: { id, tenantId } });
     if (!loan) throw new NotFoundException('القرض غير موجود');
+    assertEmployeeInTeam(loan.employeeId, 'القرض غير موجود');
     assertStatusTransition(
       loan.status,
       status,
