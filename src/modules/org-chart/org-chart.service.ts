@@ -16,7 +16,11 @@ import {
   type AttendanceStatus,
   toDayKey,
 } from '../attendance/attendance-days';
-import { scopedBranchIds, scopedEmployeeIds } from '../branches/branch-scope';
+import {
+  scopedBranchIds,
+  scopedEmployeeIds,
+  assertManagerInTeam,
+} from '../branches/branch-scope';
 import { Department } from '../departments/entities/department.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import type { StoredFile } from '../files/entities/stored-file.entity';
@@ -263,6 +267,8 @@ export class OrgChartService {
   /** نقل موظف أو أكثر تحت مدير (سحب وإفلات)، أو إلى قمة الهيكل */
   async move(user: CurrentUserData, dto: MoveEmployeesDto): Promise<void> {
     const ids = [...new Set(dto.employeeIds)];
+    // نطاق «فريقه فقط»: النقل داخل فريقه، تحت مدير منه
+    assertManagerInTeam(dto.managerId);
     await this.dataSource.transaction(async (manager) => {
       const employees = await this.visibleEmployees(
         manager,
@@ -321,9 +327,13 @@ export class OrgChartService {
     const managerChanged =
       dto.managerId !== undefined &&
       dto.managerId !== (employee.managerId ?? null);
+    if (managerChanged) assertManagerInTeam(dto.managerId);
     if (managerChanged && dto.managerId) {
       await assertManagerAllowed(manager, user.tenantId, id, dto.managerId);
     }
+    const departmentChanged =
+      dto.departmentId !== undefined &&
+      (dto.departmentId ?? null) !== (employee.departmentId ?? null);
     if (dto.departmentId) {
       const exists = await manager.existsBy(Department, {
         id: dto.departmentId,
@@ -341,6 +351,10 @@ export class OrgChartService {
     if (dto.photoFileId !== undefined) employee.photoFileId = dto.photoFileId;
     await manager.save(Employee, employee);
     if (managerChanged) this.announce(user, [id], dto.managerId ?? null);
+    // القسم يدخل في فريق رئيسه (إن كان رئيس القسم يعتمد)
+    if (departmentChanged) {
+      this.events.emit('org.structure_changed', { tenantId: user.tenantId });
+    }
   }
 
   async updateDepartment(

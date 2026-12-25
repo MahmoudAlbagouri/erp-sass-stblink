@@ -13,11 +13,12 @@ import { User } from '../users/entities/user.entity';
 import { clearTermination } from './termination-reasons';
 import { generateEmployeeCode } from './utils/employee-code.util';
 import {
-  assertEmployeeInTeam,
   assertEmployeeVisible,
   restrictToScopedEmployeeRows,
   scopedBranchIds,
   scopedEmployeeIds,
+  managerWithinTeam,
+  assertManagerInTeam,
 } from '../branches/branch-scope';
 import { DomainEvents } from '../../common/events/domain-events';
 import { resolveBranchId } from '../branches/branches.util';
@@ -98,7 +99,16 @@ export class EmployeesService {
     }
   }
 
-  async create(dto: CreateEmployeeDto, tenantId: string): Promise<Employee> {
+  /**
+   * `ownEmployeeId`: ملف من يضيف. بنطاق «فريقه فقط» يدخل الجديد فريقه: تحت
+   * المدير المختار من الفريق، وإلا تحته هو.
+   */
+  async create(
+    dto: CreateEmployeeDto,
+    tenantId: string,
+    ownEmployeeId?: string | null,
+  ): Promise<Employee> {
+    const managerId = managerWithinTeam(dto.managerId, ownEmployeeId);
     assertResidency(
       await this.hrSettings.countryOf(tenantId),
       dto.nationalityType,
@@ -123,13 +133,8 @@ export class EmployeesService {
       tenantId,
       dto.branchId,
     );
-    if (dto.managerId) {
-      await assertManagerAllowed(
-        this.repo.manager,
-        tenantId,
-        null,
-        dto.managerId,
-      );
+    if (managerId) {
+      await assertManagerAllowed(this.repo.manager, tenantId, null, managerId);
     }
 
     const MAX_RETRIES = 3;
@@ -148,6 +153,7 @@ export class EmployeesService {
         branchId,
         employeeCode,
         attendancePin,
+        managerId: managerId ?? null,
         user: user ?? undefined,
         tenantId,
         iqamaExpiryDate: dto.iqamaExpiryDate
@@ -165,6 +171,10 @@ export class EmployeesService {
           saved.id,
           employeePin(saved),
         );
+        // موظف تحت مدير: فرق المديرين (نطاق «فريقه فقط») تتجدد فوراً
+        if (managerId) {
+          this.events.emit('org.structure_changed', { tenantId });
+        }
         return await this.findForCard(saved.id, tenantId);
       } catch (error: unknown) {
         const pgError = error as { code?: string; detail?: string };
@@ -354,9 +364,14 @@ export class EmployeesService {
         (dto.managerId ?? null) !== (employee.managerId ?? null)) ||
       (dto.departmentId !== undefined &&
         (dto.departmentId ?? null) !== (employee.departmentId ?? null));
+    if (
+      dto.managerId !== undefined &&
+      (dto.managerId ?? null) !== (employee.managerId ?? null)
+    ) {
+      // من نطاقه فريقه لا ينقل موظفاً تحت مدير خارج فريقه ولا يُخرجه منه
+      assertManagerInTeam(dto.managerId);
+    }
     if (dto.managerId && dto.managerId !== employee.managerId) {
-      // من نطاقه فريقه لا ينقل موظفاً تحت مدير خارج فريقه
-      assertEmployeeInTeam(dto.managerId, 'المدير غير موجود');
       await assertManagerAllowed(
         this.repo.manager,
         tenantId,

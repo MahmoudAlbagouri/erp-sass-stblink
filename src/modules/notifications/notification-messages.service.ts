@@ -8,7 +8,6 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
-import { COMPANY_WIDE_MESSAGE } from '../../common/constants/data-scope';
 import { scopedEmployeeIds } from '../branches/branch-scope';
 import { FilesService } from '../files/files.service';
 import { PERMS } from '../../common/constants/permissions';
@@ -184,13 +183,15 @@ export class NotificationMessagesService {
         'الإرسال للجميع أو لفروع وأقسام يحتاج صلاحية الإرسال الجماعي',
       );
     }
-    // نطاق «فريقه فقط»: يراسل أفراد فريقه بأسمائهم لا الشركة أو فروعها
-    const team = scopedEmployeeIds();
-    if (team && BROADCAST_KINDS.includes(dto.kind)) {
-      throw new ForbiddenException(COMPANY_WIDE_MESSAGE);
-    }
     const ids = [...new Set(dto.ids ?? [])];
-    if (team && ids.some((id) => !team.includes(id))) {
+    // نطاق «فريقه فقط»: المراسلة بالأسماء لأفراد فريقه. الجماعي (للجميع أو
+    // فروع أو أقسام) يسري على الشركة كما هو لمن أُسندت له صلاحيته
+    const team = scopedEmployeeIds();
+    if (
+      team &&
+      dto.kind === 'employees' &&
+      ids.some((id) => !team.includes(id))
+    ) {
       throw new NotFoundException('الموظف غير موجود');
     }
     if (dto.kind !== 'all' && ids.length === 0) {

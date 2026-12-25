@@ -47,7 +47,6 @@ import {
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
 import { formatDate, formatMoney } from '../../common/utils/format.util';
-import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 const EMPLOYEE_STATUS_LABELS: Record<Employee['status'], string> = {
   active: 'نشط',
@@ -124,7 +123,6 @@ export class EmployeesController {
   }
 
   /** تهيئة موظف جديد دفعة واحدة: ملفه، حسابه، عقده، راتبه */
-  @CompanyWide()
   @Post('onboard')
   @Permissions(PERMS.EMPLOYEE_ONBOARD)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
@@ -143,13 +141,16 @@ export class EmployeesController {
   }
 
   /** إضافة موظف */
-  @CompanyWide()
   @Post()
   @Permissions(PERMS.EMPLOYEE_CREATE)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
   @CheckQuota('max_employees')
-  create(@Body() dto: CreateEmployeeDto, @CurrentTenantId() tenantId: string) {
-    return this.employeesService.create(dto, tenantId);
+  create(
+    @Body() dto: CreateEmployeeDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() currentUser: CurrentUserData,
+  ) {
+    return this.employeesService.create(dto, tenantId, currentUser.employeeId);
   }
 
   // ✅ الفلترة المتقدمة — لازم تكون قبل route ':id'
@@ -350,7 +351,6 @@ export class EmployeesController {
   }
 
   /** حذف موظف */
-  @CompanyWide()
   @Delete(':id')
   @Permissions(PERMS.EMPLOYEE_DELETE)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)

@@ -13,7 +13,7 @@ import {
   DepartmentsOverviewDto,
 } from './dto/department-overview.dto';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
-import { scopedBranchIds } from '../branches/branch-scope';
+import { scopedBranchIds, scopedEmployeeIds } from '../branches/branch-scope';
 
 interface OverviewRow {
   id: string;
@@ -48,11 +48,13 @@ export class DepartmentsService {
       this.repo.manager.query<OverviewRow[]>(
         `SELECT d.id, d.name, d.color,
                 COUNT(e.id) FILTER (WHERE e.status <> 'terminated'
-                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[])))::int
+                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[]))
+                  AND ($3::uuid[] IS NULL OR e.id = ANY($3::uuid[])))::int
                   AS "employeesCount",
                 COUNT(e.id) FILTER (WHERE e.status <> 'terminated'
                   AND e.manager_id IS NULL AND e.id IS DISTINCT FROM d.manager_id
-                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[])))::int
+                  AND ($2::uuid[] IS NULL OR e.branch_id = ANY($2::uuid[]))
+                  AND ($3::uuid[] IS NULL OR e.id = ANY($3::uuid[])))::int
                   AS "withoutManagerCount",
                 COUNT(e.id)::int AS "linkedCount",
                 h.id AS "headId", h."fullName" AS "headName",
@@ -67,7 +69,8 @@ export class DepartmentsService {
           WHERE d.tenant_id = $1
           GROUP BY d.id, h.id, u.id
           ORDER BY d.name`,
-        [tenantId, scopedBranchIds()],
+        // العدّ ضمن فروعه وفريقه؛ linkedCount للشركة كلها (يمنع حذف قسم فيه موظفون)
+        [tenantId, scopedBranchIds(), scopedEmployeeIds()],
       ),
       this.hrSettings.get(tenantId),
     ]);
@@ -124,11 +127,15 @@ export class DepartmentsService {
   async findAllWithCounts(
     tenantId: string,
   ): Promise<Array<Department & { employeesCount: number }>> {
+    const team = scopedEmployeeIds();
     const departments = await this.repo
       .createQueryBuilder('department')
       .loadRelationCountAndMap(
         'department.employeesCount',
         'department.employees',
+        'member',
+        // نطاق «فريقه فقط»: عدد فريقه في كل قسم
+        (qb) => (team ? qb.andWhere('member.id IN (:...team)', { team }) : qb),
       )
       .where('department.tenantId = :tenantId', { tenantId })
       .orderBy('department.name', 'ASC')

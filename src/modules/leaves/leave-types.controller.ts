@@ -33,7 +33,6 @@ import {
 } from './dto/leave-type.dto';
 import { LeaveTypesService } from './leave-types.service';
 import { LeaveBalancesService } from './leave-balances.service';
-import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('LEAVES'))
 @Controller('leaves')
@@ -65,7 +64,6 @@ export class LeaveTypesController {
   }
 
   /** إضافة أنواع من قوالب الدولة (الموجود لا يُمس) */
-  @CompanyWide()
   @Post('types/templates')
   @Permissions(PERMS.LEAVE_TYPES_MANAGE)
   applyTemplates(
@@ -76,7 +74,6 @@ export class LeaveTypesController {
   }
 
   /** إضافة نوع إجازة */
-  @CompanyWide()
   @Post('types')
   @Permissions(PERMS.LEAVE_TYPES_MANAGE)
   create(@CurrentTenantId() tenantId: string, @Body() dto: CreateLeaveTypeDto) {
@@ -84,7 +81,6 @@ export class LeaveTypesController {
   }
 
   /** تعديل نوع إجازة: يسري على الطلبات الجديدة، لا على ما قُدّم */
-  @CompanyWide()
   @Patch('types/:id')
   @Permissions(PERMS.LEAVE_TYPES_MANAGE)
   update(
@@ -96,7 +92,6 @@ export class LeaveTypesController {
   }
 
   /** حذف نوع لم يُطلب قط (المستعمل يُوقف بـ active: false) */
-  @CompanyWide()
   @Delete('types/:id')
   @Permissions(PERMS.LEAVE_TYPES_MANAGE)
   remove(

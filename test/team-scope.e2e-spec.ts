@@ -2,7 +2,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { PERMS } from '../src/common/constants/permissions';
 import { Employee } from '../src/modules/employees/entities/employee.entity';
@@ -268,24 +268,113 @@ describe('Team data scope (e2e)', () => {
     expect(overview.hr!.payroll).toBeNull();
   });
 
-  it('company-wide actions are 403 even with the permission', async () => {
-    const forbidden = (res: request.Response) => {
-      expect(res.status).toBe(403);
-      expect(JSON.stringify(res.body)).toContain('فريقه فقط');
-    };
-    await api().get('/payroll').set(auth(teamToken)).expect(forbidden);
+  /** M بنطاق فريقه ومعه صلاحيات الإدارة (يُربط ملف M بهذا الحساب) */
+  const managerToken = () =>
+    loginAs(m, 'team', [
+      ...VIEW,
+      PERMS.EMPLOYEE_UPDATE.name,
+      PERMS.EMPLOYEE_DELETE.name,
+      PERMS.EMPLOYEE_ONBOARD.name,
+      PERMS.ORG_CHART_MANAGE.name,
+      PERMS.DEPARTMENT_VIEW.name,
+      PERMS.DEPARTMENT_CREATE.name,
+    ]);
+  const forbidden = (res: request.Response) => {
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).toContain('فريقه فقط');
+  };
+
+  it('strictly company-wide actions are 403 even with the permission', async () => {
+    const token = await managerToken();
+    // المسير فيه رواتب الشركة كلها
+    await api().get('/payroll').set(auth(token)).expect(forbidden);
+    // التوزيع التلقائي ينقل موظفي الشركة كلها
+    await api()
+      .post('/org-chart/auto-assign')
+      .set(auth(token))
+      .send({})
+      .expect(forbidden);
+    // حساب دخول بدور: وإلا أنشأ حساباً بدور «كل الموظفين» ودخل به
+    await api()
+      .post('/employees/onboard')
+      .set(auth(token))
+      .send({
+        fullName: 'بحساب',
+        nationalityType: 'saudi',
+        user: {
+          username: 'escape',
+          email: 'escape@test.local',
+          password: 'secret123',
+        },
+      })
+      .expect(forbidden);
+  });
+
+  it('company-scope permissions work on the whole company when granted', async () => {
+    const token = await managerToken();
     await api()
       .patch('/hr-settings')
-      .set(auth(teamToken))
+      .set(auth(token))
       .send({ departmentHeadApproves: true })
-      .expect(forbidden);
+      .expect(200);
+    const department = data<{ id: string }>(
+      await api()
+        .post('/departments')
+        .set(auth(token))
+        .send({ name: 'المبيعات' })
+        .expect(201),
+    );
+    // أعداد الأقسام: فريقه وحده
+    await dataSource
+      .getRepository(Employee)
+      .update({ id: In([a.id, x.id]) }, { departmentId: department.id });
+    const overview = data<{
+      departments: { id: string; employeesCount: number }[];
+    }>(await api().get('/departments/overview').set(auth(token)).expect(200));
+    expect(
+      overview.departments.find((d) => d.id === department.id)?.employeesCount,
+    ).toBe(1);
+  });
+
+  it('team-aware actions stay inside his team', async () => {
+    const token = await managerToken();
+    // موظف جديد بلا مدير: تحته هو، ويظهر في فريقه من الطلب التالي
+    const hired = data<Employee>(
+      await api()
+        .post('/employees')
+        .set(auth(token))
+        .send({ fullName: 'جديد', nationalityType: 'saudi' })
+        .expect(201),
+    );
+    expect(hired.managerId).toBe(m.id);
+    const list = rowsOf<Employee>(
+      await api().get('/employees').set(auth(token)).expect(200),
+    );
+    expect(idsOf(list)).toContain(hired.id);
     await api()
       .post('/employees')
-      .set(auth(teamToken))
-      .send({ fullName: 'جديد' })
-      .expect(forbidden);
-    // القراءة اللازمة للنماذج تبقى متاحة
-    await api().get('/hr-settings').set(auth(teamToken)).expect(200);
+      .set(auth(token))
+      .send({ fullName: 'خارج', nationalityType: 'saudi', managerId: x.id })
+      .expect(404);
+
+    // الهيكل: النقل داخل فريقه فقط، ولا يُخرج أحداً منه
+    const move = (employeeIds: string[], managerId: string | null) =>
+      api()
+        .patch('/org-chart/move')
+        .set(auth(token))
+        .send({ employeeIds, managerId });
+    await move([b.id], m.id).expect(200);
+    await move([b.id], x.id).expect(404);
+    await move([x.id], m.id).expect(404);
+    await move([b.id], null).expect(400);
+    await api()
+      .patch(`/employees/${b.id}`)
+      .set(auth(token))
+      .send({ managerId: null })
+      .expect(400);
+
+    await api().delete(`/employees/${x.id}`).set(auth(token)).expect(404);
+    await api().delete(`/employees/${hired.id}`).set(auth(token)).expect(200);
   });
 
   it('a manager change takes effect on the next request', async () => {

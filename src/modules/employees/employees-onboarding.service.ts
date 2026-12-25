@@ -4,6 +4,7 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, In, EntityManager } from 'typeorm';
@@ -41,6 +42,7 @@ import {
 } from '../branches/branches.util';
 
 import { DomainEvents } from '../../common/events/domain-events';
+import { managerWithinTeam, scopedEmployeeIds } from '../branches/branch-scope';
 import { FilesService } from '../files/files.service';
 import { assertManagerAllowed } from '../org-chart/org-rules.util';
 import { employeeFileIds } from './employees.service';
@@ -95,6 +97,15 @@ export class EmployeesOnboardingService {
         throw new ConflictException(
           `رقم الهوية "${dto.nationalId}" مستخدم بالفعل`,
         );
+    }
+
+    // نطاق «فريقه فقط»: الجديد يدخل فريقه، وحساب الدخول ودوره قرار شركة —
+    // وإلا أنشأ حساباً بدور «كل الموظفين» ودخل به
+    const managerId = managerWithinTeam(dto.managerId, currentUser.employeeId);
+    if (dto.user && scopedEmployeeIds()) {
+      throw new ForbiddenException(
+        'حساب الدخول ودوره على مستوى الشركة كلها، ونطاق دورك «فريقه فقط»: أضف ملف الموظف، ويُنشئ حسابه من نطاقه كل الموظفين',
+      );
     }
 
     // الهوية والشهادات ومرفقات العقد: ملفات مرفوعة لهذه الشركة فقط
@@ -173,8 +184,8 @@ export class EmployeesOnboardingService {
           result.user = user;
         }
 
-        if (dto.managerId) {
-          await assertManagerAllowed(manager, tenantId, null, dto.managerId);
+        if (managerId) {
+          await assertManagerAllowed(manager, tenantId, null, managerId);
         }
         const employeeCode = await generateEmployeeCode(
           manager.getRepository(Employee),
@@ -200,7 +211,7 @@ export class EmployeesOnboardingService {
           laborPersonId: dto.laborPersonId ?? null,
           nationalIdCardFileId: dto.nationalIdCardFileId,
           photoFileId: dto.photoFileId,
-          managerId: dto.managerId ?? null,
+          managerId: managerId ?? null,
           requestEligibilityDays: dto.requestEligibilityDays ?? null,
           phone: dto.phone,
           jobTitle: dto.jobTitle,

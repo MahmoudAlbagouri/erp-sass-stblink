@@ -48,7 +48,6 @@ export class OrgChartController {
   }
 
   /** نقل موظف أو أكثر تحت مدير في الهيكل */
-  @CompanyWide()
   @Patch('move')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'employee' })
@@ -61,7 +60,6 @@ export class OrgChartController {
   }
 
   /** ترتيب من يتبعون مديراً واحداً */
-  @CompanyWide()
   @Patch('reorder')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   async reorder(@CurrentUser() user: CurrentUserData, @Body() dto: ReorderDto) {
@@ -70,7 +68,6 @@ export class OrgChartController {
   }
 
   /** تعديل بطاقة موظف من الهيكل: مسماه وقسمه ومديره وصورته */
-  @CompanyWide()
   @Patch('employees/:id')
   @Permissions(PERMS.ORG_CHART_MANAGE)
   @Audited({ entity: 'employee' })

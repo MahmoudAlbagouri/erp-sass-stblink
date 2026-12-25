@@ -52,7 +52,6 @@ import {
   UpdateCandidateDto,
   UpdateOpeningDto,
 } from './dto/recruitment.dto';
-import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('TALENT'))
 @Controller('talent')
@@ -75,7 +74,6 @@ export class TalentController {
   }
 
   /** دورة تقييم جديدة (مسودة): الفترة والمعايير بأوزانها (مجموعها 100) */
-  @CompanyWide()
   @Post('review-cycles')
   @Permissions(PERMS.PERFORMANCE_MANAGE)
   createCycle(
@@ -87,7 +85,6 @@ export class TalentController {
   }
 
   /** تعديل دورة ما زالت مسودة */
-  @CompanyWide()
   @Patch('review-cycles/:id')
   @Permissions(PERMS.PERFORMANCE_MANAGE)
   updateCycle(
@@ -99,7 +96,6 @@ export class TalentController {
   }
 
   /** حذف دورة مسودة */
-  @CompanyWide()
   @Delete('review-cycles/:id')
   @Permissions(PERMS.PERFORMANCE_MANAGE)
   removeCycle(
@@ -110,7 +106,6 @@ export class TalentController {
   }
 
   /** فتح الدورة: تقييم لكل موظف نشط مختار (أو قسم، أو الكل في فروعك)، يملؤه مديره المباشر */
-  @CompanyWide()
   @Post('review-cycles/:id/open')
   @Permissions(PERMS.PERFORMANCE_MANAGE)
   openCycle(
@@ -122,7 +117,6 @@ export class TalentController {
   }
 
   /** إغلاق الدورة: لا تسليم بعده */
-  @CompanyWide()
   @Post('review-cycles/:id/close')
   @Permissions(PERMS.PERFORMANCE_MANAGE)
   closeCycle(
@@ -210,7 +204,6 @@ export class TalentController {
   }
 
   /** دورة تدريبية جديدة (مخططة): الموعد والساعات والتكلفة يوم الحدث */
-  @CompanyWide()
   @Post('courses')
   @Permissions(PERMS.TRAINING_MANAGE)
   createCourse(
@@ -222,7 +215,6 @@ export class TalentController {
   }
 
   /** تعديل دورة غير ملغاة */
-  @CompanyWide()
   @Patch('courses/:id')
   @Permissions(PERMS.TRAINING_MANAGE)
   updateCourse(
@@ -244,7 +236,6 @@ export class TalentController {
   }
 
   /** تسجيل موظفين في دورة مخططة (يُبلَّغون) */
-  @CompanyWide()
   @Post('courses/:id/enroll')
   @Permissions(PERMS.TRAINING_MANAGE)
   enroll(
@@ -257,7 +248,6 @@ export class TalentController {
   }
 
   /** تسجيل الدورة المخططة كمكتملة */
-  @CompanyWide()
   @Post('courses/:id/complete')
   @Permissions(PERMS.TRAINING_MANAGE)
   completeCourse(
@@ -268,7 +258,6 @@ export class TalentController {
   }
 
   /** إلغاء دورة مخططة بسبب من القائمة */
-  @CompanyWide()
   @Post('courses/:id/cancel')
   @Permissions(PERMS.TRAINING_MANAGE)
   cancelCourse(
@@ -280,7 +269,6 @@ export class TalentController {
   }
 
   /** نتيجة موظف في الدورة */
-  @CompanyWide()
   @Patch('enrollments/:id')
   @Permissions(PERMS.TRAINING_MANAGE)
   recordEnrollment(
@@ -292,7 +280,6 @@ export class TalentController {
   }
 
   /** حذف تسجيل خطأ (قبل نتيجته) */
-  @CompanyWide()
   @Delete('enrollments/:id')
   @Permissions(PERMS.TRAINING_MANAGE)
   unenroll(

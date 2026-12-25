@@ -37,7 +37,6 @@ import {
   UpdateRotationDto,
   UpdateSpecialPeriodDto,
 } from './dto/shift-planning.dto';
-import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 
 @ApiTags(apiTag('SHIFTS'))
 @Controller('attendance')
@@ -85,7 +84,6 @@ export class ShiftPlanningController {
   }
 
   /** إنشاء تناوب: أيام الدورة (وردية أو راحة) ويوم بدايتها */
-  @CompanyWide()
   @Post('rotations')
   @Permissions(PERMS.SHIFT_CREATE)
   createRotation(
@@ -96,7 +94,6 @@ export class ShiftPlanningController {
   }
 
   /** تعديل تناوب (الدورة ما لم تحكم أياماً مضت) */
-  @CompanyWide()
   @Patch('rotations/:id')
   @Permissions(PERMS.SHIFT_UPDATE)
   updateRotation(
@@ -108,7 +105,6 @@ export class ShiftPlanningController {
   }
 
   /** حذف تناوب غير معيَّن لأحد */
-  @CompanyWide()
   @Delete('rotations/:id')
   @HttpCode(204)
   @Permissions(PERMS.SHIFT_UPDATE)
@@ -130,7 +126,6 @@ export class ShiftPlanningController {
   }
 
   /** إضافة فترة رمضان: تُطبَّق فيها مواعيد رمضان للورديات التي لها موعده */
-  @CompanyWide()
   @Post('special-periods')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   createSpecialPeriod(
@@ -140,7 +135,6 @@ export class ShiftPlanningController {
     return this.planning.createSpecialPeriod(tenantId, dto);
   }
 
-  @CompanyWide()
   @Patch('special-periods/:id')
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
   updateSpecialPeriod(
@@ -151,7 +145,6 @@ export class ShiftPlanningController {
     return this.planning.updateSpecialPeriod(id, tenantId, dto);
   }
 
-  @CompanyWide()
   @Delete('special-periods/:id')
   @HttpCode(204)
   @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)

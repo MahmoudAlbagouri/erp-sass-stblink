@@ -12,7 +12,11 @@
 // (authz يحسبهم). الاثنان يُطبَّقان معاً (AND) على بيانات الموظفين: بدوال
 // «Employee» أدناه، لا بدوال الفروع وحدها.
 import { AsyncLocalStorage } from 'async_hooks';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { In, type ObjectLiteral, type SelectQueryBuilder } from 'typeorm';
 
 export interface BranchScope {
@@ -173,6 +177,45 @@ export function assertEmployeeInTeam(
   if (!isEmployeeAllowed(employeeId)) {
     throw new NotFoundException(notFoundMessage);
   }
+}
+
+/**
+ * تغيير مدير موظف بنطاق «فريقه فقط»: المدير الجديد من الفريق، ولا يُخرج أحداً
+ * من فريقه (بلا مدير = قمة الهيكل خارج فريقه). بلا نطاق فريق: لا شيء.
+ */
+export function assertManagerInTeam(
+  managerId: string | null | undefined,
+): void {
+  const team = teamStorage.getStore() ?? null;
+  if (!team) return;
+  if (!managerId) {
+    throw new BadRequestException(
+      'لا تُخرج موظفاً من فريقك: اختر له مديراً من فريقك',
+    );
+  }
+  if (!team.includes(managerId)) {
+    throw new NotFoundException('المدير غير موجود');
+  }
+}
+
+/**
+ * مدير موظف جديد: بنطاق «فريقه فقط» يدخل الفريق دائماً — المختار من الفريق،
+ * وإلا المستخدم نفسه. بلا نطاق فريق يبقى المختار كما هو.
+ */
+export function managerWithinTeam(
+  managerId: string | null | undefined,
+  ownEmployeeId: string | null | undefined,
+): string | null | undefined {
+  const team = teamStorage.getStore() ?? null;
+  if (!team) return managerId;
+  const chosen = managerId || ownEmployeeId;
+  if (!chosen) {
+    throw new BadRequestException(
+      'حسابك غير مرتبط بملف موظف: لا فريق تضيف إليه',
+    );
+  }
+  assertManagerInTeam(chosen);
+  return chosen;
 }
 
 /** يقيّد استعلاماً بفريق النطاق. `column` معرّف الموظف مثل ‎"e.id"‎ */
