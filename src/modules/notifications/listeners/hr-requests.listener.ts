@@ -176,7 +176,9 @@ export class HrRequestsListener {
   async onLeaveRequested(e: DomainEventMap['leave.requested']): Promise<void> {
     const employee = await this.lookup.employee(e.tenantId, e.employeeId);
     if (!employee) return;
-    const label = LEAVE_TYPE_LABEL[e.leaveType] ?? 'إجازة';
+    const label = e.leaveTypeName
+      ? `إجازة ${e.leaveTypeName}`
+      : (LEAVE_TYPE_LABEL[e.leaveType] ?? 'إجازة');
     const days = daysBetween(e.startDate, e.endDate);
     const period = `من ${dayText(e.startDate)} إلى ${dayText(e.endDate)} (${days} يوم)`;
     const details: NotificationDetail[] = [
@@ -226,7 +228,9 @@ export class HrRequestsListener {
   async onLeaveDecided(e: DomainEventMap['leave.decided']): Promise<void> {
     const decision = DECISION[e.status];
     if (!decision) return;
-    const label = LEAVE_TYPE_LABEL[e.leaveType] ?? 'إجازة';
+    const label = e.leaveTypeName
+      ? `إجازة ${e.leaveTypeName}`
+      : (LEAVE_TYPE_LABEL[e.leaveType] ?? 'إجازة');
     await this.notifier.notifySafe({
       tenantId: e.tenantId,
       type: 'leave_decision',

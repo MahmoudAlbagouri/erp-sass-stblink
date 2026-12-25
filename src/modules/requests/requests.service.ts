@@ -81,8 +81,9 @@ const RULES: Record<RequestType, TypeRule> = {
     sql: `SELECT 'leave' AS type, x.id, x."employeeId" AS "employeeId", x.status::text AS status,
                  x.tenant_id::text AS tenant, x."createdAt" AS "createdAt",
                  NULL::numeric AS amount, x."startDate"::text AS "startDate",
-                 x."endDate"::text AS "endDate", x.type::text AS detail, NULL::int AS count
-            FROM leave_requests x`,
+                 x."endDate"::text AS "endDate", COALESCE(lt.name, x.type::text) AS detail,
+                 NULL::int AS count
+            FROM leave_requests x LEFT JOIN leave_types lt ON lt.id = x.leave_type_id`,
   },
   advance: {
     label: 'سلفة',
@@ -617,7 +618,7 @@ export class RequestsService {
       case 'leave': {
         const leave = await manager.findOne(LeaveRequest, {
           where,
-          relations: ['attachments', 'substitute'],
+          relations: ['attachments', 'substitute', 'leaveType'],
         });
         if (!leave) throw missing();
         const from = day(leave.startDate)!;
@@ -630,13 +631,20 @@ export class RequestsService {
           fields: [
             {
               label: 'نوع الإجازة',
-              value: LEAVE_TYPE_LABEL[leave.type] ?? leave.type,
+              value:
+                leave.leaveType?.name ??
+                LEAVE_TYPE_LABEL[leave.type] ??
+                leave.type,
             },
             { label: 'من', value: from, format: 'date' },
             { label: 'إلى', value: to, format: 'date' },
             {
               label: 'المدة',
-              value: `${calculateDurationDays(leave.startDate, leave.endDate, true)} يوم`,
+              value: leave.minutes
+                ? `${leave.minutes} دقيقة`
+                : leave.halfDay
+                  ? `نصف يوم (${leave.halfDay === 'first' ? 'الأول' : 'الثاني'})`
+                  : `${Number(leave.days) || calculateDurationDays(leave.startDate, leave.endDate, true)} يوم`,
             },
           ],
           attachments: leave.attachments ?? [],

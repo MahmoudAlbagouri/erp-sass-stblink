@@ -20,6 +20,7 @@ import { Employee } from '../employees/entities/employee.entity';
 import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
 import { loadRoster, shiftLabel } from '../shifts/utils/roster';
 import { AttendanceService } from './attendance.service';
+import { AttendanceReportsService } from './attendance-reports.service';
 import type { MobilePunchDto } from './dto/my-attendance.dto';
 import {
   AttendanceLog,
@@ -53,6 +54,7 @@ export class MyAttendanceService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly attendance: AttendanceService,
+    private readonly reports: AttendanceReportsService,
     private readonly ingest: PunchIngestService,
     private readonly subscriptions: SubscriptionManagerService,
     private readonly settings: AttendanceSettingsService,
@@ -76,7 +78,7 @@ export class MyAttendanceService {
 
   async month(user: CurrentUserData, month: number, year: number) {
     const employee = await this.employeeOf(user);
-    return this.attendance.monthlyReportFor(employee, month, year);
+    return this.reports.monthlyReportFor(employee, month, year);
   }
 
   private async todayOf(employee: Employee) {

@@ -20,6 +20,7 @@ import { Salary } from '../src/modules/salaries/entities/salary.entity';
 import { Tenant } from '../src/modules/tenants/entities/tenant.entity';
 import { createTenantFixture, TenantFixture } from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
+import { leaveRow } from './utils/leaves';
 
 interface LeaveYearView {
   year: number;
@@ -194,14 +195,16 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
         ...body,
       });
   const annualLeave = (employeeId: string, from: string, to: string) =>
-    dataSource.getRepository(LeaveRequest).save({
-      employeeId,
-      tenantId: tenant.tenantId,
-      type: LeaveType.ANNUAL,
-      status: LeaveStatus.APPROVED,
-      startDate: new Date(from),
-      endDate: new Date(to),
-    });
+    dataSource.getRepository(LeaveRequest).save(
+      leaveRow({
+        employeeId,
+        tenantId: tenant.tenantId,
+        type: LeaveType.ANNUAL,
+        status: LeaveStatus.APPROVED,
+        startDate: new Date(from),
+        endDate: new Date(to),
+      }),
+    );
   const carryOver = (id: string) =>
     app
       .get(LeaveCarryoverCronService)
@@ -533,14 +536,16 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     const third = plusMonths(start, 24);
     await annualLeave(worker.id, dayKey(-800), dayKey(-791)); // الأولى: 10
     await annualLeave(worker.id, dayKey(-400), dayKey(-397)); // الثانية: 4
-    await dataSource.getRepository(LeaveRequest).save({
-      employeeId: worker.id,
-      tenantId: tenant.tenantId,
-      type: LeaveType.UNPAID,
-      status: LeaveStatus.APPROVED,
-      startDate: new Date(dayKey(-50)),
-      endDate: new Date(dayKey(-41)),
-    });
+    await dataSource.getRepository(LeaveRequest).save(
+      leaveRow({
+        employeeId: worker.id,
+        tenantId: tenant.tenantId,
+        type: LeaveType.UNPAID,
+        status: LeaveStatus.APPROVED,
+        startDate: new Date(dayKey(-50)),
+        endDate: new Date(dayKey(-41)),
+      }),
+    );
     await carryOver(worker.id);
     await settle(worker.id, {
       settlementType: 'PARTIAL',

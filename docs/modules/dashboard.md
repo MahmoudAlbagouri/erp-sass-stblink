@@ -47,7 +47,7 @@
 ## علاقته بباقي النظام
 
 - يقرأ جداول `sales` و`purchasing` و`inventory` و`pos` و`employees`
-  و`payroll` مباشرة، ويستدعي `StockService.summary` و`AttendanceService.getDailySummary`.
+  و`payroll` مباشرة، ويستدعي `StockService.summary` و`AttendanceReportsService.getDailySummary`.
 - قسم جديد = دالة في `dashboard.service.ts` + نوع في `types/dashboard.ts` بالواجهة.
 
 ## صفحات الواجهة

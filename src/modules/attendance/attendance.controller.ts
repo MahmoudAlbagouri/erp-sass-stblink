@@ -20,6 +20,9 @@ import { memoryStorage } from 'multer';
 import { apiTag } from '../../config/swagger.config';
 import type { Request, Response } from 'express';
 import { AttendanceService } from './attendance.service';
+import { AttendanceDevicesService } from './attendance-devices.service';
+import { AttendanceLogsService } from './attendance-logs.service';
+import { AttendanceReportsService } from './attendance-reports.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -59,6 +62,9 @@ const importUpload = FileInterceptor('file', {
 export class AttendanceController {
   constructor(
     private readonly attendanceService: AttendanceService,
+    private readonly devices: AttendanceDevicesService,
+    private readonly logs: AttendanceLogsService,
+    private readonly reports: AttendanceReportsService,
     private readonly importService: AttendanceImportService,
   ) {}
 
@@ -72,7 +78,7 @@ export class AttendanceController {
     @Body() dto: CreateDeviceDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.createDevice(dto, user);
+    return this.devices.createDevice(dto, user);
   }
 
   /** إرسال موظف (وبصماته المحفوظة) إلى جهاز ZKTeco ليُسجَّل عليه */
@@ -85,7 +91,7 @@ export class AttendanceController {
     @Param('employeeId') employeeId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.pushUserToDevice(id, employeeId, user);
+    return this.devices.pushUserToDevice(id, employeeId, user);
   }
 
   /** إرسال كل الموظفين النشطين (وبصماتهم المحفوظة) لجهاز ZKTeco */
@@ -98,11 +104,7 @@ export class AttendanceController {
     @Body() dto: SyncUsersDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.syncAllUsersToDevice(
-      id,
-      dto.branchOnly ?? false,
-      user,
-    );
+    return this.devices.syncAllUsersToDevice(id, dto.branchOnly ?? false, user);
   }
 
   /** ما يُكتب في إعدادات الجهاز ليتصل بالسيرفر */
@@ -115,7 +117,7 @@ export class AttendanceController {
     @Req() req: Request,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.deviceSetup(id, user, publicOrigin(req));
+    return this.devices.deviceSetup(id, user, publicOrigin(req));
   }
 
   /** آخر أوامر جهاز ZKTeco وحالاتها: في الطابور، نُفّذ، رفضه الجهاز، أو لم يرد عليه */
@@ -127,7 +129,7 @@ export class AttendanceController {
     @Param('id') id: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.deviceCommands(id, user);
+    return this.devices.deviceCommands(id, user);
   }
 
   /** مفتاح إرسال جديد لجهاز Hikvision أو API (القديم يتوقف فوراً) */
@@ -136,7 +138,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
   @UseGuards(PermissionsGuard)
   regenerateKey(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.regeneratePushKey(id, user);
+    return this.devices.regeneratePushKey(id, user);
   }
 
   /**
@@ -148,7 +150,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
   @UseGuards(PermissionsGuard)
   trustDeviceIp(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.trustDeviceIp(id, user);
+    return this.devices.trustDeviceIp(id, user);
   }
 
   /** قائمة أجهزة البصمة وحالة اتصالها */
@@ -157,7 +159,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
   @UseGuards(PermissionsGuard)
   findAllDevices(@CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.findAllDevices(user);
+    return this.devices.findAllDevices(user);
   }
 
   /** جهاز بصمة واحد */
@@ -166,7 +168,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
   @UseGuards(PermissionsGuard)
   findOneDevice(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.findOneDevice(id, user);
+    return this.devices.findOneDevice(id, user);
   }
 
   /** تعديل جهاز بصمة أو إيقافه */
@@ -179,7 +181,7 @@ export class AttendanceController {
     @Body() dto: UpdateDeviceDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.updateDevice(id, dto, user);
+    return this.devices.updateDevice(id, dto, user);
   }
 
   /** حذف جهاز بصمة (بصماته المسجّلة تبقى) */
@@ -188,7 +190,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
   @UseGuards(PermissionsGuard)
   removeDevice(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.removeDevice(id, user);
+    return this.devices.removeDevice(id, user);
   }
 
   // ══════════════ السجلات: عرض / إضافة يدوية / تعديل / تصدير ══════════════
@@ -202,7 +204,7 @@ export class AttendanceController {
     @Query() query: AttendanceQueryDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.findLogs(query, user);
+    return this.logs.findLogs(query, user);
   }
 
   /** تسجيل بصمة يدوياً لموظف */
@@ -242,7 +244,7 @@ export class AttendanceController {
     @Res() res: Response,
   ) {
     assertReportFormat(type);
-    const buffer = await this.attendanceService.exportLogs(query, type, user);
+    const buffer = await this.logs.exportLogs(query, type, user);
     sendReportBuffer(res, type, 'attendance_logs', buffer);
   }
 
@@ -252,7 +254,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
   @UseGuards(PermissionsGuard)
   findUnlinkedPins(@CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.findUnlinkedPins(user);
+    return this.devices.findUnlinkedPins(user);
   }
 
   /** ربط رقم على الجهاز بموظف، ومعه كل البصمات التي وصلت به من قبل */
@@ -261,7 +263,7 @@ export class AttendanceController {
   @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
   @UseGuards(PermissionsGuard)
   linkPin(@Body() dto: LinkPinDto, @CurrentUser() user: CurrentUserData) {
-    return this.attendanceService.linkPin(dto, user);
+    return this.devices.linkPin(dto, user);
   }
 
   /** معاينة ملف بصمات (Excel/CSV): أعمدته وأول صفوفه وتخمين معانيها */
@@ -300,7 +302,7 @@ export class AttendanceController {
     @Query() q: AttendanceQueryDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.findEmployeeLogs(id, q, user);
+    return this.logs.findEmployeeLogs(id, q, user);
   }
 
   /** ملخص حضور يوم: حاضر، متأخر، غائب، في إجازة */
@@ -312,7 +314,7 @@ export class AttendanceController {
     @Query('date') date: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.getDailySummary(date, user);
+    return this.reports.getDailySummary(date, user);
   }
 
   /** تقرير حضور موظف لشهر */
@@ -326,11 +328,6 @@ export class AttendanceController {
     @Query('year') y: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.attendanceService.getMonthlyReport(
-      id,
-      parseInt(m),
-      parseInt(y),
-      user,
-    );
+    return this.reports.getMonthlyReport(id, parseInt(m), parseInt(y), user);
   }
 }

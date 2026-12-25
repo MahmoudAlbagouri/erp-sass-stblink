@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  Matches,
   MaxLength,
   Min,
   ValidateIf,
@@ -159,6 +160,22 @@ export class UpdateHrSettingsDto {
   @Min(3)
   @Max(120)
   auditRetentionMonths?: number;
+
+  /** رقم المنشأة في وزارة الموارد البشرية (الإمارات، حتى 13 رقماً) لملف حماية الأجور */
+  @IsOptional()
+  @Matches(/^\d{1,13}$/, { message: 'رقم المنشأة أرقام فقط (حتى 13 رقماً)' })
+  wpsEmployerId?: string | null;
+
+  /** رمز توجيه بنك المنشأة (9 أرقام) */
+  @IsOptional()
+  @Matches(/^\d{9}$/, { message: 'رمز توجيه البنك 9 أرقام' })
+  wpsRoutingCode?: string | null;
+
+  /** مرجع المنشأة في ملف الرواتب (اختياري، حتى 35 حرفاً) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(35)
+  wpsReference?: string | null;
 }
 
 /** راتب تُحسب تأميناته وضريبته للعرض قبل حفظه (لا يُحفظ شيء) */

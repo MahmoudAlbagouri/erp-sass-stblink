@@ -351,6 +351,7 @@ export class AttendanceSettingsService {
       employeeIds?.length === 0
         ? []
         : manager.find(LeaveRequest, {
+            relations: { leaveType: true },
             where: {
               tenantId,
               status: LeaveStatus.APPROVED,
@@ -365,11 +366,27 @@ export class AttendanceSettingsService {
 
     const byEmployee = new Map<string, CalendarLeave[]>();
     for (const leave of leaves) {
+      // نصف يوم أو ساعات: اليوم يوم عمل، والإجازة تغطي وقتها كالإذن
+      if (leave.halfDay || leave.fromTime) {
+        const list = requests.get(leave.employeeId) ?? [];
+        list.push({
+          type: 'leave',
+          date: toDayKey(leave.startDate),
+          endDate: null,
+          from: leave.fromTime,
+          to: leave.toTime,
+          half: leave.halfDay,
+          minutes: null,
+        });
+        requests.set(leave.employeeId, list);
+        continue;
+      }
       const list = byEmployee.get(leave.employeeId) ?? [];
       list.push({
         startDate: toDayKey(leave.startDate),
         endDate: toDayKey(leave.endDate),
         type: leave.type,
+        name: leave.leaveType?.name,
       });
       byEmployee.set(leave.employeeId, list);
     }

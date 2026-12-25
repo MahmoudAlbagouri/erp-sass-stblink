@@ -138,6 +138,33 @@ export class HrSettings {
   @Column({ type: 'int', default: 24 })
   auditRetentionMonths!: number;
 
+  /** رقم المنشأة في وزارة الموارد البشرية (الإمارات، 13 رقماً): لملف حماية الأجور */
+  @Column({
+    name: 'wps_employer_id',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  wpsEmployerId!: string | null;
+
+  /** رمز توجيه بنك المنشأة (9 أرقام) */
+  @Column({
+    name: 'wps_routing_code',
+    type: 'varchar',
+    length: 9,
+    nullable: true,
+  })
+  wpsRoutingCode!: string | null;
+
+  /** مرجع المنشأة في ملف الرواتب (اختياري؛ بعض البنوك تطلب NONE) */
+  @Column({
+    name: 'wps_reference',
+    type: 'varchar',
+    length: 35,
+    nullable: true,
+  })
+  wpsReference!: string | null;
+
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
 }

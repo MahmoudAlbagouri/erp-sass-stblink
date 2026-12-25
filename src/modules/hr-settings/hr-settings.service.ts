@@ -62,6 +62,10 @@ export interface HrPolicy {
   auditRetentionMonths: number;
   dayRateWage: DayRateWage;
   dayRateDivisor: DayRateDivisor;
+  /** المنشأة في حماية الأجور (ملفات رواتب البنوك) */
+  wpsEmployerId: string | null;
+  wpsRoutingCode: string | null;
+  wpsReference: string | null;
 }
 
 /** ما يصل الموظف من راتبه قبل حفظه */
@@ -96,6 +100,9 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   auditRetentionMonths: 24,
   dayRateWage: 'basic',
   dayRateDivisor: 'thirty',
+  wpsEmployerId: null,
+  wpsRoutingCode: null,
+  wpsReference: null,
 };
 
 const num = (value: unknown): number => Number(value);
@@ -145,6 +152,9 @@ export class HrSettingsService {
       auditRetentionMonths: saved.auditRetentionMonths,
       dayRateWage: saved.dayRateWage,
       dayRateDivisor: saved.dayRateDivisor,
+      wpsEmployerId: saved.wpsEmployerId,
+      wpsRoutingCode: saved.wpsRoutingCode,
+      wpsReference: saved.wpsReference,
     };
   }
 

@@ -19,6 +19,10 @@ import {
 } from '../notification-lookup.service';
 import { NotificationLink } from '../notification-links';
 import { NotifierService } from '../notifier.service';
+import {
+  CUSTODY_CATEGORY_LABELS,
+  type CustodyCategory,
+} from '../../custody/custody.constants';
 
 const EVENT = { async: true } as const;
 
@@ -188,6 +192,88 @@ export class EmployeesListener {
       link: NotificationLink.profile('attendance'),
       to: Audience.employee(e.employeeId),
       exclude: [e.actorUserId],
+    });
+  }
+
+  @OnEvent('performance_review.submitted', EVENT)
+  async onReviewSubmitted(
+    e: DomainEventMap['performance_review.submitted'],
+  ): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'performance_review',
+      title: 'صدر تقييم أدائك',
+      body: 'اطّلع عليه وأقرّ بالاطلاع من ملفك، ولك أن تعلّق عليه',
+      entity: { type: 'performance_review', id: e.reviewId },
+      link: NotificationLink.profile('reviews'),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `performance_review:${e.reviewId}`,
+    });
+  }
+
+  @OnEvent('training.enrolled', EVENT)
+  async onTrainingEnrolled(
+    e: DomainEventMap['training.enrolled'],
+  ): Promise<void> {
+    for (const employeeId of e.employeeIds) {
+      await this.notifier.notifySafe({
+        tenantId: e.tenantId,
+        type: 'training',
+        title: 'سُجّلت في دورة تدريبية',
+        body: `«${e.title}» — تبدأ ${e.startsOn.replace(/-/g, '/')}`,
+        entity: { type: 'training_course', id: e.courseId },
+        link: NotificationLink.profile('training'),
+        to: Audience.employee(employeeId),
+        exclude: [e.actorUserId],
+        dedupeKey: `training:${e.courseId}:${employeeId}`,
+      });
+    }
+  }
+
+  @OnEvent('hr_letter.issued', EVENT)
+  async onLetterIssued(e: DomainEventMap['hr_letter.issued']): Promise<void> {
+    const warning = e.type === 'warning';
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'hr_letter',
+      severity: warning ? 'warning' : 'info',
+      title: warning ? `صدر لك ${e.title}` : `صدر خطابك: ${e.title}`,
+      body: warning
+        ? 'اطّلع عليه وأقرّ باستلامه من ملفك'
+        : 'تجده في ملفك جاهزاً للطباعة',
+      details: [{ label: 'الخطاب', value: e.title }],
+      entity: { type: 'hr_letter', id: e.letterId },
+      link: NotificationLink.profile('letters'),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `hr_letter:${e.letterId}`,
+    });
+  }
+
+  @OnEvent('custody.issued', EVENT)
+  async onCustodyIssued(e: DomainEventMap['custody.issued']): Promise<void> {
+    const by = await this.lookup.userName(e.actorUserId);
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'custody_issued',
+      title: 'سُلّمت لك عهدة',
+      body: `«${e.name}» — أقرّ باستلامها من ملفك`,
+      details: [
+        { label: 'العهدة', value: e.name },
+        {
+          label: 'الصنف',
+          value:
+            CUSTODY_CATEGORY_LABELS[e.category as CustodyCategory] ??
+            e.category,
+        },
+        ...(by ? [{ label: 'سلّمها', value: by }] : []),
+      ],
+      entity: { type: 'custody', id: e.custodyId },
+      link: NotificationLink.profile('custody'),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `custody_issued:${e.custodyId}`,
     });
   }
 }

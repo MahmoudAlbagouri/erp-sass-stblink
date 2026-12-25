@@ -38,6 +38,7 @@ import {
 } from '../hr-settings/employment-rules.service';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
+import { EmployeeCustody } from '../custody/entities/employee-custody.entity';
 import {
   LeaveRequest,
   LeaveStatus,
@@ -75,6 +76,7 @@ export type ChecklistKey =
   | 'eos'
   | 'leave_settlement'
   | 'debts'
+  | 'custody'
   | 'pending_requests'
   | 'account'
   | 'devices';
@@ -403,6 +405,9 @@ export class OffboardingService {
       ...advances.map((a) => advanceOutstanding(a)),
     ].reduce((sum, value) => sum + Number(value), 0);
     const pending = pendingLeaves + pendingAdvances + pendingLoans;
+    const openCustody = await manager.count(EmployeeCustody, {
+      where: { tenantId, employeeId: employee.id, status: 'issued' },
+    });
 
     const [account] = await manager.query<{ status: UserStatus | null }[]>(
       `SELECT u."status" FROM employees e
@@ -452,6 +457,14 @@ export class OffboardingService {
         label: 'السلف والقروض',
         done: debt <= 0,
         detail: debt > 0 ? 'عليه رصيد لم يُسدَّد' : 'لا رصيد عليه',
+      },
+      {
+        key: 'custody',
+        label: 'العهد',
+        done: openCustody === 0,
+        detail: openCustody
+          ? `${openCustody} عهدة لم تُسلَّم بعد`
+          : 'لا عهد عليه',
       },
       {
         key: 'pending_requests',

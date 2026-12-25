@@ -26,7 +26,7 @@ import {
   type FullLeaveBalanceView,
   LeaveAccrualService,
 } from './leave-accrual.service';
-import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
+import { dayKeyOf } from '../../common/utils/date.utils';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { PERMS } from '../../common/constants/permissions';
@@ -37,9 +37,14 @@ import { DelegationsService } from '../approvals/delegations.service';
 import type { DecideLeaveDto } from '../approvals/dto/approvals.dto';
 import { FilesService } from '../files/files.service';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
+import { ANNUAL_BALANCE_KINDS } from '../../common/constants/labor';
+import { Employee } from '../employees/entities/employee.entity';
+import type { CompanyLeaveType } from './entities/leave-type.entity';
+import { LeaveTypesService } from './leave-types.service';
+import { LeaveBookingService, type LeaveQuote } from './leave-booking.service';
 
-/** الطلب كما تعرضه القوائم: الموظف والبديل والمرفقات (بروابط موقَّعة) */
-const LEAVE_RELATIONS = ['employee', 'substitute', 'attachments'];
+/** الطلب كما تعرضه القوائم: الموظف والبديل والمرفقات (بروابط موقَّعة) ونوعه */
+const LEAVE_RELATIONS = ['employee', 'substitute', 'attachments', 'leaveType'];
 
 // ✅ شكل بيانات كل طلب إجازة داخل ملخص صفحة الموظف
 export interface EmployeeLeaveRequestSummary {
@@ -47,8 +52,12 @@ export interface EmployeeLeaveRequestSummary {
   startDate: Date;
   endDate: Date;
   type: LeaveType;
+  /** اسم نوع الشركة (مرضية، زواج…) */
+  typeName: string;
   status: LeaveStatus;
-  days: number; // عدد أيام هذا الطلب تحديداً
+  days: number; // عدد أيام هذا الطلب تحديداً (المعدودة: أيام العمل، نصف يوم…)
+  halfDay: string | null;
+  minutes: number | null;
   reason?: string;
 }
 
@@ -82,12 +91,13 @@ export class LeavesService {
     private readonly historyRepo: Repository<LeaveBalanceHistory>,
     private readonly contractsService: ContractsService,
     private readonly accrualService: LeaveAccrualService,
-    private readonly dateUtils: DateUtils,
     private readonly events: DomainEvents,
     private readonly approvals: ApprovalsService,
     private readonly delegations: DelegationsService,
     private readonly files: FilesService,
     private readonly rules: EmploymentRulesService,
+    private readonly types: LeaveTypesService,
+    private readonly booking: LeaveBookingService,
   ) {}
 
   async getAccrualDetails(employeeId: string, tenantId: string) {
@@ -134,6 +144,7 @@ export class LeavesService {
 
     const leaveRequests = await this.repo.find({
       where: { employeeId, tenantId },
+      relations: { leaveType: true },
       order: { startDate: 'DESC' },
     });
 
@@ -142,12 +153,11 @@ export class LeavesService {
       startDate: r.startDate,
       endDate: r.endDate,
       type: r.type,
+      typeName: r.leaveType?.name ?? r.type,
       status: r.status,
-      days: this.dateUtils.calculateDurationDays(
-        r.startDate,
-        r.endDate,
-        true, // شامل يوم البداية والنهاية، كما هو معمول به في باقي حسابات الوحدة
-      ),
+      days: Number(r.days),
+      halfDay: r.halfDay,
+      minutes: r.minutes,
       reason: r.reason,
     }));
 
@@ -213,8 +223,26 @@ export class LeavesService {
     options: { self?: boolean } = {},
   ) {
     const { tenantId } = user;
-    const { attachmentFileIds = [], substitute, ...fields } = dto;
+    const {
+      attachmentFileIds = [],
+      substitute,
+      leaveTypeId,
+      type: typeCode,
+      halfDay,
+      fromTime,
+      toTime,
+      ...fields
+    } = dto;
     if (options.self) await this.rules.assertCanRequest(tenantId, employeeId);
+    const leaveType = await this.types.resolve(tenantId, {
+      leaveTypeId,
+      type: typeCode,
+    });
+    if (options.self && !leaveType.selfService) {
+      throw new BadRequestException(
+        `إجازة ${leaveType.name} تسجّلها الإدارة — راجع الموارد البشرية`,
+      );
+    }
     const start = new Date(dto.startDate);
     const end = new Date(dto.endDate);
     if (end < start)
@@ -223,13 +251,27 @@ export class LeavesService {
       );
 
     await this.checkDateOverlap(employeeId, start, end);
-    const diffDays = this.dateUtils.calculateDurationDays(start, end, true);
-
-    if (dto.type === LeaveType.ANNUAL) {
-      const contract = await this.contractsService.getByEmployeeId(
-        employeeId,
+    const contract = await this.contractsService.getByEmployeeId(
+      employeeId,
+      tenantId,
+    );
+    const quote = await this.quoteFor(
+      {
         tenantId,
-      );
+        employeeId,
+        leaveType,
+        start: toDayKey(start),
+        end: toDayKey(end),
+        halfDay: halfDay ?? null,
+        fromTime: fromTime ? new Date(fromTime) : null,
+        toTime: toTime ? new Date(toTime) : null,
+        serviceStart: contract ? toDayKey(contract.startDate) : null,
+      },
+      { self: options.self, attachments: attachmentFileIds.length },
+    );
+    const diffDays = quote.days;
+
+    if (ANNUAL_BALANCE_KINDS.includes(leaveType.kind)) {
       if (!contract)
         throw new BadRequestException(
           'لا يمكن حساب رصيد الإجازات: لا يوجد عقد نشط لهذا الموظف',
@@ -265,6 +307,14 @@ export class LeavesService {
 
     const leave = this.repo.create({
       ...fields,
+      type: leaveType.kind,
+      leaveTypeId: leaveType.id,
+      days: quote.days,
+      payPlan: quote.segments,
+      halfDay: halfDay ?? null,
+      fromTime: fromTime ? new Date(fromTime) : null,
+      toTime: toTime ? new Date(toTime) : null,
+      minutes: quote.minutes,
       startDate: start,
       endDate: end,
       employeeId,
@@ -286,10 +336,55 @@ export class LeavesService {
       leaveId: saved.id,
       employeeId,
       leaveType: saved.type,
+      leaveTypeName: leaveType.name,
       startDate: dto.startDate,
       endDate: dto.endDate,
     });
     return saved;
+  }
+
+  /** حساب الطلب بنوعه: أيامه وحدوده وأجر كل يوم (LeaveBookingService) */
+  private async quoteFor(
+    ask: {
+      tenantId: string;
+      employeeId: string;
+      leaveType: CompanyLeaveType;
+      start: string;
+      end: string;
+      halfDay: LeaveRequest['halfDay'];
+      fromTime: Date | null;
+      toTime: Date | null;
+      serviceStart: string | null;
+    },
+    options: {
+      self?: boolean;
+      attachments?: number;
+      excludeId?: string;
+      approvedOnly?: boolean;
+    } = {},
+  ): Promise<LeaveQuote> {
+    const manager = this.repo.manager;
+    const employee = await manager.findOne(Employee, {
+      where: { id: ask.employeeId, tenantId: ask.tenantId },
+      select: { id: true, shiftId: true },
+      relations: { shift: true },
+    });
+    if (!employee) throw new NotFoundException('الموظف غير موجود');
+    return this.booking.quote(
+      {
+        tenantId: ask.tenantId,
+        employee,
+        type: ask.leaveType,
+        start: ask.start,
+        end: ask.end,
+        halfDay: ask.halfDay,
+        fromTime: ask.fromTime,
+        toTime: ask.toTime,
+        serviceStart: ask.serviceStart,
+        ...options,
+      },
+      manager,
+    );
   }
 
   // ✅ تحديث findAll لجلب بيانات الموظف
@@ -372,8 +467,13 @@ export class LeavesService {
       actorOf(user),
       PERMS.LEAVE_APPROVE.name,
     );
+    // الاعتماد يعيد حساب الطلب بما اعتُمد قبله: أيامه وأجره كما هي يوم اعتماده
+    if (status === LeaveStatus.APPROVED && leave.leaveTypeId) {
+      await this.requote(leave, tenantId);
+    }
     const consumption =
-      status === LeaveStatus.APPROVED && leave.type === LeaveType.ANNUAL
+      status === LeaveStatus.APPROVED &&
+      ANNUAL_BALANCE_KINDS.includes(leave.type)
         ? await this.consumptionOf(leave, tenantId)
         : null;
 
@@ -463,6 +563,9 @@ export class LeavesService {
       employeeId: saved.employeeId,
       status,
       leaveType: saved.type,
+      leaveTypeName: (
+        await this.types.findOne(tenantId, saved.leaveTypeId!).catch(() => null)
+      )?.name,
       startDate: saved.startDate,
       endDate: saved.endDate,
     });
@@ -502,16 +605,38 @@ export class LeavesService {
     return await this.balanceRepo.save(target);
   }
 
+  /** إعادة حساب طلب معلّق عند اعتماده (حدود نوعه وشرائحه بما اعتُمد قبله) */
+  private async requote(leave: LeaveRequest, tenantId: string): Promise<void> {
+    const leaveType = await this.types.findOne(tenantId, leave.leaveTypeId!);
+    const contract = await this.contractsService.getByEmployeeId(
+      leave.employeeId,
+      tenantId,
+    );
+    const quote = await this.quoteFor(
+      {
+        tenantId,
+        employeeId: leave.employeeId,
+        leaveType,
+        start: toDayKey(leave.startDate),
+        end: toDayKey(leave.endDate),
+        halfDay: leave.halfDay,
+        fromTime: leave.fromTime,
+        toTime: leave.toTime,
+        serviceStart: contract ? toDayKey(contract.startDate) : null,
+      },
+      { excludeId: leave.id, approvedOnly: true },
+    );
+    leave.days = quote.days;
+    leave.payPlan = quote.segments;
+    leave.minutes = quote.minutes;
+  }
+
   /** سطر استهلاك الإجازة السنوية، ويُحفظ مع قرارها (يُحسب قبل المعاملة: قراءة فقط) */
   private async consumptionOf(
     leave: LeaveRequest,
     tenantId: string,
   ): Promise<LeaveBalanceHistory> {
-    const diffDays = this.dateUtils.calculateDurationDays(
-      leave.startDate,
-      leave.endDate,
-      true,
-    );
+    const diffDays = Number(leave.days);
     const year = new Date(leave.startDate).getFullYear();
     const contract = await this.contractsService.getByEmployeeId(
       leave.employeeId,
@@ -545,7 +670,7 @@ export class LeavesService {
       balanceAfter: parseFloat(finalAvailable.toFixed(3)),
       referenceId: leave.id,
       cycleYear: year,
-      notes: `خصم إجازة سنوية من ${formattedStartDate} إلى ${formattedEndDate}`,
+      notes: `خصم إجازة ${leave.type === LeaveType.ANNUAL ? 'سنوية' : 'عارضة'} من ${formattedStartDate} إلى ${formattedEndDate}`,
     });
   }
 }

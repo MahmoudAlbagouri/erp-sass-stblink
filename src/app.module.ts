@@ -18,6 +18,9 @@ import { RolesModule } from './modules/roles/roles.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { OffboardingModule } from './modules/offboarding/offboarding.module';
+import { CustodyModule } from './modules/custody/custody.module';
+import { HrLettersModule } from './modules/hr-letters/hr-letters.module';
+import { TalentModule } from './modules/talent/talent.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
 import { SettlementsModule } from './modules/settlements/settlements.module';
 
@@ -109,6 +112,9 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     RolesModule,
     EmployeesModule,
     OffboardingModule,
+    CustodyModule,
+    HrLettersModule,
+    TalentModule,
     AttendanceModule,
     ContractsModule,
     LeavesModule,

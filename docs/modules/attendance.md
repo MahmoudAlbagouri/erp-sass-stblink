@@ -98,7 +98,10 @@
 - **أيام الراحة**: للشركة (`weeklyOffDays`، الافتراضي الجمعة، والإمارات
   السبت والأحد)، وللوردية أن تحدد غيرها (`offDays`؛ `[]` = تعمل كل الأسبوع).
 - **العطلات الرسمية**: يوم أو فترة (حتى 60 يوماً).
-- **الإجازات المعتمدة** من موديول الإجازات تظهر في الحضور تلقائياً.
+- **الإجازات المعتمدة** من موديول الإجازات تظهر في الحضور تلقائياً باسم نوعها
+  («في إجازة مرضية»). **نصف اليوم والساعات** لا تجعل اليوم «في إجازة»: تُعفي جزءها
+  فقط كالإذن — النصف الأول من بداية الوردية بنصف مدتها، والثاني حتى نهايتها،
+  والساعات بوقتيها. يوم نصف إجازة بلا بصمة يبقى غياباً.
 - **حالات اليوم**: حاضر، متأخر، انصراف مبكر، ناقص (بصمة واحدة)، في إجازة،
   راحة (`off_day`)، عطلة (`holiday`)، غائب، بلا وردية (`unclassified`)، في مأمورية
   (`on_mission`: مأمورية يوم كامل معتمدة، حاضر بلا بصمة)، وقبل التحاقه
@@ -323,6 +326,11 @@ server {
   `contracts` (بداية العمل). يستخدمه `dashboard` (حضور اليوم) و`payroll`.
 - يستدعي `notifications` (`device_offline`، `device_security`،
   `attendance_change`).
+- **تقسيم الخدمات**: `AttendanceService` النواة (أيام الحضور `attendanceDays` وتقييم اليوم،
+  تعديل البصمة والبصمة اليدوية، ودور كل بصمة وساعات يومها `annotateDayHours`) — منها وحدها
+  يقرأ المسير وكشف الشهر والملخصات فلا يختلف حسابان. حولها: `AttendanceDevicesService`
+  (الأجهزة والمفاتيح وإرسال الموظفين والأرقام غير المربوطة)، `AttendanceLogsService` (البحث
+  والتصدير)، `AttendanceReportsService` (الملخص اليومي وتقرير الشهر).
 
 ## صفحات الواجهة
 
@@ -345,7 +353,7 @@ server {
 ### الملفات
 
 - المجلد: `src/modules/attendance/`
-- الخدمات: `adms.service.ts`، `attendance-import.service.ts`، `attendance-lock.service.ts`، `attendance-requests.service.ts`، `attendance-settings.service.ts`، `attendance-sheet.service.ts`، `attendance.service.ts`، `biometric-sync.service.ts`، `device-push.service.ts`، `my-attendance.service.ts`، `punch-ingest.service.ts`، `shift-planning.service.ts`
+- الخدمات: `adms.service.ts`، `attendance-devices.service.ts`، `attendance-import.service.ts`، `attendance-lock.service.ts`، `attendance-logs.service.ts`، `attendance-reports.service.ts`، `attendance-requests.service.ts`، `attendance-settings.service.ts`، `attendance-sheet.service.ts`، `attendance.service.ts`، `biometric-sync.service.ts`، `device-push.service.ts`، `my-attendance.service.ts`، `punch-ingest.service.ts`، `shift-planning.service.ts`
 
 ### جداول قاعدة البيانات
 

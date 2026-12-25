@@ -212,6 +212,7 @@ export class EmployeesService {
         'bonuses',
         'deductions',
         'leaveRequests',
+        'leaveRequests.leaveType',
         'settlements',
         'endOfServices',
         'resignationRequests',

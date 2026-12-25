@@ -32,6 +32,9 @@ const policy = (country: string, over: Partial<HrPolicy> = {}): HrPolicy => ({
   auditRetentionMonths: 24,
   dayRateWage: 'basic',
   dayRateDivisor: 'thirty',
+  wpsEmployerId: null,
+  wpsRoutingCode: null,
+  wpsReference: null,
   ...over,
 });
 

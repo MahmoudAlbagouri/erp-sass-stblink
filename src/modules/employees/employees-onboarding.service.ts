@@ -197,6 +197,7 @@ export class EmployeesOnboardingService {
             ? new Date(dto.iqamaExpiryDate)
             : undefined,
           nationalId: dto.nationalId,
+          laborPersonId: dto.laborPersonId ?? null,
           nationalIdCardFileId: dto.nationalIdCardFileId,
           photoFileId: dto.photoFileId,
           managerId: dto.managerId ?? null,
@@ -291,6 +292,9 @@ export class EmployeesOnboardingService {
             taxOpening: dto.salary.taxOpening ?? null,
             paymentMethod: dto.salary.paymentMethod,
             iban: isBank ? assertBankAccount(dto.salary.iban, country) : null,
+            bankRoutingCode: isBank
+              ? (dto.salary.bankRoutingCode ?? null)
+              : null,
             tenantId,
           });
           result.salary = await manager.save(Salary, newSalary);

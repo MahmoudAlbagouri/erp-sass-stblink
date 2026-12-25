@@ -175,16 +175,12 @@ export class LeavesController {
 
     const formattedData = data.map((req) => ({
       employeeName: req.employee?.fullName || '-',
-      // ✅ الإصلاح: استخدام String() لتحويل الـ Enum إلى نص للمقارنة
-      type:
-        String(req.type) === 'annual'
-          ? 'سنوية'
-          : String(req.type) === 'unpaid'
-            ? 'بدون راتب'
-            : 'أخرى',
+      type: req.leaveType?.name ?? req.type,
       startDate: formatDate(req.startDate),
       endDate: formatDate(req.endDate),
-      daysCount: calculateDurationDays(req.startDate, req.endDate, true),
+      daysCount:
+        Number(req.days) ||
+        calculateDurationDays(req.startDate, req.endDate, true),
       // ✅ الإصلاح: استخدام String() للحالة أيضاً
       status:
         String(req.status) === 'pending'
@@ -218,11 +214,9 @@ export class LeavesController {
   ) {
     const leave = await this.leavesService.findOne(id, tenantId);
 
-    const daysCount = calculateDurationDays(
-      leave.startDate,
-      leave.endDate,
-      true,
-    );
+    const daysCount =
+      Number(leave.days) ||
+      calculateDurationDays(leave.startDate, leave.endDate, true);
 
     const reportData: ReportRow[] = [
       { label: 'اسم الموظف', value: leave.employee?.fullName || '-' },
@@ -230,12 +224,7 @@ export class LeavesController {
       { label: 'المسمى الوظيفي', value: leave.employee?.jobTitle || '-' },
       {
         label: 'نوع الإجازة',
-        value:
-          String(leave.type) === 'annual'
-            ? 'سنوية'
-            : String(leave.type) === 'unpaid'
-              ? 'بدون راتب'
-              : 'أخرى',
+        value: leave.leaveType?.name ?? leave.type,
       },
       {
         label: 'تاريخ البداية',

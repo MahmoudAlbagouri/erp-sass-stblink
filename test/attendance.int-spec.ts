@@ -2,6 +2,9 @@ import { DataSource } from 'typeorm';
 import { Workbook } from 'exceljs';
 import { AdmsService } from '../src/modules/attendance/adms.service';
 import { AttendanceService } from '../src/modules/attendance/attendance.service';
+import { AttendanceDevicesService } from '../src/modules/attendance/attendance-devices.service';
+import { AttendanceLogsService } from '../src/modules/attendance/attendance-logs.service';
+import { AttendanceReportsService } from '../src/modules/attendance/attendance-reports.service';
 import { AttendanceSettingsService } from '../src/modules/attendance/attendance-settings.service';
 import { AttendanceLockService } from '../src/modules/attendance/attendance-lock.service';
 import { AttendanceImportService } from '../src/modules/attendance/attendance-import.service';
@@ -46,6 +49,9 @@ import { createTestDataSource, truncateAllTables } from './utils/test-database';
 describe('attendance module', () => {
   let dataSource: DataSource;
   let attendance: AttendanceService;
+  let devices: AttendanceDevicesService;
+  let logs: AttendanceLogsService;
+  let reports: AttendanceReportsService;
   let adms: AdmsService;
   let settings: AttendanceSettingsService;
   let sync: BiometricSyncService;
@@ -117,11 +123,26 @@ describe('attendance module', () => {
       dataSource.getRepository(BiometricDevice),
       dataSource.getRepository(AttendanceLog),
       dataSource,
-      {} as ReportService,
       domainEvents,
       settings,
-      sync,
       lock,
+    );
+    devices = new AttendanceDevicesService(
+      dataSource.getRepository(BiometricDevice),
+      dataSource,
+      sync,
+    );
+    logs = new AttendanceLogsService(
+      dataSource.getRepository(AttendanceLog),
+      dataSource,
+      {} as ReportService,
+      attendance,
+    );
+    reports = new AttendanceReportsService(
+      dataSource.getRepository(AttendanceLog),
+      dataSource,
+      settings,
+      attendance,
     );
     const ingest = new PunchIngestService(dataSource, domainEvents);
     adms = new AdmsService(
@@ -170,8 +191,8 @@ describe('attendance module', () => {
     });
     user = asUser(riyadh);
 
-    await attendance.createDevice({ serialNumber: SN }, user);
-    await attendance.createDevice({ serialNumber: CAIRO_SN }, asUser(cairo));
+    await devices.createDevice({ serialNumber: SN }, user);
+    await devices.createDevice({ serialNumber: CAIRO_SN }, asUser(cairo));
   });
 
   afterAll(async () => {
@@ -201,12 +222,8 @@ describe('attendance module', () => {
     });
 
     it('uses the device timezone when one is set on it', async () => {
-      const [device] = await attendance.findAllDevices(user);
-      await attendance.updateDevice(
-        device.id,
-        { timezone: 'Asia/Dubai' },
-        user,
-      );
+      const [device] = await devices.findAllDevices(user);
+      await devices.updateDevice(device.id, { timezone: 'Asia/Dubai' }, user);
 
       expect(await adms.handleDeviceInit(SN)).toContain('TimeZone=4');
     });
@@ -214,8 +231,8 @@ describe('attendance module', () => {
     it('rejects unknown and disabled devices', async () => {
       expect(await adms.handleDeviceInit('UNKNOWN')).toBeNull();
 
-      const [device] = await attendance.findAllDevices(user);
-      await attendance.updateDevice(
+      const [device] = await devices.findAllDevices(user);
+      await devices.updateDevice(
         device.id,
         { status: DeviceStatus.DISABLED },
         user,
@@ -315,7 +332,7 @@ describe('attendance module', () => {
         ].join('\n'),
       );
 
-      const { data } = await attendance.findLogs({}, user);
+      const { data } = await logs.findLogs({}, user);
       const [last, , first] = data;
       expect(last.punchTime.toISOString()).toBe('2026-01-12T14:30:00.000Z');
       expect(last.workHours).toBe(9.5);
@@ -351,13 +368,13 @@ describe('attendance module', () => {
     const seqOf = (line: string | null) => line?.split(':')[1];
 
     it('queues a command once and speaks the protocol version of the device', async () => {
-      const [device] = await attendance.findAllDevices(user);
+      const [device] = await devices.findAllDevices(user);
       const employee = await addEmployee(riyadh, '1001', 'سالم\tبن\nأحمد');
 
       expect(
-        await attendance.pushUserToDevice(device.id, employee.id, user),
+        await devices.pushUserToDevice(device.id, employee.id, user),
       ).toEqual({ queued: 1 });
-      await attendance.pushUserToDevice(device.id, employee.id, user);
+      await devices.pushUserToDevice(device.id, employee.id, user);
       const queued = await dataSource.getRepository(DeviceCommand).find();
       expect(queued).toHaveLength(1);
       const [command] = queued;
@@ -402,25 +419,25 @@ describe('attendance module', () => {
     });
 
     it('sends the device number of an employee enrolled before the system', async () => {
-      const [device] = await attendance.findAllDevices(user);
+      const [device] = await devices.findAllDevices(user);
       const employee = await addEmployee(riyadh, '1230001', 'سالم');
       await dataSource
         .getRepository(Employee)
         .update(employee.id, { attendancePin: '7' });
 
-      await attendance.pushUserToDevice(device.id, employee.id, user);
+      await devices.pushUserToDevice(device.id, employee.id, user);
 
       await adms.handleDeviceInit(SN, { pushVersion: '2.4.1' });
       expect(await adms.getPendingCommand(SN)).toContain('PIN=7\tName=سالم');
     });
 
     it('asks a device that never introduced itself to do so before sending it anything', async () => {
-      const [device] = await attendance.findAllDevices(user);
+      const [device] = await devices.findAllDevices(user);
       const employee = await addEmployee(riyadh, '1001', 'سالم');
 
       // لا شيء ينتظره: لا يُطلب تعريفه
       expect(await adms.getPendingCommand(SN)).toBeNull();
-      await attendance.pushUserToDevice(device.id, employee.id, user);
+      await devices.pushUserToDevice(device.id, employee.id, user);
 
       // أُضيف وهو متصل فلا نعرف صيغة أوامره: CHECK وحده، ولا يُكرَّر قبل الرد
       const check = await adms.getPendingCommand(SN);
@@ -436,7 +453,7 @@ describe('attendance module', () => {
         'DATA UPDATE USERINFO PIN=1001\tName=سالم',
       );
       expect(
-        (await attendance.deviceCommands(device.id, user)).map((c) => [
+        (await devices.deviceCommands(device.id, user)).map((c) => [
           c.kind,
           c.status,
         ]),
@@ -447,11 +464,11 @@ describe('attendance module', () => {
     });
 
     it('resends an unanswered command, then drops it without blocking the queue', async () => {
-      const [device] = await attendance.findAllDevices(user);
+      const [device] = await devices.findAllDevices(user);
       await adms.handleDeviceInit(SN); // Push 1.x: أمر واحد في كل سؤال
       for (const code of ['1001', '1002']) {
         const employee = await addEmployee(riyadh, code, `موظف ${code}`);
-        await attendance.pushUserToDevice(device.id, employee.id, user);
+        await devices.pushUserToDevice(device.id, employee.id, user);
       }
 
       const first = await adms.getPendingCommand(SN);
@@ -469,7 +486,7 @@ describe('attendance module', () => {
       expect(await adms.getPendingCommand(SN)).toBeNull();
 
       const statuses = async () =>
-        (await attendance.deviceCommands(device.id, user)).map((c) => [
+        (await devices.deviceCommands(device.id, user)).map((c) => [
           c.pin,
           c.status,
           c.attempts,
@@ -478,9 +495,7 @@ describe('attendance module', () => {
         ['1002', 'done', 1],
         ['1001', 'no_reply', 3],
       ]);
-      expect((await attendance.findAllDevices(user))[0].pendingCommands).toBe(
-        0,
-      );
+      expect((await devices.findAllDevices(user))[0].pendingCommands).toBe(0);
 
       // رد متأخر يُسجَّل
       await adms.confirmCommands(
@@ -494,13 +509,13 @@ describe('attendance module', () => {
   describe('devices', () => {
     it('refuses a serial number that is already registered', async () => {
       await expect(
-        attendance.createDevice({ serialNumber: ` ${SN} ` }, asUser(cairo)),
+        devices.createDevice({ serialNumber: ` ${SN} ` }, asUser(cairo)),
       ).rejects.toThrow(/مسجّل بالفعل/);
     });
 
     it('reports a device online only while it keeps calling in', async () => {
       const statusNow = async () =>
-        (await attendance.findAllDevices(user))[0].status;
+        (await devices.findAllDevices(user))[0].status;
 
       expect(await statusNow()).toBe(DeviceStatus.OFFLINE);
 
@@ -529,7 +544,7 @@ describe('attendance module', () => {
         ].join('\n'),
       );
 
-      const { data, total } = await attendance.findLogs(
+      const { data, total } = await logs.findLogs(
         { from: '2026-01-12', to: '2026-01-12' },
         user,
       );
@@ -559,7 +574,7 @@ describe('attendance module', () => {
         ].join('\n'),
       );
 
-      const rows = await attendance.getDailySummary('2026-01-12', user);
+      const rows = await reports.getDailySummary('2026-01-12', user);
       const byName = new Map(rows.map((r) => [r.employeeName, r]));
 
       expect(byName.get('أحمد')).toMatchObject({
@@ -591,8 +606,8 @@ describe('attendance module', () => {
         ].join('\n'),
       );
 
-      const [monday] = await attendance.getDailySummary('2026-01-12', user);
-      const [tuesday] = await attendance.getDailySummary('2026-01-13', user);
+      const [monday] = await reports.getDailySummary('2026-01-12', user);
+      const [tuesday] = await reports.getDailySummary('2026-01-13', user);
 
       expect(monday).toMatchObject({ status: 'present', totalMinutes: 490 });
       expect(tuesday).toMatchObject({ status: 'absent' });
@@ -612,12 +627,7 @@ describe('attendance module', () => {
         ].join('\n'),
       );
 
-      const report = await attendance.getMonthlyReport(
-        employee.id,
-        1,
-        2026,
-        user,
-      );
+      const report = await reports.getMonthlyReport(employee.id, 1, 2026, user);
 
       // يناير 2026 فيه خمس جُمَع (راحة الشركة الافتراضية في السعودية)
       expect(report).toMatchObject({
@@ -645,7 +655,7 @@ describe('attendance module', () => {
     it('rejects an invalid month', async () => {
       const employee = await addEmployee(riyadh, '1001', 'أحمد');
       await expect(
-        attendance.getMonthlyReport(employee.id, 13, 2026, user),
+        reports.getMonthlyReport(employee.id, 13, 2026, user),
       ).rejects.toThrow(/غير صالحين/);
     });
   });
@@ -673,7 +683,7 @@ describe('attendance module', () => {
 
       const statusOf = async (day: string) =>
         new Map(
-          (await attendance.getDailySummary(day, user)).map((r) => [
+          (await reports.getDailySummary(day, user)).map((r) => [
             r.employeeName,
             r,
           ]),
@@ -716,7 +726,7 @@ describe('attendance module', () => {
       );
 
       const friday = new Map(
-        (await attendance.getDailySummary('2026-01-16', user)).map((r) => [
+        (await reports.getDailySummary('2026-01-16', user)).map((r) => [
           r.employeeName,
           r,
         ]),
@@ -736,7 +746,7 @@ describe('attendance module', () => {
       await addEmployee(riyadh, '1001', 'أحمد', shift);
 
       expect(
-        (await attendance.getDailySummary('2026-01-17', user))[0].status,
+        (await reports.getDailySummary('2026-01-17', user))[0].status,
       ).toBe('off_day');
       await expect(
         settings.createHoliday(riyadh.id, {
@@ -763,12 +773,7 @@ describe('attendance module', () => {
         createdAt: new Date('2026-01-20T08:00:00Z'),
       });
 
-      const report = await attendance.getMonthlyReport(
-        newcomer.id,
-        1,
-        2026,
-        user,
-      );
+      const report = await reports.getMonthlyReport(newcomer.id, 1, 2026, user);
 
       expect(report.notEmployedDays).toBe(19);
       expect(report.dailyBreakdown[0].status).toBe('not_employed');
@@ -788,13 +793,13 @@ describe('attendance module', () => {
       );
       const employee = await addEmployee(riyadh, '1230001', 'سالم');
 
-      const [unlinked] = await attendance.findUnlinkedPins(user);
+      const [unlinked] = await devices.findUnlinkedPins(user);
       expect(unlinked).toMatchObject({ punches: 2, devices: [SN] });
 
       expect(
-        await attendance.linkPin({ pin: '5', employeeId: employee.id }, user),
+        await devices.linkPin({ pin: '5', employeeId: employee.id }, user),
       ).toEqual({ employeeId: employee.id, attendancePin: '5', linked: 2 });
-      expect(await attendance.findUnlinkedPins(user)).toEqual([]);
+      expect(await devices.findUnlinkedPins(user)).toEqual([]);
 
       // ما يصل بعد الربط يُنسب له مباشرة — وجهاز آخر يعرفه بكوده يبقى كذلك
       await adms.processAttendanceLogs(
@@ -813,23 +818,23 @@ describe('attendance module', () => {
       const first = await addEmployee(riyadh, '1230001', 'سالم');
       const second = await addEmployee(riyadh, '1230002', 'بدر');
       await addEmployee(riyadh, '1230003', 'جمال');
-      await attendance.linkPin({ pin: '5', employeeId: first.id }, user);
+      await devices.linkPin({ pin: '5', employeeId: first.id }, user);
 
       // نفس الرقم بأصفار في أوله هو نفس الرقم على الجهاز
       await expect(
-        attendance.linkPin({ pin: '05', employeeId: second.id }, user),
+        devices.linkPin({ pin: '05', employeeId: second.id }, user),
       ).rejects.toThrow(/مستخدم للموظف سالم/);
       // ولا يُعطى موظفٌ كودَ موظف آخر
       await expect(
-        attendance.linkPin({ pin: '1230003', employeeId: second.id }, user),
+        devices.linkPin({ pin: '1230003', employeeId: second.id }, user),
       ).rejects.toThrow(/مستخدم للموظف جمال/);
     });
   });
 
   describe('device security', () => {
     it('locks a device to its addresses and alerts on anything else', async () => {
-      const [device] = await attendance.findAllDevices(user);
-      await attendance.updateDevice(
+      const [device] = await devices.findAllDevices(user);
+      await devices.updateDevice(
         device.id,
         { allowedIps: '10.0.0.0/24, 41.33.1.7' },
         user,
@@ -856,14 +861,14 @@ describe('attendance module', () => {
       );
 
       await expect(
-        attendance.updateDevice(device.id, { allowedIps: '10.0.0.300' }, user),
+        devices.updateDevice(device.id, { allowedIps: '10.0.0.300' }, user),
       ).rejects.toThrow(/IP غير صالح/);
     });
 
     it('alerts when an unlocked device calls from a new address', async () => {
-      const [device] = await attendance.findAllDevices(user);
+      const [device] = await devices.findAllDevices(user);
       // الجهاز الجديد مثبّت على عنوانه؛ غير المثبّت يتبع عنوانه وينبّه فقط
-      await attendance.updateDevice(device.id, { ipLock: 'off' }, user);
+      await devices.updateDevice(device.id, { ipLock: 'off' }, user);
       await adms.handleDeviceInit(SN, { ip: '10.0.0.5' });
       expect(events.emit).not.toHaveBeenCalled();
 
@@ -886,7 +891,7 @@ describe('attendance module', () => {
 
     it('stores templates encrypted and sends them to the other devices once', async () => {
       await settings.updatePolicy(riyadh.id, { syncBiometrics: true });
-      await attendance.createDevice({ serialNumber: SECOND_SN }, user);
+      await devices.createDevice({ serialNumber: SECOND_SN }, user);
       await adms.handleDeviceInit(SECOND_SN, { pushVersion: '2.4.1' });
       const employee = await addEmployee(riyadh, '1001', 'سالم');
 
@@ -936,7 +941,7 @@ describe('attendance module', () => {
   describe('other devices', () => {
     it('receives Hikvision events with the device key only', async () => {
       const employee = await addEmployee(riyadh, '1001', 'سالم');
-      const device = await attendance.createDevice(
+      const device = await devices.createDevice(
         { serialNumber: 'HIK-1', protocol: DeviceProtocol.HIKVISION },
         user,
       );
@@ -987,7 +992,7 @@ describe('attendance module', () => {
     });
 
     it('receives punches from any device through the API', async () => {
-      const device = await attendance.createDevice(
+      const device = await devices.createDevice(
         { serialNumber: 'API-1', protocol: DeviceProtocol.API },
         user,
       );
@@ -1026,7 +1031,7 @@ describe('attendance module', () => {
         '2026-01-12T05:00:00.000Z',
       );
 
-      const renewed = await attendance.regeneratePushKey(device.id, user);
+      const renewed = await devices.regeneratePushKey(device.id, user);
       expect(
         await pushes.authenticate(
           device.id,

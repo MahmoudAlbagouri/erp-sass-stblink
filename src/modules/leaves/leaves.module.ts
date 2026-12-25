@@ -18,14 +18,26 @@ import { DateUtils } from '../../common/utils/date.utils';
 import { LeavePolicyService } from './config/leave-policy.config';
 import { ReportService } from '../../common/reports/report.service';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { AttendanceModule } from '../attendance/attendance.module';
+import { CompanyLeaveType } from './entities/leave-type.entity';
+import { LeaveTypesService } from './leave-types.service';
+import { LeaveBookingService } from './leave-booking.service';
+import { LeaveBalancesService } from './leave-balances.service';
+import { LeaveTypesController } from './leave-types.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([LeaveRequest, LeaveBalance, LeaveBalanceHistory]),
+    TypeOrmModule.forFeature([
+      LeaveRequest,
+      LeaveBalance,
+      LeaveBalanceHistory,
+      CompanyLeaveType,
+    ]),
     ContractsModule,
+    AttendanceModule, // أيام العمل والعطلات وجدول الدوام لعدّ أيام الإجازة
     SubscriptionsModule, // استيراد موديول الاشتراكات
   ],
-  controllers: [LeavesController],
+  controllers: [LeaveTypesController, LeavesController],
   providers: [
     LeavesService,
     LeaveAccrualService,
@@ -33,7 +45,17 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
     DateUtils, // ✅ إضافة الموديول الذي يحتوي على DateUtils
     LeavePolicyService,
     ReportService,
+    LeaveTypesService,
+    LeaveBookingService,
+    LeaveBalancesService,
   ],
-  exports: [LeavesService, DateUtils, LeaveAccrualService, LeavePolicyService],
+  exports: [
+    LeavesService,
+    DateUtils,
+    LeaveAccrualService,
+    LeavePolicyService,
+    LeaveTypesService,
+    LeaveBalancesService,
+  ],
 })
 export class LeavesModule {}

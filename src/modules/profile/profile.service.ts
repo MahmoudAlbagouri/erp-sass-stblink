@@ -27,7 +27,7 @@ export interface LeaveAnalysis {
   consumedDays: number;
   remaining: number;
   usagePercentage: number;
-  breakdown: Record<LeaveType, number>;
+  breakdown: Partial<Record<LeaveType, number>>;
 }
 
 @Injectable()
@@ -74,7 +74,10 @@ export class ProfileService {
     const currentYear = new Date().getFullYear();
 
     // ✅ جلب سجل الإجازات الكامل (موافق، معلق، مرفوض)
-    const leaveHistory = await this.getLeaveHistory(employee.id);
+    const leaveHistory = await this.getLeaveHistory(
+      employee.id,
+      employee.tenantId,
+    );
 
     const leaveStatsByType = await this.getLeaveStatsByType(
       employee.id,
@@ -174,9 +177,10 @@ export class ProfileService {
   }
 
   // ✅ دالة جديدة لجلب سجل الإجازات الكامل
-  private async getLeaveHistory(employeeId: string) {
+  private async getLeaveHistory(employeeId: string, tenantId: string) {
     const requests = await this.leaveReqRepo.find({
-      where: { employeeId },
+      where: { employeeId, tenantId },
+      relations: { leaveType: true },
       order: { createdAt: 'DESC' },
       take: 20, // آخر 20 طلب مثلاً
     });
@@ -184,12 +188,17 @@ export class ProfileService {
     return requests.map((req) => ({
       id: req.id,
       type: req.type,
+      typeName: req.leaveType?.name ?? null,
+      halfDay: req.halfDay,
+      minutes: req.minutes,
       startDate: req.startDate,
       endDate: req.endDate,
       status: req.status,
       reason: req.reason,
       createdAt: req.createdAt,
-      durationDays: calculateDurationDays(req.startDate, req.endDate, true),
+      durationDays:
+        Number(req.days) ||
+        calculateDurationDays(req.startDate, req.endDate, true),
     }));
   }
 
@@ -248,18 +257,15 @@ export class ProfileService {
       },
     });
 
-    const stats: Record<LeaveType, number> = {
+    // الثلاثة دائماً (لنسخ الواجهة القديمة)، وغيرها حين يُؤخذ
+    const stats: Partial<Record<LeaveType, number>> = {
       [LeaveType.ANNUAL]: 0,
       [LeaveType.UNPAID]: 0,
       [LeaveType.OTHER]: 0,
     };
 
     requests.forEach((req) => {
-      const diffDays = calculateDurationDays(req.startDate, req.endDate, true);
-
-      if (stats[req.type] !== undefined) {
-        stats[req.type] += diffDays;
-      }
+      stats[req.type] = (stats[req.type] ?? 0) + Number(req.days);
     });
 
     return stats;

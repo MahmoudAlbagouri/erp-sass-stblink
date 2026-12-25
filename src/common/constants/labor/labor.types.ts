@@ -153,6 +153,63 @@ export interface AnnualLeaveLaw {
   suggested?: number;
 }
 
+/**
+ * أنواع الإجازة الثابتة: تحدد سلوك النوع (رصيد سنوي، بلا أجر يُسقط من الخدمة…)،
+ * وتُحفظ على الطلب كما هي للتحليل. الشركة تسمّي أنواعها بحرية فوقها.
+ */
+export const LEAVE_KINDS = [
+  'annual',
+  'casual',
+  'unpaid',
+  'sick',
+  'maternity',
+  'paternity',
+  'marriage',
+  'bereavement',
+  'hajj',
+  'study',
+  'other',
+] as const;
+export type LeaveKind = (typeof LEAVE_KINDS)[number];
+
+/** الأنواع التي تُخصم من رصيد الإجازة السنوية (العارضة في مصر منها) */
+export const ANNUAL_BALANCE_KINDS: readonly LeaveKind[] = ['annual', 'casual'];
+
+/** شريحة أجر: أيامها (null = ما بقي بلا حد) ونسبة الأجر فيها */
+export interface LeavePayTier {
+  days: number | null;
+  percent: number;
+}
+
+/** year: الشرائح تُعدّ في سنة الخدمة · request: تبدأ من أولها مع كل طلب */
+export type LeaveTierScope = 'year' | 'request';
+
+/** calendar: كل الأيام · working: بلا أيام الراحة والعطلات الرسمية */
+export type LeaveCountMode = 'calendar' | 'working';
+
+/** نوع إجازة جاهز بقانون الدولة: تنسخه الشركة ثم تعدّله */
+export interface LeaveTypeTemplate {
+  code: string;
+  name: string;
+  kind: LeaveKind;
+  payTiers?: readonly LeavePayTier[];
+  tierScope?: LeaveTierScope;
+  maxDaysPerYear?: number;
+  maxDaysPerRequest?: number;
+  maxTimesPerService?: number;
+  minServiceMonths?: number;
+  countMode?: LeaveCountMode;
+  allowHalfDay?: boolean;
+  allowHours?: boolean;
+  requiresAttachment?: boolean;
+  /** يطلبها الموظف لنفسه (غيابه = نعم) */
+  selfService?: boolean;
+  law?: string;
+  /** أرقامها مؤكدة من مصدر حديث؛ غير المؤكد يُنسخ ومعه تنبيه بالمراجعة */
+  verified: boolean;
+  note?: string;
+}
+
 /** حساب الراتب البنكي: آيبان، أو رقم حساب محلي في دول لا تستعمله */
 export type BankAccountRule =
   | { iban: true; length: number }

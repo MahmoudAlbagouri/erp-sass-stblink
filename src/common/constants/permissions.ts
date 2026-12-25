@@ -78,6 +78,10 @@ export const PERMS = {
     name: 'delete_payroll',
     labelAr: 'حذف مسير راتب',
   },
+  PAYROLL_BANK_FILE: {
+    name: 'export_payroll_bank_file',
+    labelAr: 'إصدار ملف رواتب البنك (حماية الأجور) — فيه الآيبان والرواتب',
+  },
 
   // ─── Advances (السلف) ───────────────────────────────
   ADVANCE_REQUEST_SELF: {
@@ -175,6 +179,48 @@ export const PERMS = {
     labelAr: 'إنهاء خدمة موظف (آخر يوم عمل وإيقاف حسابه وحذفه من أجهزة البصمة)',
   },
 
+  // ─── HR letters (خطابات الموارد البشرية) ─────────────
+  HR_LETTER_VIEW: {
+    name: 'view_hr_letters',
+    labelAr: 'عرض خطابات الموارد البشرية وطباعتها',
+  },
+  HR_LETTER_ISSUE: {
+    name: 'issue_hr_letters',
+    labelAr: 'إصدار خطابات الموارد البشرية وإلغاؤها (تعريف، شهادة خبرة، إنذار)',
+  },
+
+  // ─── Talent (إدارة المواهب) ──────────────────────────
+  PERFORMANCE_VIEW: {
+    name: 'view_performance',
+    labelAr: 'عرض تقييمات الأداء',
+  },
+  PERFORMANCE_MANAGE: {
+    name: 'manage_performance',
+    labelAr:
+      'إدارة دورات التقييم وتقييم أي موظف (المدير المباشر يقيّم فريقه بلا صلاحية)',
+  },
+  TRAINING_VIEW: { name: 'view_training', labelAr: 'عرض الدورات التدريبية' },
+  TRAINING_MANAGE: {
+    name: 'manage_training',
+    labelAr: 'إدارة الدورات التدريبية وتسجيل الموظفين ونتائجهم',
+  },
+  RECRUITMENT_VIEW: {
+    name: 'view_recruitment',
+    labelAr: 'عرض الوظائف الشاغرة والمرشحين',
+  },
+  RECRUITMENT_MANAGE: {
+    name: 'manage_recruitment',
+    labelAr: 'إدارة الوظائف الشاغرة والمرشحين ومراحلهم',
+  },
+
+  // ─── Custody (عهد الموظفين) ──────────────────────────
+  CUSTODY_VIEW: { name: 'view_custody', labelAr: 'عرض عهد الموظفين' },
+  CUSTODY_MANAGE: {
+    name: 'manage_custody',
+    labelAr:
+      'تسليم العهد واسترجاعها وتسجيل فقدها (والتحميل خصم ينتظر الاعتماد)',
+  },
+
   // ─── Org chart (الهيكل التنظيمي) ─────────────────────
   ORG_CHART_VIEW: {
     name: 'view_org_chart',
@@ -206,6 +252,10 @@ export const PERMS = {
   LEAVE_BALANCE_MANAGE: {
     name: 'manage_leave_balance',
     labelAr: 'إدارة رصيد الإجازات',
+  },
+  LEAVE_TYPES_MANAGE: {
+    name: 'manage_leave_types',
+    labelAr: 'إدارة أنواع الإجازات وحدودها وأجرها',
   },
 
   // ─── Loans (القروض) ─────────────────────────────────

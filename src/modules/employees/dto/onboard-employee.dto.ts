@@ -195,6 +195,11 @@ export class OnboardSalaryDto {
   @IsNotEmpty({ message: 'رقم الحساب البنكي مطلوب عند الدفع البنكي' })
   @MaxLength(34, { message: 'رقم الحساب البنكي غير صالح' })
   iban?: string;
+
+  /** رمز توجيه بنك الموظف أو وكيله (الإمارات، 9 أرقام) لملف حماية الأجور */
+  @IsOptional()
+  @Matches(/^\d{9}$/, { message: 'رمز توجيه البنك 9 أرقام' })
+  bankRoutingCode?: string | null;
 }
 
 export class OnboardEmployeeDto {
@@ -224,6 +229,13 @@ export class OnboardEmployeeDto {
     message: 'رقم الهوية يجب أن يتكون من 6 إلى 20 رقماً',
   })
   nationalId?: string;
+
+  /** الرقم الشخصي في وزارة الموارد البشرية (الإمارات، حتى 14 رقماً) لملف حماية الأجور */
+  @IsOptional()
+  @Matches(/^[0-9]{1,14}$/, {
+    message: 'الرقم الشخصي في الوزارة أرقام فقط (حتى 14 رقماً)',
+  })
+  laborPersonId?: string | null;
 
   /** معرّف ملف صورة الهوية (من POST /files/employee)؛ null لإزالتها */
   @IsOptional()

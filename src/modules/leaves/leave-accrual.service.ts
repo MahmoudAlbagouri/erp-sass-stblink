@@ -24,6 +24,8 @@ import {
 } from './entities/leave-request.entity';
 import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
 import { LeavePolicyService } from './config/leave-policy.config';
+import { ANNUAL_BALANCE_KINDS, getLabor } from '../../common/constants/labor';
+import { serviceYearOf } from './leave-plan';
 import { salaryPeriodsOf, type SalaryPeriod } from '../salaries/salary-history';
 
 export interface AccrualParams {
@@ -315,11 +317,17 @@ export class LeaveAccrualService {
       order: { accrualStartDate: 'ASC', year: 'DESC' },
     });
     const leaves = await this.leaveRepo.find({
-      select: { id: true, type: true, startDate: true, endDate: true },
+      select: {
+        id: true,
+        type: true,
+        startDate: true,
+        endDate: true,
+        days: true,
+      },
       where: {
         employeeId,
         tenantId,
-        type: In([LeaveType.ANNUAL, LeaveType.UNPAID]),
+        type: In([...ANNUAL_BALANCE_KINDS, LeaveType.UNPAID]),
         status: LeaveStatus.APPROVED,
         endDate: MoreThanOrEqual(new Date(`${from}T00:00:00`)),
       },
@@ -350,17 +358,13 @@ export class LeaveAccrualService {
       [
         ...leaves
           .filter(
-            (l) => l.type === LeaveType.ANNUAL && dayKeyOf(l.startDate) >= from,
+            (l) =>
+              ANNUAL_BALANCE_KINDS.includes(l.type) &&
+              dayKeyOf(l.startDate) >= from,
           )
           .map((l) => ({
             day: dayKeyOf(l.startDate),
-            days: new Decimal(
-              this.dateUtils.calculateDurationDays(
-                l.startDate,
-                l.endDate,
-                true,
-              ),
-            ),
+            days: new Decimal(l.days),
             settled: false,
           })),
         ...partial.map((s) => ({
@@ -573,6 +577,30 @@ export class LeaveAccrualService {
     return spans;
   }
 
+  /**
+   * سقف دورة تبدأ في يوم: أيام العقد، أو زيادة قانون الدولة بمدة الخدمة إن
+   * زادت عليها (السعودية: 30 يوماً بعد خمس سنوات). تُطبَّق عند فتح كل دورة.
+   */
+  async allowanceAt(
+    contract: Contract,
+    cycleStart: Date | string,
+    manager: EntityManager = this.leaveRepo.manager,
+  ): Promise<number> {
+    const [tenant] = await manager.query<{ country: string | null }[]>(
+      `SELECT "country" FROM tenants WHERE "id" = $1`,
+      [contract.tenantId],
+    );
+    const years = Number(
+      serviceYearOf(dayKeyOf(contract.startDate), dayKeyOf(cycleStart)).slice(
+        1,
+      ),
+    );
+    const step = (getLabor(tenant?.country).annualLeave.steps ?? [])
+      .filter((s) => years >= s.afterYears)
+      .reduce((max, s) => Math.max(max, s.days), 0);
+    return Math.max(contract.annualLeaveDays, step);
+  }
+
   dailyAccrualRate(annualLeaveDays: number): Decimal {
     return new Decimal(annualLeaveDays).dividedBy(365);
   }
@@ -628,10 +656,10 @@ export class LeaveAccrualService {
 
     const query = this.leaveRepo
       .createQueryBuilder('l')
-      .select(['l.startDate', 'l.endDate'])
+      .select(['l.startDate', 'l.endDate', 'l.days'])
       .where('l.employeeId = :employeeId', { employeeId })
       .andWhere('l.tenantId = :tenantId', { tenantId })
-      .andWhere('l.type = :type', { type: LeaveType.ANNUAL })
+      .andWhere('l.type IN (:...types)', { types: ANNUAL_BALANCE_KINDS })
       .andWhere('l.status = :status', { status: LeaveStatus.APPROVED })
       .andWhere('l.startDate >= :fromDate', { fromDate });
     if (before) {
@@ -639,16 +667,10 @@ export class LeaveAccrualService {
     }
     const leaves = await query.getMany();
 
-    return leaves.reduce((total, leave) => {
-      return (
-        total +
-        this.dateUtils.calculateDurationDays(
-          leave.startDate,
-          leave.endDate,
-          true,
-        )
-      );
-    }, 0);
+    // أيام الطلب المعدودة (أيام العمل، نصف يوم) كما حُسبت عند اعتماده
+    return leaves
+      .reduce((total, leave) => total.plus(leave.days ?? 0), new Decimal(0))
+      .toNumber();
   }
 
   async calculateAccrual(params: AccrualParams): Promise<AccrualResult> {

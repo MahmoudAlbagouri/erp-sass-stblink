@@ -51,7 +51,14 @@ export class SalariesService {
         : null;
     return this.repo.manager.transaction(async (manager) => {
       const salary = await manager.save(
-        manager.create(Salary, { ...fields, iban, tenantId, totalSalary }),
+        manager.create(Salary, {
+          ...fields,
+          iban,
+          // رمز توجيه البنك للدفع البنكي وحده
+          bankRoutingCode: iban ? (fields.bankRoutingCode ?? null) : null,
+          tenantId,
+          totalSalary,
+        }),
       );
       const { today } = await tenantCalendarOf(manager, tenantId);
       const contract = await manager.findOne(Contract, {
@@ -157,6 +164,7 @@ export class SalariesService {
       }
     } else {
       salary.iban = null;
+      salary.bankRoutingCode = null;
     }
   }
 

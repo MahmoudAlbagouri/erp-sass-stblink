@@ -200,7 +200,8 @@ export class LeaveCarryoverCronService {
         tenantId: contract.tenantId,
         accrualStartDate,
         asOfDate: anniversary,
-        annualLeaveDays: contract.annualLeaveDays,
+        // سقف الدورة التي تُغلق (قد تكون زادت بالخدمة أو حددتها الإدارة)
+        annualLeaveDays: previousBalance.totalAllowance,
         carriedOverDays,
         consumedDaysFromBalance, // ✅ تمرير الأيام المستهلكة (تشمل التسويات)
         // إجازة تبدأ بعد الذكرى تُخصم من الدورة الجديدة وحدها
@@ -224,7 +225,11 @@ export class LeaveCarryoverCronService {
           employeeId: contract.employeeId,
           tenantId: contract.tenantId,
           year: cycleYear,
-          totalAllowance: contract.annualLeaveDays,
+          totalAllowance: await this.accrualService.allowanceAt(
+            contract,
+            anniversary,
+            queryRunner.manager,
+          ),
         });
       }
       // ما سُوّي قبل الذكرى خُصم من المرحَّل أعلاه: الدورة الجديدة تبدأ بلا خصم

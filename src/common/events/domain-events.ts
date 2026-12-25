@@ -26,6 +26,8 @@ export interface DomainEventMap {
   'leave.requested': EmployeeRequestEvent & {
     leaveId: string;
     leaveType: string;
+    /** اسم نوع الشركة (مرضية، زواج…) */
+    leaveTypeName?: string;
     startDate: DayValue;
     endDate: DayValue;
   };
@@ -34,6 +36,7 @@ export interface DomainEventMap {
     employeeId: string;
     status: string;
     leaveType: string;
+    leaveTypeName?: string;
     startDate: DayValue;
     endDate: DayValue;
   };
@@ -212,6 +215,35 @@ export interface DomainEventMap {
     reason: string;
     userId?: string | null;
     devices: number;
+  };
+
+  /** سُلّم تقييم أداء موظف: يُبلَّغ ليطّلع ويقرّ */
+  'performance_review.submitted': TenantEvent & {
+    reviewId: string;
+    employeeId: string;
+  };
+  /** سُجّل موظف في دورة تدريبية */
+  'training.enrolled': TenantEvent & {
+    courseId: string;
+    employeeIds: string[];
+    title: string;
+    startsOn: string;
+  };
+
+  /** صدر خطاب لموظف (تعريف، شهادة خبرة، إنذار) */
+  'hr_letter.issued': TenantEvent & {
+    letterId: string;
+    employeeId: string;
+    type: string;
+    title: string;
+  };
+
+  /** سُلّمت عهدة لموظف: يُبلَّغ ليقرّ باستلامها */
+  'custody.issued': TenantEvent & {
+    custodyId: string;
+    employeeId: string;
+    name: string;
+    category: string;
   };
 
   /** تغيّر المدير المباشر لموظف في الهيكل */

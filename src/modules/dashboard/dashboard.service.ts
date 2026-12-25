@@ -20,7 +20,7 @@ import {
   startOfDayInZone,
   tenantTimezoneOf,
 } from '../../common/utils/timezone.util';
-import { AttendanceService } from '../attendance/attendance.service';
+import { AttendanceReportsService } from '../attendance/attendance-reports.service';
 import { scopedBranchIds, scopedWarehouseIds } from '../branches/branch-scope';
 import { Branch } from '../branches/entities/branch.entity';
 import { Contract } from '../contracts/entities/contract.entity';
@@ -238,7 +238,7 @@ export class DashboardService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly subscriptions: SubscriptionManagerService,
     private readonly stock: StockService,
-    private readonly attendance: AttendanceService,
+    private readonly attendance: AttendanceReportsService,
   ) {}
 
   async overview(

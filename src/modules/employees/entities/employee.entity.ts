@@ -109,6 +109,15 @@ export class Employee {
   @Column({ nullable: true })
   nationalId?: string;
 
+  /** الرقم الشخصي في وزارة الموارد البشرية (الإمارات، 14 رقماً): لملف حماية الأجور */
+  @Column({
+    name: 'labor_person_id',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  laborPersonId?: string | null;
+
   // صورة الهوية/الإقامة: ملف في جدول files (يصل الواجهة برابط موقَّع)
   @Column({ name: 'national_id_card_file_id', type: 'uuid', nullable: true })
   nationalIdCardFileId?: string | null;

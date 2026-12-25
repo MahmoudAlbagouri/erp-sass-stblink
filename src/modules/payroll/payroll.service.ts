@@ -34,8 +34,8 @@ import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
 import {
   LeaveRequest,
   LeaveStatus,
-  LeaveType,
 } from '../leaves/entities/leave-request.entity';
+import { unpaidDaysIn } from '../leaves/leave-plan';
 import { Employee } from '../employees/entities/employee.entity';
 import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
 import {
@@ -91,7 +91,7 @@ import {
   type AttendancePolicy,
   AttendanceSettingsService,
 } from '../attendance/attendance-settings.service';
-import { addDays } from '../attendance/attendance-days';
+import { addDays, LEAVE_TYPE_LABELS_AR } from '../attendance/attendance-days';
 import {
   addOvertime,
   noOvertime,
@@ -205,38 +205,6 @@ function normalShiftMinutes(
     pick(withShift.filter((d) => d.shift!.variant === 'base')) ||
     pick(withShift) ||
     (fallback ? getShiftWindow(fallback).durationMinutes : 0)
-  );
-}
-
-/**
- * عدد الأيام الفعلي المتداخل بين مدة الإجازة [start,end] ونطاق الشهر
- * [rangeStart,rangeEnd] شاملاً الطرفين. يعالج الإجازات التي تبدأ قبل
- * الشهر أو تمتد بعده بحساب الجزء المتداخل فقط.
- */
-function overlapDaysInclusive(
-  start: Date,
-  end: Date,
-  rangeStart: Date,
-  rangeEnd: Date,
-): number {
-  const effectiveStart = start > rangeStart ? start : rangeStart;
-  const effectiveEnd = end < rangeEnd ? end : rangeEnd;
-  if (effectiveEnd < effectiveStart) return 0;
-
-  // تطبيع للتوقيت منتصف الليل لتفادي مشاكل فروق التوقيت الصيفي
-  const startMidnight = new Date(
-    effectiveStart.getFullYear(),
-    effectiveStart.getMonth(),
-    effectiveStart.getDate(),
-  );
-  const endMidnight = new Date(
-    effectiveEnd.getFullYear(),
-    effectiveEnd.getMonth(),
-    effectiveEnd.getDate(),
-  );
-  const msPerDay = 1000 * 60 * 60 * 24;
-  return (
-    Math.round((endMidnight.getTime() - startMidnight.getTime()) / msPerDay) + 1
   );
 }
 
@@ -630,13 +598,13 @@ export class PayrollService {
         order: { repaymentDate: 'ASC', createdAt: 'ASC' },
       }),
 
-      // ✅ أي إجازة غير مدفوعة تتداخل فعلياً مع نطاق الشهر (وليس فقط
-      // startDate بداخله) — الفلترة الدقيقة باليوم تحدث أدناه
+      // أي إجازة معتمدة تتداخل مع الشهر: ما لا يُدفع منها من خطة أجرها
+      // (بدون راتب كلها، والمرضية بشرائحها…) — الفلترة باليوم أدناه
       this.dataSource.getRepository(LeaveRequest).find({
+        relations: { leaveType: true },
         where: {
           tenantId,
           employeeId: In(employeeIds),
-          type: LeaveType.UNPAID,
           status: LeaveStatus.APPROVED,
           startDate: LessThanOrEqual(monthEnd),
           endDate: MoreThanOrEqual(monthStart),
@@ -775,23 +743,26 @@ export class PayrollService {
       });
     }
 
-    // ✅ الفارق الفعلي بالأيام (وليس عدد الريكوردات) لكل إجازة غير
-    // مدفوعة، مقصوصاً على حدود الشهر المالي
-    const unpaidLeaveMap = new Map<string, number>();
+    // أيام الإجازات بلا أجر داخل أيام الموظف في الشهر، بنوعها: بدون راتب
+    // يوم كامل، ويوم المرضية بثلاثة أرباع الأجر ربع يوم (خطة أجر الطلب)
+    type LeaveLineSum = { kind: string; name: string; days: Decimal };
+    const unpaidLeaveMap = new Map<string, Map<string, LeaveLineSum>>();
     for (const leave of unpaidLeaves) {
       const window = windows.get(leave.employeeId);
       if (!window) continue;
-      const days = overlapDaysInclusive(
-        new Date(leave.startDate),
-        new Date(leave.endDate),
-        new Date(`${window.from}T00:00:00`),
-        new Date(`${window.to}T23:59:59`),
-      );
-      if (days <= 0) continue;
-      unpaidLeaveMap.set(
-        leave.employeeId,
-        (unpaidLeaveMap.get(leave.employeeId) || 0) + days,
-      );
+      const days = unpaidDaysIn(leave.payPlan ?? [], window.from, window.to);
+      if (days.lte(0)) continue;
+      const lines =
+        unpaidLeaveMap.get(leave.employeeId) ?? new Map<string, LeaveLineSum>();
+      const key = leave.leaveTypeId ?? leave.type;
+      const line = lines.get(key) ?? {
+        kind: leave.type,
+        name: leave.leaveType?.name ?? LEAVE_TYPE_LABELS_AR[leave.type],
+        days: new Decimal(0),
+      };
+      line.days = line.days.plus(days);
+      lines.set(key, line);
+      unpaidLeaveMap.set(leave.employeeId, lines);
     }
 
     // ================= بناء عناصر المسير (بدون أي استعلام إضافي) =================
@@ -872,14 +843,24 @@ export class PayrollService {
         decimals,
       );
 
-      const unpaidDays = unpaidLeaveMap.get(emp.id) || 0;
       const dailyRate = dayRateOf(
         pay.monthly,
         hrPolicy.dayRateWage,
         hrPolicy.dayRateDivisor,
         window.monthDays,
       );
-      const unpaidLeaveDeduction = dailyRate.times(unpaidDays);
+      const leaveLines = [...(unpaidLeaveMap.get(emp.id)?.values() ?? [])].map(
+        (line) => ({
+          kind: line.kind,
+          name: line.name,
+          days: line.days.toDecimalPlaces(2).toNumber(),
+          amount: roundMoney(dailyRate.times(line.days)),
+        }),
+      );
+      const unpaidLeaveDeduction = leaveLines.reduce(
+        (sum, line) => sum.plus(line.amount),
+        new Decimal(0),
+      );
 
       const otherDeductions = deductionTotals.of(emp.id);
 
@@ -1031,6 +1012,7 @@ export class PayrollService {
         deferredDebt: debt.deferred,
         breakdown: debt.lines,
         unpaidLeaveDeduction: roundMoney(unpaidLeaveDeduction),
+        leaveLines: leaveLines.length ? leaveLines : null,
         otherDeductions: roundMoney(otherDeductions),
         absenceDays,
         incompleteDays,

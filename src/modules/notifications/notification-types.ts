@@ -75,6 +75,10 @@ export const NOTIFICATION_TYPES = {
   probation_end: type('انتهاء فترة التجربة', 'hr', 'user-check'),
   contract_renewed: type('تجديد عقد', 'hr', 'file-check'),
   employee_onboarded: type('موظف جديد', 'hr', 'user-plus'),
+  custody_issued: type('تسليم عهدة', 'hr', 'package-check'),
+  hr_letter: type('خطاب من الموارد البشرية', 'hr', 'file-signature'),
+  performance_review: type('تقييم الأداء', 'hr', 'star'),
+  training: type('التسجيل في دورة تدريبية', 'hr', 'graduation-cap'),
   welcome: type('مرحباً بك', 'hr', 'sparkles', false),
 
   // الرواتب والمستحقات

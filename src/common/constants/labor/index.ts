@@ -12,6 +12,7 @@ import type {
 import { IQ, JO, LB, PS, SY, YE } from './levant';
 
 export * from './labor.types';
+export * from './leave-templates';
 
 const PROFILES = new Map<string, LaborProfile>(
   [SA, AE, KW, QA, BH, OM, JO, IQ, LB, SY, YE, PS, EG, LY, TN, DZ, MA, SD].map(

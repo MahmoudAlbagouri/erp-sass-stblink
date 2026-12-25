@@ -130,4 +130,9 @@ export class CreateSalaryDto {
   @IsNotEmpty({ message: 'رقم الحساب البنكي مطلوب عند الدفع البنكي' })
   @MaxLength(34, { message: 'رقم الحساب البنكي غير صالح' })
   iban?: string;
+
+  /** رمز توجيه بنك الموظف أو وكيله (الإمارات، 9 أرقام) لملف حماية الأجور */
+  @IsOptional()
+  @Matches(/^\d{9}$/, { message: 'رمز توجيه البنك 9 أرقام' })
+  bankRoutingCode?: string | null;
 }

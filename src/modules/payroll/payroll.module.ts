@@ -3,6 +3,9 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Payroll } from './entities/payroll.entity';
 import { PayrollItem } from './entities/payroll-item.entity';
+import { PayrollBankFile } from './entities/payroll-bank-file.entity';
+import { PayrollBankFilesService } from './bank-files/payroll-bank-files.service';
+import { PayrollBankFilesController } from './bank-files/payroll-bank-files.controller';
 import { PayrollService } from './payroll.service';
 import { PayrollController } from './payroll.controller';
 import { MyPayslipsController } from './my-payslips.controller';
@@ -25,6 +28,7 @@ import { AttendanceModule } from '../attendance/attendance.module';
     TypeOrmModule.forFeature([
       Payroll,
       PayrollItem,
+      PayrollBankFile,
       Salary,
       Loan,
       Advance,
@@ -38,9 +42,15 @@ import { AttendanceModule } from '../attendance/attendance.module';
     AttendanceModule, // الغياب والتأخير والإضافي في المسير
   ],
   // MyPayslipsController أولاً: انظر تعليقه
-  controllers: [MyPayslipsController, PayrollController, PayrollTaxController],
+  controllers: [
+    MyPayslipsController,
+    PayrollBankFilesController,
+    PayrollController,
+    PayrollTaxController,
+  ],
   providers: [
     PayrollService,
+    PayrollBankFilesService,
     MyPayslipsService,
     PayrollTaxService,
     ReportService,

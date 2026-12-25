@@ -5,7 +5,7 @@
 // وردية اليوم وحدوده من جدول الدوام (shifts/utils/roster.ts)، وطريقة القياس من
 // سياسة الشركة: أول بصمة وآخرها (الافتراضي — أغلب الأجهزة تُركَّب بلا زر
 // "حضور/انصراف" فتصل كل بصماتها "حضوراً")، أو أزواج دخول وخروج.
-import { LeaveType } from '../leaves/entities/leave-request.entity';
+import type { LeaveKind } from '../../common/constants/labor';
 import type { Shift } from '../shifts/entities/shift.entity';
 import {
   getShiftWindow,
@@ -49,10 +49,19 @@ export type AttendanceStatus =
   | 'unclassified' // حضر في يوم عمل لكن بلا وردية يُقاس عليها
   | 'not_employed'; // قبل بداية عمله
 
-export const LEAVE_TYPE_LABELS_AR: Record<LeaveType, string> = {
-  [LeaveType.ANNUAL]: 'إجازة سنوية',
-  [LeaveType.UNPAID]: 'إجازة بدون راتب',
-  [LeaveType.OTHER]: 'إجازة',
+/** اسم الإجازة في اليوم حين لا يصل اسم نوع الشركة */
+export const LEAVE_TYPE_LABELS_AR: Record<LeaveKind, string> = {
+  annual: 'إجازة سنوية',
+  casual: 'إجازة عارضة',
+  unpaid: 'إجازة بدون راتب',
+  sick: 'إجازة مرضية',
+  maternity: 'إجازة وضع',
+  paternity: 'إجازة مولود',
+  marriage: 'إجازة زواج',
+  bereavement: 'إجازة وفاة',
+  hajj: 'إجازة حج',
+  study: 'إجازة دراسية',
+  other: 'إجازة',
 };
 
 export interface CalendarHoliday {
@@ -64,7 +73,9 @@ export interface CalendarHoliday {
 export interface CalendarLeave {
   startDate: string;
   endDate: string;
-  type: LeaveType;
+  type: LeaveKind;
+  /** اسم نوع الشركة: «إجازة مرضية» */
+  name?: string;
 }
 
 /** طريقة قياس اليوم من سياسة الشركة */
@@ -86,9 +97,14 @@ export const DEFAULT_EVALUATION: EvaluationPolicy = {
   punchPairing: 'first_last',
 };
 
-/** طلب حضور معتمد يغيّر تقييم يوم: إذن أو مأمورية أو إضافي معتمد */
+/**
+ * طلب حضور معتمد يغيّر تقييم يوم: إذن أو مأمورية أو إضافي معتمد — أو إجازة
+ * بالساعات أو نصف يوم (`leave`) تغطي وقتها كالإذن.
+ */
 export interface DayRequest {
-  type: 'permission' | 'mission' | 'overtime';
+  type: 'permission' | 'mission' | 'overtime' | 'leave';
+  /** إجازة نصف يوم: نصف الوردية الأول أو الثاني */
+  half?: 'first' | 'second' | null;
   date: string;
   /** آخر يوم لمأمورية أيام كاملة */
   endDate: string | null;
@@ -401,7 +417,9 @@ export function evaluateDay(input: DayInput): DayAttendance {
       return {
         ...base,
         status: 'on_leave',
-        leaveReason: LEAVE_TYPE_LABELS_AR[plan.leave.type],
+        leaveReason: plan.leave.name
+          ? `إجازة ${plan.leave.name}`
+          : (LEAVE_TYPE_LABELS_AR[plan.leave.type] ?? 'إجازة'),
       };
     }
     if (plan.kind === 'holiday') return { ...base, status: 'holiday' };
@@ -498,11 +516,23 @@ export function evaluateDay(input: DayInput): DayAttendance {
   const lastEnd = work[work.length - 1][1];
 
   // الإذن والمأمورية بالساعات تغطي ما وقع فيها من تأخير أو انصراف أو خروج
+  // ونصف يوم الإجازة يغطي نصف مدة الوردية من أولها أو من آخرها
+  const half = (window.durationMinutes * MINUTE) / 2;
   const excuses: Span[] = fullMission
     ? [[Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]]
-    : requests
-        .filter((r) => r.type !== 'overtime' && r.from && r.to)
-        .map((r): Span => [r.from!.getTime(), r.to!.getTime()]);
+    : [
+        ...requests
+          .filter((r) => r.type !== 'overtime' && r.from && r.to)
+          .map((r): Span => [r.from!.getTime(), r.to!.getTime()]),
+        ...requests
+          .filter((r) => r.half)
+          .map(
+            (r): Span =>
+              r.half === 'first'
+                ? [work[0][0], work[0][0] + half]
+                : [lastEnd - half, lastEnd],
+          ),
+      ];
 
   const lateWindows = window.flexible
     ? [[lateFrom, inAt] as Span]

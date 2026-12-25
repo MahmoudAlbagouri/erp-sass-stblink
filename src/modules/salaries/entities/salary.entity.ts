@@ -123,6 +123,15 @@ export class Salary {
   @Column({ type: 'varchar', length: 34, nullable: true })
   iban?: string | null;
 
+  /** رمز توجيه بنك الموظف أو وكيله (الإمارات، 9 أرقام): لملف حماية الأجور */
+  @Column({
+    name: 'bank_routing_code',
+    type: 'varchar',
+    length: 9,
+    nullable: true,
+  })
+  bankRoutingCode?: string | null;
+
   @ManyToOne(() => Employee, (employee) => employee.id) // أو employee.salaries إذا عرفتها في Employee
   @JoinColumn({ name: 'employee_id' })
   employee?: Employee;

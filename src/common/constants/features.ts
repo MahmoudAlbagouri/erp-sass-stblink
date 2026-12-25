@@ -51,6 +51,10 @@ export const FEATURES = {
     name: 'resignations_module',
     labelAr: 'موديول الاستقالات',
   },
+  TALENT_MODULE: {
+    name: 'talent_module',
+    labelAr: 'إدارة المواهب: تقييم الأداء والتدريب والتوظيف',
+  },
 
   // ─── الموديولات التجارية ─────────────────────────────
   PRODUCTS_MODULE: {

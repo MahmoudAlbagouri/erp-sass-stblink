@@ -11,6 +11,9 @@ import { AdmsController } from './adms.controller';
 import { AdmsService } from './adms.service';
 import { AttendanceController } from './attendance.controller';
 import { AttendanceService } from './attendance.service';
+import { AttendanceDevicesService } from './attendance-devices.service';
+import { AttendanceLogsService } from './attendance-logs.service';
+import { AttendanceReportsService } from './attendance-reports.service';
 import { AttendanceSettingsController } from './attendance-settings.controller';
 import { AttendanceSettingsService } from './attendance-settings.service';
 import { AttendanceImportService } from './attendance-import.service';
@@ -63,6 +66,9 @@ import { ReportService } from '../../common/reports/report.service'; // ✅ لت
   providers: [
     AdmsService,
     AttendanceService,
+    AttendanceDevicesService,
+    AttendanceLogsService,
+    AttendanceReportsService,
     AttendanceSettingsService,
     AttendanceLockService,
     AttendanceImportService,
@@ -78,6 +84,7 @@ import { ReportService } from '../../common/reports/report.service'; // ✅ لت
   ],
   exports: [
     AttendanceService,
+    AttendanceReportsService,
     AttendanceSettingsService,
     AttendanceLockService,
     BiometricSyncService,

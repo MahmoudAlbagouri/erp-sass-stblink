@@ -68,6 +68,13 @@ export class CreateEmployeeDto {
   })
   nationalId?: string;
 
+  /** الرقم الشخصي في وزارة الموارد البشرية (الإمارات، حتى 14 رقماً) لملف حماية الأجور */
+  @IsOptional()
+  @Matches(/^[0-9]{1,14}$/, {
+    message: 'الرقم الشخصي في الوزارة أرقام فقط (حتى 14 رقماً)',
+  })
+  laborPersonId?: string | null;
+
   /** معرّف ملف صورة الهوية (من POST /files/employee)؛ null لإزالتها */
   @IsOptional()
   @IsUUID('4', { message: 'ملف الهوية غير صالح' })

@@ -4,7 +4,8 @@ import {
   ArrayMaxSize,
   IsArray,
   IsDateString,
-  IsEnum,
+  IsIn,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
@@ -12,7 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { SubstituteDto } from '../../approvals/dto/approvals.dto';
-import { LeaveType } from '../entities/leave-request.entity';
+import type { LeaveHalf } from '../entities/leave-request.entity';
 
 export class CreateLeaveDto {
   @IsDateString(
@@ -27,8 +28,34 @@ export class CreateLeaveDto {
   )
   endDate!: string;
 
-  @IsEnum(LeaveType, { message: 'نوع الإجازة غير صالح' })
-  type!: LeaveType;
+  /** نوع الإجازة من أنواع الشركة (GET /leaves/types) */
+  @IsOptional()
+  @IsUUID('4', { message: 'نوع الإجازة غير صالح' })
+  leaveTypeId?: string;
+
+  /**
+   * مفتاح النوع: annual أو unpaid أو other (نسخ التطبيق القديمة)، أو مفتاح نوع
+   * من أنواع الشركة. يكفي هو أو `leaveTypeId`.
+   */
+  @IsOptional()
+  @IsString({ message: 'نوع الإجازة غير صالح' })
+  @MaxLength(30)
+  type?: string;
+
+  /** نصف يوم (البداية = النهاية): الأول من الوردية أو الثاني */
+  @IsOptional()
+  @IsIn(['first', 'second'], { message: 'نصف اليوم: first أو second' })
+  halfDay?: LeaveHalf;
+
+  /** إجازة بالساعات: بدايتها (ISO) في يوم الإجازة */
+  @IsOptional()
+  @IsISO8601({}, { message: 'بداية الساعات غير صالحة' })
+  fromTime?: string;
+
+  /** نهاية الساعات (ISO) */
+  @IsOptional()
+  @IsISO8601({}, { message: 'نهاية الساعات غير صالحة' })
+  toTime?: string;
 
   @IsOptional()
   @IsString()

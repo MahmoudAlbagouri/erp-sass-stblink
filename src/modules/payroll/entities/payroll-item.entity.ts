@@ -2,6 +2,15 @@
 import type { PayPiece } from '../utils/month-pay.util';
 import type { OvertimeLine } from '../../attendance/utils/overtime';
 
+/** سطر خصم إجازة في البند: نوعها ومدتها بلا أجر ومبلغها */
+export interface LeaveDeductionLine {
+  kind: string;
+  name: string;
+  /** أيام بلا أجر بأيام كاملة (يوم بنصف الأجر = نصف يوم) */
+  days: number;
+  amount: number;
+}
+
 /** يوم حضور كما دخل المسير */
 export interface AttendanceDaySnapshot {
   date: string;
@@ -319,6 +328,13 @@ export class PayrollItem {
    */
   @Column({ name: 'overtime_lines', type: 'jsonb', nullable: true })
   overtimeLines?: OvertimeLine[] | null;
+
+  /**
+   * خصم الإجازات بنوعها كما حُسب وقت المسير (بدون راتب، المرضية بشرائحها…):
+   * أيام بلا أجر بأيام كاملة ومبلغها — مجموعها `unpaidLeaveDeduction`.
+   */
+  @Column({ name: 'leave_lines', type: 'jsonb', nullable: true })
+  leaveLines?: LeaveDeductionLine[] | null;
 
   /**
    * حضور كل يوم كما حُسب به المسير (الحالة والدقائق والوردية يومها): يبقى ولو
