@@ -58,6 +58,12 @@ export const NOTIFICATION_TYPES = {
   loan_decision: type('قرار طلب القرض', 'requests', 'landmark'),
   resignation_request: type('طلب استقالة', 'requests', 'log-out'),
   resignation_decision: type('قرار طلب الاستقالة', 'requests', 'file-check'),
+  attendance_request: type(
+    'طلب حضور جديد (تصحيح، إذن، مأمورية، إضافي)',
+    'requests',
+    'clock',
+  ),
+  attendance_request_decision: type('قرار طلب الحضور', 'requests', 'clock'),
 
   request_step: type('طلب وصل دورك لاعتماده', 'requests', 'clipboard-check'),
   substitute_assigned: type('اختيارك بديلاً', 'requests', 'user-cog'),

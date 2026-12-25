@@ -135,6 +135,18 @@ export const EG: LaborProfile = {
     suggested: 21,
   },
   overtimePercent: 135,
+  overtime: {
+    // الليل من الغروب إلى الشروق: نافذة تقريبية تعدّلها الشركة
+    hourOn: 'basic',
+    premiumOn: 'basic',
+    normal: 35,
+    night: 70,
+    restDay: 100,
+    holiday: 100,
+    nightFrom: '19:00',
+    nightTo: '06:00',
+    law: 'قانون العمل 14/2025: +35% نهاراً و+70% ليلاً، والراحة والعطلة الرسمية أجر مضاعف',
+  },
   bank: { iban: true, length: 29 },
   reviewedOn: REVIEWED,
 };

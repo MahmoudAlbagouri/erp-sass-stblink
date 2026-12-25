@@ -19,6 +19,11 @@ export function userInfoCommand(pin: string, name: string): string {
   return `DATA UPDATE USERINFO PIN=${clean(pin)}\tName=${clean(name)}\tPri=0`;
 }
 
+/** حذف موظف من الجهاز ومعه بصماته (نهاية الخدمة) */
+export function deleteUserCommand(pin: string): string {
+  return `DATA DELETE USERINFO PIN=${clean(pin)}`;
+}
+
 const TEMPLATE_TABLES: Record<TemplateKind, { table: string; pin: string }> = {
   [TemplateKind.FINGER]: { table: 'FINGERTMP', pin: 'PIN' },
   [TemplateKind.FACE]: { table: 'FACE', pin: 'PIN' },

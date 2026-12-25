@@ -21,6 +21,7 @@ import { decryptTemplate, encryptTemplate } from './utils/template-cipher';
 import {
   CHECK_COMMAND,
   commandForDevice,
+  deleteUserCommand,
   parseTemplateLine,
   templateCommand,
   type TemplateRecord,
@@ -29,6 +30,7 @@ import {
 
 /** أمر يشير لقالب محفوظ: `@TEMPLATE <id> PIN=<رقم الموظف على الجهاز>` */
 const TEMPLATE_REF = /^@TEMPLATE ([0-9a-f-]{36}) PIN=(.+)$/;
+const DELETE_USER = /^DATA DELETE USERINFO PIN=(.+)$/;
 const USER_INFO = /^DATA UPDATE USERINFO PIN=([^\t]*)(?:\tName=([^\t]*))?/;
 
 /** أمر سُلِّم ولم يرد عليه الجهاز يُعاد بعد هذه المهلة… */
@@ -52,7 +54,7 @@ export type DeviceCommandStatus =
 export interface DeviceCommandView {
   id: string;
   seq: number;
-  kind: 'user' | 'template' | 'check' | 'other';
+  kind: 'user' | 'template' | 'remove' | 'check' | 'other';
   pin: string | null;
   name: string | null;
   status: DeviceCommandStatus;
@@ -168,6 +170,43 @@ export class BiometricSyncService {
     return employees.length;
   }
 
+  /**
+   * نهاية خدمة الموظف: يُحذف من كل أجهزة ZKTeco في الشركة (ومعه بصماته عليها)،
+   * ويُلغى ما ينتظر إرساله له، وتُحذف قوالبه المحفوظة على السيرفر. يعيد عدد
+   * الأجهزة.
+   */
+  async queueRemoval(
+    employee: Pick<
+      Employee,
+      'id' | 'tenantId' | 'employeeCode' | 'attendancePin'
+    >,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<number> {
+    const pin = employeePin(employee);
+    const devices = await manager.find(BiometricDevice, {
+      where: { tenantId: employee.tenantId, protocol: DeviceProtocol.ZK_ADMS },
+      select: { id: true, tenantId: true },
+    });
+    await manager.query(
+      `UPDATE device_commands SET "isExecuted" = true
+        WHERE "tenantId" = $1 AND NOT "isExecuted"
+          AND ("command" LIKE $2 OR "command" LIKE $3)`,
+      [
+        employee.tenantId,
+        `DATA UPDATE USERINFO PIN=${pin}\t%`,
+        `@TEMPLATE % PIN=${pin}`,
+      ],
+    );
+    await manager.delete(BiometricTemplate, {
+      tenantId: employee.tenantId,
+      employeeId: employee.id,
+    });
+    for (const device of devices) {
+      await this.enqueue(device, [deleteUserCommand(pin)], manager);
+    }
+    return devices.length;
+  }
+
   /** آخر أوامر الجهاز وحالاتها، الأحدث أولاً */
   async history(deviceId: string, limit = 50): Promise<DeviceCommandView[]> {
     const commands = await this.dataSource.getRepository(DeviceCommand).find({
@@ -178,6 +217,7 @@ export class BiometricSyncService {
     return commands.map((command) => {
       const template = TEMPLATE_REF.exec(command.command);
       const user = USER_INFO.exec(command.command);
+      const removal = DELETE_USER.exec(command.command);
       return {
         id: command.id,
         seq: command.seq,
@@ -185,10 +225,12 @@ export class BiometricSyncService {
           ? 'template'
           : user
             ? 'user'
-            : command.command === CHECK_COMMAND
-              ? 'check'
-              : 'other',
-        pin: template?.[2] ?? user?.[1] ?? null,
+            : removal
+              ? 'remove'
+              : command.command === CHECK_COMMAND
+                ? 'check'
+                : 'other',
+        pin: template?.[2] ?? user?.[1] ?? removal?.[1] ?? null,
         name: user?.[2] ?? null,
         status: commandStatus(command),
         returnCode: command.returnCode ?? null,

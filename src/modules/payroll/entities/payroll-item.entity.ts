@@ -1,4 +1,23 @@
 // src/modules/payroll/entities/payroll-item.entity.ts
+import type { PayPiece } from '../utils/month-pay.util';
+import type { OvertimeLine } from '../../attendance/utils/overtime';
+
+/** يوم حضور كما دخل المسير */
+export interface AttendanceDaySnapshot {
+  date: string;
+  status: string;
+  /** من أول بصمة لآخرها */
+  minutes: number;
+  late: number;
+  early: number;
+  overtime: number;
+  /** خروج أثناء الدوام (وضع الأزواج) */
+  gap?: number;
+  /** ما أعفاه إذن أو مأمورية معتمدة */
+  excused?: number;
+  /** الوردية يومها: بدايتها ونهايتها HH:mm (وفترتها الثانية إن وُجدت) */
+  shift: string | null;
+}
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -270,7 +289,14 @@ export class PayrollItem {
   })
   absenceDeduction!: number;
 
-  /** دقائق التأخير والانصراف المبكر (بعد فترة السماح) */
+  /**
+   * أيام بصمة واحدة احتُسبت في الغياب (سياسة الشركة: غياب أو نصف يوم)؛ خصمها
+   * داخل absenceDeduction.
+   */
+  @Column({ name: 'incomplete_days', type: 'int', default: 0 })
+  incompleteDays!: number;
+
+  /** دقائق التأخير والانصراف المبكر والخروج أثناء الدوام (بعد فترة السماح) */
   @Column({ name: 'late_minutes', type: 'int', default: 0 })
   lateMinutes!: number;
 
@@ -287,11 +313,48 @@ export class PayrollItem {
   @Column({ name: 'overtime_minutes', type: 'int', default: 0 })
   overtimeMinutes!: number;
 
+  /**
+   * الإضافي بنوعه كما سُعِّر وقت المسير: الدقائق والنسبة والمبلغ لكل نوع
+   * (يوم عمل، ليل، راحة، عطلة) — يبقى ولو تغيّر القانون أو الإعداد بعده.
+   */
+  @Column({ name: 'overtime_lines', type: 'jsonb', nullable: true })
+  overtimeLines?: OvertimeLine[] | null;
+
+  /**
+   * حضور كل يوم كما حُسب به المسير (الحالة والدقائق والوردية يومها): يبقى ولو
+   * تغيّرت الوردية أو العطلات بعده. لا يُقرأ مع البنود (select: false).
+   */
+  @Column({
+    name: 'attendance_days',
+    type: 'jsonb',
+    nullable: true,
+    select: false,
+  })
+  attendanceDays?: AttendanceDaySnapshot[] | null;
+
   /** ما خُصم من كل قرض وسلفة بالتفصيل: به يُرقَّم السداد عند تأكيد الصرف */
   @Column({ type: 'jsonb', nullable: true })
   breakdown?: PayrollDebtLine[] | null;
 
   // ===================== الصافي =====================
+  /** أول يوم وآخر يوم صُرف عنهما في الشهر (التحاق أو نهاية خدمة خلاله) */
+  @Column({ name: 'paid_from', type: 'date', nullable: true })
+  paidFrom?: string | null;
+
+  @Column({ name: 'paid_to', type: 'date', nullable: true })
+  paidTo?: string | null;
+
+  /** عدد الأيام المصروف عنها */
+  @Column({ name: 'paid_days', type: 'int', nullable: true })
+  paidDays?: number | null;
+
+  /**
+   * أجزاء الشهر براتب كل فترة من سجل الراتب (حين لا يكون شهراً كاملاً براتب
+   * واحد): من، إلى، الأيام، الراتب الشهري، وما يخصها
+   */
+  @Column({ name: 'salary_pieces', type: 'jsonb', nullable: true })
+  salaryPieces?: PayPiece[] | null;
+
   @Column({ type: 'decimal', precision: 13, scale: 3 })
   netSalary!: number;
 

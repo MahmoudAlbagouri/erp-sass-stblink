@@ -21,6 +21,8 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { PasswordAttempts } from './password-attempts';
 import { UserStatus } from '../../common/enums/user.enums';
 import { SubscriptionStatus } from '../../common/enums/subscription.enums'; // ✅ استيراد Enum الحالات
 import {
@@ -35,6 +37,7 @@ import type {
 import {
   extendSession,
   openSession,
+  revokeOtherSessions,
   revokeSession,
   revokeUserSessions,
   sessionTokenState,
@@ -68,6 +71,7 @@ export interface IssuedTokens {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private readonly passwordAttempts = new PasswordAttempts();
 
   constructor(
     private readonly usersService: UsersService,
@@ -346,6 +350,96 @@ export class AuthService {
     this.authz.invalidateUserSessions(user.id);
 
     return { message: 'تم تغيير كلمة المرور بنجاح' };
+  }
+
+  /**
+   * تغيير كلمة المرور من الملف الشخصي بالحالية: الجهاز الذي غيّرها يبقى داخلاً،
+   * وباقي أجهزته تخرج فوراً (توكن وصولها يُرفض من طلبها التالي). رمز استعادة
+   * معلّق يسقط، والتغيير يُسجَّل في التدقيق ويصل صاحبه تنبيه بالبريد.
+   */
+  async changePassword(
+    user: CurrentUserData,
+    dto: ChangePasswordDto,
+    client: { ip?: string | null; userAgent?: string | null } = {},
+  ): Promise<{ message: string; signedOutSessions: number }> {
+    // مالك النظام داخل شركة عميل: الحساب الذي يعمل به ليس حسابه
+    if (user.supportBy) {
+      throw new ForbiddenException(
+        'لا يمكن تغيير كلمة المرور في وضع الدعم — اخرج منه أولاً',
+      );
+    }
+    this.passwordAttempts.assertAllowed(user.id);
+
+    const account = await this.entityManager.findOne(User, {
+      where: { id: user.id },
+      select: { id: true, username: true, email: true, password: true },
+    });
+    const valid = account?.password
+      ? await argon2
+          .verify(account.password, dto.currentPassword)
+          .catch(() => false)
+      : false;
+    // 400 لا 401: الجلسة سليمة، والواجهة تفهم 401 انتهاءً لها
+    if (!account || !valid) {
+      this.passwordAttempts.fail(user.id);
+      throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
+    }
+    this.passwordAttempts.clear(user.id);
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException(
+        'كلمة المرور الجديدة هي نفس الحالية — اختر غيرها',
+      );
+    }
+
+    const hashedPassword = await argon2.hash(dto.newPassword);
+    const signedOutSessions = await this.entityManager.transaction(
+      async (manager) => {
+        await manager.update(User, account.id, {
+          password: hashedPassword,
+          resetPasswordToken: null,
+          resetPasswordExpires: null,
+        });
+        return revokeOtherSessions(manager, account.id, user.sessionId);
+      },
+    );
+    this.authz.invalidateUserSessions(account.id);
+
+    await this.audit.record({
+      tenantId: user.tenantId ?? null,
+      userId: account.id,
+      action: 'update',
+      module: 'auth',
+      label: 'تغيير كلمة المرور',
+      entityType: 'user',
+      entityId: account.id,
+      entityName: account.username,
+      targets: [`user:${account.id}`],
+      ip: client.ip ?? null,
+      userAgent: client.userAgent ?? null,
+    });
+    void this.notifyPasswordChanged(account.email);
+
+    return { message: 'تم تغيير كلمة المرور', signedOutSessions };
+  }
+
+  /** تنبيه بالبريد: إن لم يكن هو من غيّرها يعرف فوراً ويستعيد حسابه */
+  private async notifyPasswordChanged(email: string): Promise<void> {
+    if (process.env.NODE_ENV === 'test') return;
+    try {
+      await this.mailerService.sendMail({
+        to: email,
+        subject: 'تم تغيير كلمة المرور - ERP System',
+        html: `
+          <div dir="rtl" style="font-family: Arial, sans-serif; padding: 20px;">
+            <h2 style="color: #333;">تم تغيير كلمة المرور</h2>
+            <p>تم تغيير كلمة مرور حسابك الآن، وتم تسجيل الخروج من باقي أجهزتك.</p>
+            <p style="color: #b42318;">إن لم تكن أنت من غيّرها، استخدم «نسيت كلمة المرور» في صفحة الدخول فوراً، وأبلغ مدير النظام.</p>
+          </div>
+        `,
+      });
+    } catch (error) {
+      this.logger.error('Failed to send password-changed email', error);
+    }
   }
 
   /**

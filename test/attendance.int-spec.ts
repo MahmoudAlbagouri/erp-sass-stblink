@@ -3,6 +3,7 @@ import { Workbook } from 'exceljs';
 import { AdmsService } from '../src/modules/attendance/adms.service';
 import { AttendanceService } from '../src/modules/attendance/attendance.service';
 import { AttendanceSettingsService } from '../src/modules/attendance/attendance-settings.service';
+import { AttendanceLockService } from '../src/modules/attendance/attendance-lock.service';
 import { AttendanceImportService } from '../src/modules/attendance/attendance-import.service';
 import { BiometricSyncService } from '../src/modules/attendance/biometric-sync.service';
 import {
@@ -104,10 +105,12 @@ describe('attendance module', () => {
   beforeAll(async () => {
     dataSource = await createTestDataSource();
     const domainEvents = events as unknown as DomainEvents;
+    const lock = new AttendanceLockService(dataSource);
     settings = new AttendanceSettingsService(
       dataSource.getRepository(AttendanceSettings),
       dataSource.getRepository(PublicHoliday),
       dataSource,
+      lock,
     );
     sync = new BiometricSyncService(dataSource, settings);
     attendance = new AttendanceService(
@@ -118,6 +121,7 @@ describe('attendance module', () => {
       domainEvents,
       settings,
       sync,
+      lock,
     );
     const ingest = new PunchIngestService(dataSource, domainEvents);
     adms = new AdmsService(
@@ -136,6 +140,7 @@ describe('attendance module', () => {
       dataSource.getRepository(BiometricDevice),
       dataSource,
       ingest,
+      lock,
     );
     payroll = new PayrollService(
       dataSource.getRepository(Payroll),
@@ -857,6 +862,8 @@ describe('attendance module', () => {
 
     it('alerts when an unlocked device calls from a new address', async () => {
       const [device] = await attendance.findAllDevices(user);
+      // الجهاز الجديد مثبّت على عنوانه؛ غير المثبّت يتبع عنوانه وينبّه فقط
+      await attendance.updateDevice(device.id, { ipLock: 'off' }, user);
       await adms.handleDeviceInit(SN, { ip: '10.0.0.5' });
       expect(events.emit).not.toHaveBeenCalled();
 

@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -45,6 +46,14 @@ export class MobilePunchDto {
   @IsString()
   @MaxLength(120)
   deviceName?: string;
+
+  /**
+   * صورة الموظف لحظة البصمة: ملف رُفع قبلها مباشرة (POST /files/attendance)
+   * من حسابه. إلزامية إن ضبطت الشركة ذلك.
+   */
+  @IsOptional()
+  @IsUUID()
+  selfieFileId?: string;
 }
 
 export class MyMonthQueryDto {

@@ -2,7 +2,7 @@
 // جلسات الدخول على السيرفر: كل دخول يفتح جلسة، وتوكنا الجلسة يحملان معرّفها
 // (sid). التجديد يتحقق أنها قائمة ويمدّها، والخروج أو تغيير كلمة المرور يلغيها.
 // دوال على EntityManager (لا خدمة) ليستعملها موديول المستخدمين بلا دوران.
-import { EntityManager, IsNull, LessThan, MoreThan } from 'typeorm';
+import { EntityManager, IsNull, LessThan, MoreThan, Not } from 'typeorm';
 import { AuthSession } from './entities/auth-session.entity';
 
 export type SessionClient = 'web' | 'mobile';
@@ -169,4 +169,27 @@ export async function revokeUserSessions(
     { userId, revokedAt: IsNull() },
     { revokedAt: new Date() },
   );
+}
+
+/**
+ * جلسات المستخدم القائمة إلا جلسة الجهاز الذي يعمل منه (تغيير كلمة المرور من
+ * ملفه): يبقى داخلاً وتخرج باقي أجهزته. بلا جلسة حالية: تُلغى كلها. يعيد عدد
+ * الجلسات التي أُلغيت.
+ */
+export async function revokeOtherSessions(
+  manager: EntityManager,
+  userId: string,
+  keepSessionId: string | undefined,
+): Promise<number> {
+  const result = await manager.update(
+    AuthSession,
+    {
+      userId,
+      revokedAt: IsNull(),
+      expiresAt: MoreThan(new Date()),
+      ...(keepSessionId ? { id: Not(keepSessionId) } : {}),
+    },
+    { revokedAt: new Date() },
+  );
+  return result.affected ?? 0;
 }

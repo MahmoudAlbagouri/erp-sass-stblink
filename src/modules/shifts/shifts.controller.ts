@@ -4,10 +4,15 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -47,10 +52,10 @@ export class ShiftsController {
   @Permissions(PERMS.SHIFT_UPDATE)
   @UseGuards(PermissionsGuard)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShiftDto,
-    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.shiftsService.update(id, dto, tenantId);
+    return this.shiftsService.update(id, dto, user.tenantId, user.id);
   }
 }

@@ -17,6 +17,14 @@ export const APPROVAL_MODES = ['single', 'sequential'] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
 export const INSURANCE_MODES = ['law', 'custom'] as const;
+
+/** أجر اليوم (للغياب والإجازة بلا راتب وجزء الشهر): من الأساسي أو الإجمالي */
+export const DAY_RATE_WAGES = ['basic', 'total'] as const;
+export type DayRateWage = (typeof DAY_RATE_WAGES)[number];
+
+/** يقسم الأجر الشهري على 30 دائماً، أو على أيام الشهر الفعلية */
+export const DAY_RATE_DIVISORS = ['thirty', 'calendar'] as const;
+export type DayRateDivisor = (typeof DAY_RATE_DIVISORS)[number];
 export type InsuranceMode = (typeof INSURANCE_MODES)[number];
 
 const rate = { type: 'decimal', precision: 6, scale: 3 } as const;
@@ -108,6 +116,18 @@ export class HrSettings {
    */
   @Column({ default: false })
   departmentHeadApproves!: boolean;
+
+  // ─── أجر اليوم ───
+  /** أساس أجر اليوم في الغياب والإجازة بلا راتب: basic أو total */
+  @Column({ type: 'varchar', length: 8, default: 'basic' })
+  dayRateWage!: DayRateWage;
+
+  /**
+   * القسمة على 30 (thirty) أو أيام الشهر (calendar): لأجر اليوم ولجزء الشهر
+   * لمن التحق أو انتهت خدمته خلاله
+   */
+  @Column({ type: 'varchar', length: 10, default: 'thirty' })
+  dayRateDivisor!: DayRateDivisor;
 
   // ─── الحضور والتدقيق ───
   /** إشعار المدير المباشر وشؤون الموظفين بمن تأخر أو لم يحضر */

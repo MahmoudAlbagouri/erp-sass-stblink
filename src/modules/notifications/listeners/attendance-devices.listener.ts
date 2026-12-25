@@ -47,10 +47,16 @@ export class AttendanceDevicesListener {
       type: 'device_security',
       severity: 'danger',
       title: `رُفض اتصال باسم جهاز البصمة «${e.deviceName}»`,
-      body: 'جاء الاتصال من عنوان غير مسموح للجهاز، ولم تُقبل منه أي بصمة. إن كان الجهاز نفسه وتغيّر إنترنت الفرع، فحدّث عناوينه المسموحة',
+      body:
+        e.reason === 'pinned'
+          ? 'جاء الاتصال من عنوان غير عنوان الجهاز الموثوق، ولم تُقبل منه أي بصمة. إن كان الجهاز نفسه وتغيّر إنترنت الفرع، فوثّق العنوان الجديد من صفحة الجهاز وتصل بصماته المحفوظة عليه'
+          : 'جاء الاتصال من عنوان غير مسموح للجهاز، ولم تُقبل منه أي بصمة. إن كان الجهاز نفسه وتغيّر إنترنت الفرع، فحدّث عناوينه المسموحة',
       details: [
         { label: 'الجهاز', value: e.deviceName },
         { label: 'العنوان', value: e.ip ?? 'غير معروف' },
+        ...(e.previousIp
+          ? [{ label: 'العنوان الموثوق', value: e.previousIp }]
+          : []),
       ],
       entity: { type: 'biometric_device', id: e.deviceId },
       link: NotificationLink.device(e.deviceId),

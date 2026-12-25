@@ -244,14 +244,23 @@ export function taxDaysIn(
   month: number,
   year: number,
   startDate?: Date | string | null,
+  endDate?: Date | string | null,
 ): number {
-  if (!startDate) return TAX_MONTH_DAYS;
-  const start = new Date(startDate);
-  if (start.getUTCFullYear() !== year || start.getUTCMonth() + 1 !== month) {
-    return TAX_MONTH_DAYS;
-  }
-  return Math.max(
-    1,
-    TAX_MONTH_DAYS - Math.min(start.getUTCDate(), TAX_MONTH_DAYS) + 1,
-  );
+  const inMonth = (value?: Date | string | null) => {
+    if (!value) return null;
+    const day = new Date(value);
+    return day.getUTCFullYear() === year && day.getUTCMonth() + 1 === month
+      ? Math.min(day.getUTCDate(), TAX_MONTH_DAYS)
+      : null;
+  };
+  const first = inMonth(startDate) ?? 1;
+  // آخر يوم عمل في الشهر: الأيام حتى هو (وما بعد الشهر لا يقصه)
+  const end = endDate ? new Date(endDate) : null;
+  const endsBefore =
+    end &&
+    (end.getUTCFullYear() < year ||
+      (end.getUTCFullYear() === year && end.getUTCMonth() + 1 < month));
+  if (endsBefore) return 1;
+  const last = inMonth(endDate) ?? TAX_MONTH_DAYS;
+  return Math.max(1, last - first + 1);
 }

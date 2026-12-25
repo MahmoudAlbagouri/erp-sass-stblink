@@ -49,6 +49,12 @@ import { LoansService } from '../loans/loans.service';
 import { Permission } from '../permissions/entities/permission.entity';
 import { ResignationRequest } from '../resignations/entities/resignation.entity';
 import { ResignationsService } from '../resignations/resignations.service';
+import { AttendanceRequestsService } from '../attendance/attendance-requests.service';
+import {
+  ATTENDANCE_REQUEST_REASONS,
+  ATTENDANCE_REQUEST_TYPE_LABELS,
+  AttendanceRequest,
+} from '../attendance/entities/attendance-request.entity';
 import type { EntityManager } from 'typeorm';
 import { In } from 'typeorm';
 import type { ResignationStatus } from '../resignations/entities/resignation.entity';
@@ -104,6 +110,15 @@ const RULES: Record<RequestType, TypeRule> = {
                  NULL, NULL
             FROM resignation_requests x`,
   },
+  attendance: {
+    label: 'حضور',
+    approve: PERMS.ATTENDANCE_REQUEST_APPROVE.name,
+    view: PERMS.ATTENDANCE_REQUEST_VIEW.name,
+    sql: `SELECT 'attendance', x.id, x.employee_id, x.status::text, x.tenant_id::text,
+                 x.created_at, NULL, x.date::text, COALESCE(x.end_date, x.date)::text,
+                 x.type::text, x.minutes
+            FROM attendance_requests x`,
+  },
   bonus: {
     label: 'مكافأة',
     approve: PERMS.BONUS_UPDATE.name,
@@ -124,6 +139,8 @@ const LEAVE_TYPE_LABEL: Record<string, string> = {
   annual: 'سنوية',
   unpaid: 'بدون راتب',
   other: 'أخرى',
+  // أنواع طلبات الحضور (عمود التفاصيل نفسه)
+  ...ATTENDANCE_REQUEST_TYPE_LABELS,
 };
 
 export interface RequestRow {
@@ -226,6 +243,7 @@ export class RequestsService {
     private readonly advances: AdvancesService,
     private readonly loans: LoansService,
     private readonly resignations: ResignationsService,
+    private readonly attendanceRequests: AttendanceRequestsService,
   ) {}
 
   /** ما ينتظر قراري: فريقي في الهيكل (ومن أنوب عنه)، وما تعتمده صلاحياتي */
@@ -437,6 +455,9 @@ export class RequestsService {
           },
           user,
         );
+        break;
+      case 'attendance':
+        await this.attendanceRequests.decide(id, decision, user);
         break;
       default:
         throw new BadRequestException(
@@ -751,6 +772,82 @@ export class RequestsService {
             },
             ...(request.managerNotes
               ? [{ label: 'ملاحظات الإدارة', value: request.managerNotes }]
+              : []),
+          ],
+        };
+      }
+      case 'attendance': {
+        const request = await manager.findOne(AttendanceRequest, { where });
+        if (!request) throw missing();
+        const reasons: Record<string, string> =
+          ATTENDANCE_REQUEST_REASONS[request.type];
+        const when = (value?: Date | null) => value?.toISOString() ?? null;
+        return {
+          ...NOTHING,
+          employeeId: request.employeeId,
+          status: request.status,
+          createdAt: request.createdAt,
+          reason: request.note ?? null,
+          fields: [
+            {
+              label: 'النوع',
+              value: ATTENDANCE_REQUEST_TYPE_LABELS[request.type],
+            },
+            {
+              label: 'السبب',
+              value: reasons[request.reasonCode] ?? request.reasonCode,
+            },
+            { label: 'اليوم', value: day(request.date), format: 'date' },
+            ...(request.endDate
+              ? [
+                  {
+                    label: 'حتى',
+                    value: day(request.endDate),
+                    format: 'date' as const,
+                  },
+                ]
+              : []),
+            ...(request.punchTime
+              ? [
+                  {
+                    label:
+                      request.punchType === 'check_out'
+                        ? 'وقت الانصراف المنسي'
+                        : 'وقت البصمة المنسية',
+                    value: when(request.punchTime),
+                    format: 'datetime' as const,
+                  },
+                ]
+              : []),
+            ...(request.fromTime
+              ? [
+                  {
+                    label: 'من',
+                    value: when(request.fromTime),
+                    format: 'datetime' as const,
+                  },
+                  {
+                    label: 'إلى',
+                    value: when(request.toTime),
+                    format: 'datetime' as const,
+                  },
+                ]
+              : []),
+            ...(request.minutes
+              ? [
+                  {
+                    label: 'الإضافي المطلوب',
+                    value: `${request.minutes} دقيقة`,
+                  },
+                ]
+              : []),
+            ...(request.approvedMinutes
+              ? [
+                  {
+                    label: 'الإضافي المعتمد',
+                    value: `${request.approvedMinutes} دقيقة`,
+                  },
+                ]
               : []),
           ],
         };

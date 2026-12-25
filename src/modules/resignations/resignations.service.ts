@@ -19,6 +19,7 @@ import { PERMS } from '../../common/constants/permissions';
 import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockRequest } from '../approvals/request-lock';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
+import { OffboardingService } from '../offboarding/offboarding.service';
 
 @Injectable()
 export class ResignationsService {
@@ -29,6 +30,7 @@ export class ResignationsService {
     private readonly events: DomainEvents,
     private readonly approvals: ApprovalsService,
     private readonly rules: EmploymentRulesService,
+    private readonly offboarding: OffboardingService,
   ) {}
 
   // ✅ دالة جديدة لجلب طلبات الموظف الحالي
@@ -134,6 +136,16 @@ export class ResignationsService {
         request.status = dto.newStatus;
         request.managerNotes = dto.managerNotes;
         request.decisionDate = new Date();
+        // القبول يجدول إنهاء الخدمة بآخر يوم عمل فيها (جزء الشهر، الحساب، الأجهزة)
+        if (dto.newStatus === ResignationStatus.APPROVED) {
+          await this.offboarding.scheduleFromResignation(manager, {
+            tenantId,
+            employeeId: request.employeeId,
+            lastWorkingDay: request.lastWorkingDay,
+            note: request.reason ?? null,
+            actorUserId: user.id,
+          });
+        }
         return { final: true, saved: await manager.save(request) };
       },
     );

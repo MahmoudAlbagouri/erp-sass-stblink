@@ -259,6 +259,10 @@ describe('Dashboard overview (e2e)', () => {
       },
     ]);
 
+    // بلا عطلة أسبوعية: وإلا صار «اليوم» عطلة إن جاء جمعة فلا يُحسب غياب
+    await dataSource
+      .getRepository('AttendanceSettings')
+      .save({ tenantId: tenant.tenantId, weeklyOffDays: [] });
     const { hr, attendance } = await overview();
 
     expect(hr).toMatchObject({
@@ -278,7 +282,10 @@ describe('Dashboard overview (e2e)', () => {
   });
 
   it('hides what the user may not see or the plan does not include', async () => {
-    const hrOnly = await overview('', await tenant.tokenWith(['view_employees']));
+    const hrOnly = await overview(
+      '',
+      await tenant.tokenWith(['view_employees']),
+    );
     expect(hrOnly.hr).not.toBeNull();
     expect(hrOnly.hr!.payroll).toBeNull();
     expect(hrOnly.sales).toBeNull();
@@ -325,7 +332,7 @@ describe('Dashboard overview (e2e)', () => {
     });
     expect(branches).toHaveLength(1);
     expect(sales!.branches).toMatchObject([
-      { id: branches![0].id, total: 4.6, invoices: 1, grossProfit: 2 },
+      { id: branches[0].id, total: 4.6, invoices: 1, grossProfit: 2 },
     ]);
   });
 
@@ -481,7 +488,7 @@ describe('Dashboard overview (e2e)', () => {
 
   it('scopes the numbers to one branch and still compares all branches', async () => {
     await sellSomething();
-    const main = (await overview()).branches![0];
+    const main = (await overview()).branches[0];
     const branch = data<{ id: string }>(
       await post('/branches', { name: 'فرع الشمال' }),
     );
@@ -491,7 +498,7 @@ describe('Dashboard overview (e2e)', () => {
     }
 
     const all = await overview();
-    expect(all.branches!.map((b) => b.id)).toEqual([main.id, branch.id]);
+    expect(all.branches.map((b) => b.id)).toEqual([main.id, branch.id]);
     expect(all.sales!.total).toBe(4.6);
 
     // الفرع الجديد لم يبع شيئاً: أرقامه صفر، والمقارنة تعرض الفرعين

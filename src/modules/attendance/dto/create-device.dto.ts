@@ -1,6 +1,7 @@
 // src/modules/attendance/dto/create-device.dto.ts
 import {
   IsEnum,
+  IsIn,
   IsString,
   IsNotEmpty,
   IsOptional,
@@ -9,7 +10,11 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { DeviceProtocol } from '../entities/biometric-device.entity';
+import {
+  DEVICE_IP_LOCKS,
+  type DeviceIpLock,
+  DeviceProtocol,
+} from '../entities/biometric-device.entity';
 
 export class CreateDeviceDto {
   @IsString()
@@ -46,6 +51,14 @@ export class CreateDeviceDto {
   @IsString()
   @MaxLength(500)
   allowedIps?: string | null;
+
+  /**
+   * قفل العنوان لجهاز ZKTeco بلا قائمة عناوين: `pinned` (الافتراضي) يقبل عنوانه
+   * الموثوق فقط ويوقف العنوان الجديد حتى توثّقه، و`off` يقبل أي عنوان مع تنبيه.
+   */
+  @IsOptional()
+  @IsIn(DEVICE_IP_LOCKS)
+  ipLock?: DeviceIpLock;
 
   /**
    * منطقة ساعة الجهاز (IANA مثل Asia/Dubai). تُترك فارغة ليتبع منطقة الشركة؛

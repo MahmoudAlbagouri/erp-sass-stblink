@@ -28,6 +28,14 @@ export enum DeviceProtocol {
   API = 'api',
 }
 
+/**
+ * قفل عنوان جهاز ZKTeco (لا مفتاح له: يعرّف نفسه برقمه التسلسلي فقط):
+ * off = أي عنوان مع تنبيه حين يتغير؛ pinned = عنوانه الموثوق فقط، والعنوان الجديد
+ * يُوقف حتى يوثّقه المسؤول (الجهاز يحتفظ ببصماته ويعيد رفعها بعد التوثيق).
+ */
+export const DEVICE_IP_LOCKS = ['off', 'pinned'] as const;
+export type DeviceIpLock = (typeof DEVICE_IP_LOCKS)[number];
+
 @Entity('biometric_devices')
 export class BiometricDevice {
   @PrimaryGeneratedColumn('uuid')
@@ -59,6 +67,17 @@ export class BiometricDevice {
    */
   @Column({ name: 'allowed_ips', type: 'varchar', length: 500, nullable: true })
   allowedIps?: string | null;
+
+  /** قفل العنوان حين لا قائمة عناوين (الأجهزة الجديدة مثبّتة على أول عنوان) */
+  @Column({ name: 'ip_lock', type: 'varchar', length: 8, default: 'pinned' })
+  ipLock!: DeviceIpLock;
+
+  /** عنوان جديد أُوقف اتصاله ينتظر التوثيق */
+  @Column({ name: 'blocked_ip', type: 'varchar', length: 45, nullable: true })
+  blockedIp?: string | null;
+
+  @Column({ name: 'blocked_at', type: 'timestamptz', nullable: true })
+  blockedAt?: Date | null;
 
   /** إصدار بروتوكول Push كما يعلنه جهاز ZKTeco (به تُصاغ أوامره) */
   @Column({ name: 'push_version', type: 'varchar', length: 20, nullable: true })

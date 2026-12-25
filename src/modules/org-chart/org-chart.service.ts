@@ -189,7 +189,7 @@ export class OrgChartService {
             : (e.user?.role?.name ?? null),
           hasAccount: !!e.user,
           photo: e.photo ?? null,
-          shiftName: e.shift?.name ?? null,
+          shiftName: day?.shift?.name ?? e.shift?.name ?? null,
           nationalityType: e.nationalityType,
           hireDate: e.contract?.startDate
             ? toDayKey(e.contract.startDate)
@@ -210,10 +210,10 @@ export class OrgChartService {
                   checkOut: day.checkOut?.punchTime ?? null,
                   // لم ينصرف بعد: تأخره من وقت حضوره وحده
                   lateMinutes:
-                    day.status === 'incomplete' && day.checkIn && e.shift
+                    day.status === 'incomplete' && day.checkIn && day.shift
                       ? arrivalLateMinutes(
                           day.checkIn.punchTime,
-                          e.shift,
+                          day.shift,
                           today,
                           zone,
                         )

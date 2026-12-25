@@ -25,7 +25,15 @@ import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features';
 import { AttendanceSettingsService } from './attendance-settings.service';
 import { BiometricSyncService } from './biometric-sync.service';
-import { UpdateAttendanceSettingsDto } from './dto/attendance-settings.dto';
+import {
+  SetAttendanceLockDto,
+  UpdateAttendanceSettingsDto,
+} from './dto/attendance-settings.dto';
+import { AttendanceLockService } from './attendance-lock.service';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
 import {
   CreateHolidayDto,
   HolidayQueryDto,
@@ -39,7 +47,32 @@ export class AttendanceSettingsController {
   constructor(
     private readonly settings: AttendanceSettingsService,
     private readonly sync: BiometricSyncService,
+    private readonly lock: AttendanceLockService,
   ) {}
+
+  /**
+   * قفل الحضور: آخر يوم أقفلته الشركة ومن أقفله، والأشهر التي صُرف مسيرها
+   * (مقفلة لموظفيها دائماً).
+   */
+  @Get('lock')
+  @Permissions(PERMS.ATTENDANCE_SUMMARY_VIEW)
+  @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
+  @UseGuards(PermissionsGuard)
+  getLock(@CurrentTenantId() tenantId: string) {
+    return this.lock.view(tenantId);
+  }
+
+  /** يقفل الحضور حتى يوم، أو يرفع القفل (null) — يُسجَّل من فعل ومتى */
+  @Patch('lock')
+  @Permissions(PERMS.ATTENDANCE_SETTINGS_MANAGE)
+  @RequiresFeature(FEATURES.ATTENDANCE_MODULE)
+  @UseGuards(PermissionsGuard)
+  setLock(
+    @Body() dto: SetAttendanceLockDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.settings.setLock(user.tenantId, dto.lockedThrough, user);
+  }
 
   /** سياسة الحضور: أيام الراحة، ربط الحضور بالمسير، نسخ البصمات */
   @Get('settings')

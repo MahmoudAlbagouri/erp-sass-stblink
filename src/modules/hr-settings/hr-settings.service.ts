@@ -13,6 +13,8 @@ import type {
 } from './dto/hr-settings.dto';
 import {
   type ApprovalMode,
+  type DayRateDivisor,
+  type DayRateWage,
   HrSettings,
   type InsuranceMode,
 } from './entities/hr-settings.entity';
@@ -58,6 +60,8 @@ export interface HrPolicy {
   departmentHeadApproves: boolean;
   notifyLate: boolean;
   auditRetentionMonths: number;
+  dayRateWage: DayRateWage;
+  dayRateDivisor: DayRateDivisor;
 }
 
 /** ما يصل الموظف من راتبه قبل حفظه */
@@ -90,6 +94,8 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   departmentHeadApproves: false,
   notifyLate: true,
   auditRetentionMonths: 24,
+  dayRateWage: 'basic',
+  dayRateDivisor: 'thirty',
 };
 
 const num = (value: unknown): number => Number(value);
@@ -137,6 +143,8 @@ export class HrSettingsService {
       departmentHeadApproves: saved.departmentHeadApproves,
       notifyLate: saved.notifyLate,
       auditRetentionMonths: saved.auditRetentionMonths,
+      dayRateWage: saved.dayRateWage,
+      dayRateDivisor: saved.dayRateDivisor,
     };
   }
 

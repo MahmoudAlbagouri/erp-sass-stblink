@@ -1,6 +1,8 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,8 +19,12 @@ import {
   MoreThanOrEqual,
   FindOptionsWhere,
 } from 'typeorm';
-import { Payroll } from './entities/payroll.entity';
+import { Payroll, type PayrollScope } from './entities/payroll.entity';
+import { GeneratePayrollDto } from './dto/generate-payroll.dto';
+import { assertBranchVisible, scopedBranchIds } from '../branches/branch-scope';
+import { resolveBranchId } from '../branches/branches.util';
 import {
+  type AttendanceDaySnapshot,
   type PayrollDebtLine,
   PayrollItem,
 } from './entities/payroll-item.entity';
@@ -68,6 +74,17 @@ import {
 } from '../hr-settings/income-tax.util';
 import { insuranceShares } from '../hr-settings/insurance.util';
 import { Contract } from '../contracts/entities/contract.entity';
+import { SalaryChange } from '../salaries/entities/salary-change.entity';
+import { dayKeyOf } from '../../common/utils/date.utils';
+import {
+  dayRateOf,
+  monthBounds,
+  monthPay,
+  payTotal,
+  type PayPeriod,
+  payWindow,
+  type PayWindow,
+} from './utils/month-pay.util';
 import { serviceYearsBetween } from '../eos/utils/eos-calculator';
 import { AttendanceService } from '../attendance/attendance.service';
 import {
@@ -75,15 +92,40 @@ import {
   AttendanceSettingsService,
 } from '../attendance/attendance-settings.service';
 import { addDays } from '../attendance/attendance-days';
+import {
+  addOvertime,
+  noOvertime,
+  type OvertimeMinutes,
+  type OvertimeRules,
+  overtimeAmount as priceOvertime,
+} from '../attendance/utils/overtime';
 import { getShiftWindow } from '../shifts/utils/shift-time.util';
+import { shiftLabel } from '../shifts/utils/roster';
+import type { LateTier } from '../attendance/entities/attendance-settings.entity';
+import type { EmployeeDay } from '../attendance/attendance.service';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 
 /** أثر الحضور على مسير موظف في الشهر */
+/** معرّف لا يطابق شيئاً: يحمي In([]) */
+const NO_ID = '00000000-0000-0000-0000-000000000000';
+
 interface AttendanceFigures {
   absentDays: number;
-  /** التأخير + الانصراف المبكر (بعد فترة السماح) */
+  /** أيام البصمة الواحدة */
+  incompleteDays: number;
+  /** ما يُحسب منها غياباً بسياسة الشركة (1 لكل يوم، أو نصف) */
+  incompleteCharge: number;
+  /** التأخير + الانصراف المبكر + الخروج أثناء الدوام (بعد فترة السماح) */
   lateMinutes: number;
+  /** ما يُخصم منها بالدقيقة (بشرائح التأخير: الانصراف والخروج وحدهما) */
+  minuteLateMinutes: number;
+  /** أجزاء الأيام المخصومة بشرائح التأخير */
+  lateTierDays: number;
   overtimeMinutes: number;
+  /** الإضافي بنوعه: يُسعَّر كل نوع بنسبته */
+  overtime: OvertimeMinutes;
+  /** أيام الشهر كما حُسبت (تُحفظ على البند) */
+  days: AttendanceDaySnapshot[];
   /** مدة ورديته: بها يُحسب أجر الدقيقة */
   shiftMinutes: number;
 }
@@ -127,6 +169,44 @@ const directNote = (
     ? `${label} ${new Decimal(amount).toFixed(2)} ${verb} مباشرة ${dayOf(item.disbursedAt ?? dueDate)} (${method})`
     : `${label} ${new Decimal(amount).toFixed(2)} مجدولة مباشرة بتاريخ ${dayOf(dueDate)} — خارج هذا المسير`;
 };
+
+/** جزء اليوم المخصوم لتأخير يوم: أعلى شريحة بلغها (الشرائح مرتبة تصاعدياً) */
+function tierFraction(lateMinutes: number, tiers: LateTier[]): number {
+  let fraction = 0;
+  for (const tier of tiers) {
+    if (lateMinutes >= tier.minutes) fraction = tier.dayFraction;
+  }
+  return fraction;
+}
+
+/**
+ * مدة الوردية المعتادة في الشهر (بها أجر الدقيقة): الأكثر تكراراً بين أيام
+ * موعدها العام — لا موعد رمضان ولا اليوم القصير — ثم أي يوم، ثم وردية الملف.
+ */
+function normalShiftMinutes(
+  days: EmployeeDay[],
+  fallback: Parameters<typeof getShiftWindow>[0] | null | undefined,
+): number {
+  const pick = (list: EmployeeDay[]) => {
+    const counts = new Map<number, number>();
+    for (const d of list) {
+      const minutes = getShiftWindow(d.shift!).durationMinutes;
+      counts.set(minutes, (counts.get(minutes) ?? 0) + 1);
+    }
+    let best = 0;
+    let bestCount = 0;
+    for (const [minutes, count] of counts) {
+      if (count > bestCount) [best, bestCount] = [minutes, count];
+    }
+    return best;
+  };
+  const withShift = days.filter((d) => d.shift);
+  return (
+    pick(withShift.filter((d) => d.shift!.variant === 'base')) ||
+    pick(withShift) ||
+    (fallback ? getShiftWindow(fallback).durationMinutes : 0)
+  );
+}
 
 /**
  * عدد الأيام الفعلي المتداخل بين مدة الإجازة [start,end] ونطاق الشهر
@@ -185,16 +265,24 @@ export class PayrollService {
     year: number,
   ): Promise<{
     policy: AttendancePolicy;
+    overtimeRules: OvertimeRules | null;
     figures: Map<string, AttendanceFigures>;
   }> {
     const policy = await this.attendanceSettings.getPolicy(tenantId);
+    const overtimeRules = policy.payOvertime
+      ? await this.attendanceSettings.overtimeRules(
+          tenantId,
+          this.dataSource.manager,
+          policy,
+        )
+      : null;
     const figures = new Map<string, AttendanceFigures>();
     if (
       !policy.deductAbsence &&
       !policy.deductLateness &&
       !policy.payOvertime
     ) {
-      return { policy, figures };
+      return { policy, overtimeRules, figures };
     }
 
     const { today } = await tenantCalendarOf(this.dataSource.manager, tenantId);
@@ -205,29 +293,65 @@ export class PayrollService {
     );
     const until = last < today ? last : today;
 
-    const ids = new Set(employeeIds);
-    const tracked = (
-      await this.attendance.activeShiftEmployees(tenantId)
-    ).filter((e) => ids.has(e.id));
+    const tracked = await this.attendance.shiftEmployeesAmong(
+      tenantId,
+      employeeIds,
+    );
     const days = await this.attendance.attendanceDays(
       tenantId,
       tracked,
       first,
       until,
     );
+    const tiers = policy.lateTiers?.length ? policy.lateTiers : null;
     for (const employee of tracked) {
       const list = days.get(employee.id) ?? [];
+      const incompleteDays = list.filter(
+        (d) => d.status === 'incomplete',
+      ).length;
+      const late = (d: EmployeeDay) =>
+        d.lateMinutes + d.earlyLeaveMinutes + (d.gapMinutes ?? 0);
       figures.set(employee.id, {
         absentDays: list.filter((d) => d.status === 'absent').length,
-        lateMinutes: list.reduce(
-          (sum, d) => sum + d.lateMinutes + d.earlyLeaveMinutes,
+        incompleteDays,
+        incompleteCharge:
+          policy.incompletePolicy === 'absent'
+            ? incompleteDays
+            : policy.incompletePolicy === 'half_day'
+              ? incompleteDays / 2
+              : 0,
+        lateMinutes: list.reduce((sum, d) => sum + late(d), 0),
+        minuteLateMinutes: list.reduce(
+          (sum, d) => sum + late(d) - (tiers ? d.lateMinutes : 0),
           0,
         ),
+        lateTierDays: tiers
+          ? list.reduce((sum, d) => sum + tierFraction(d.lateMinutes, tiers), 0)
+          : 0,
         overtimeMinutes: list.reduce((sum, d) => sum + d.overtimeMinutes, 0),
-        shiftMinutes: getShiftWindow(employee.shift!).durationMinutes,
+        overtime: list.reduce(
+          (total, d) =>
+            addOvertime(
+              total,
+              d.overtimeKinds ?? { normal: d.overtimeMinutes },
+            ),
+          noOvertime(),
+        ),
+        shiftMinutes: normalShiftMinutes(list, employee.shift),
+        days: list.map((d) => ({
+          date: d.date,
+          status: d.status,
+          minutes: d.minutes,
+          late: d.lateMinutes,
+          early: d.earlyLeaveMinutes,
+          overtime: d.overtimeMinutes,
+          ...(d.gapMinutes ? { gap: d.gapMinutes } : {}),
+          ...(d.excusedMinutes ? { excused: d.excusedMinutes } : {}),
+          shift: d.shift ? shiftLabel(d.shift) : null,
+        })),
       });
     }
-    return { policy, figures };
+    return { policy, overtimeRules, figures };
   }
 
   /**
@@ -289,7 +413,12 @@ export class PayrollService {
    * لا يتم هنا: ترقيم أقساط القروض/الخصومات، ولا تغيير حالة أي كيان
    * آخر. كل التعديلات المالية تحدث حصرياً داخل disbursePayroll.
    */
-  async generateMonthlyPayroll(month: number, year: number, tenantId: string) {
+  async generateMonthlyPayroll(
+    month: number,
+    year: number,
+    tenantId: string,
+    options: GeneratePayrollDto = {},
+  ) {
     const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
     const roundMoney: Round = (value) => roundMoneyTo(value, decimals);
     const hrPolicy = await this.hrSettings.get(tenantId);
@@ -301,11 +430,26 @@ export class PayrollService {
       throw new BadRequestException('لا يمكن توليد مسير رواتب لتاريخ مستقبلي');
     }
 
-    const existing = await this.payrollRepo.findOne({
-      where: { month, year, tenantId },
-    });
-    if (existing)
-      throw new BadRequestException('تم إعداد مسير هذا الشهر مسبقاً');
+    // النطاق: الشركة، أو فرع، أو موظفون بعينهم (نهائي/استثنائي)
+    const scope: PayrollScope = options.employeeIds?.length
+      ? 'final'
+      : options.branchId
+        ? 'branch'
+        : 'company';
+    const allowedBranches = scopedBranchIds();
+    if (scope === 'company' && allowedBranches) {
+      throw new ForbiddenException(
+        'مسير الشركة كلها لمن لا يتقيد بفروع: أعدّ مسير فرعك',
+      );
+    }
+    if (scope === 'branch') {
+      await resolveBranchId(
+        this.dataSource.manager,
+        tenantId,
+        options.branchId,
+      );
+      assertBranchVisible(options.branchId, 'الفرع غير موجود');
+    }
 
     const monthKey = `${year}-${String(month).padStart(2, '0')}`;
     const monthStart = new Date(year, month - 1, 1);
@@ -313,25 +457,86 @@ export class PayrollService {
     const monthFirstDay = new Date(Date.UTC(year, month - 1, 1));
     const monthLastDay = new Date(Date.UTC(year, month, 0));
 
-    const employees = await this.dataSource
-      .getRepository(Employee)
-      .find({ where: { tenantId, status: 'active' } });
+    // النشطون، ومن انتهت خدمته في هذا الشهر أو بعده (يُصرف له حتى آخر يوم عمل)
+    const bounds = monthBounds(year, month);
+    const narrow: FindOptionsWhere<Employee> =
+      scope === 'final'
+        ? { id: In(options.employeeIds!) }
+        : scope === 'branch'
+          ? { branchId: options.branchId }
+          : {};
+    const found = await this.dataSource.getRepository(Employee).find({
+      where: [
+        { tenantId, status: 'active', ...narrow },
+        {
+          tenantId,
+          status: 'terminated',
+          terminationDate: MoreThanOrEqual(bounds.first),
+          ...narrow,
+        },
+      ],
+    });
+    if (scope === 'final') {
+      if (found.length !== options.employeeIds!.length) {
+        throw new BadRequestException(
+          'بعض الموظفين غير موجودين، أو انتهت خدمتهم قبل هذا الشهر',
+        );
+      }
+      for (const emp of found) {
+        assertBranchVisible(emp.branchId, 'الموظف غير موجود');
+      }
+    }
+    // الموظف لا يدخل مسيرين في الشهر نفسه
+    const alreadyPaid = await this.employeesInMonth(
+      this.dataSource.manager,
+      tenantId,
+      month,
+      year,
+      found.map((e) => e.id),
+    );
+    if (scope === 'final' && alreadyPaid.size) {
+      throw new BadRequestException(
+        'من اخترتهم (أو بعضهم) في مسير هذا الشهر بالفعل: احذف مسودته أولاً',
+      );
+    }
+    const candidates = found.filter((e) => !alreadyPaid.has(e.id));
+    if (found.length && candidates.length === 0) {
+      throw new BadRequestException('تم إعداد مسير هذا الشهر مسبقاً');
+    }
+
+    // بداية الخدمة: فروع تأمين تتغير بسنواتها (مكافأة الوافد في البحرين)،
+    // وأول يوم يُصرف عنه
+    const startDates = new Map(
+      (
+        await this.dataSource.getRepository(Contract).find({
+          where: {
+            employeeId: In(candidates.map((e) => e.id).concat(NO_ID)),
+            tenantId,
+          },
+          select: { id: true, employeeId: true, startDate: true },
+        })
+      ).map((c) => [c.employeeId, new Date(c.startDate)]),
+    );
+
+    // أيام الشهر التي كان فيها موظفاً: من التحق بعده أو انتهت خدمته قبله لا يدخله
+    const windows = new Map<string, PayWindow>();
+    for (const emp of candidates) {
+      const start = startDates.get(emp.id);
+      const window = payWindow(
+        year,
+        month,
+        start ? dayKeyOf(start) : null,
+        emp.terminationDate ? dayKeyOf(emp.terminationDate) : null,
+      );
+      if (window) windows.set(emp.id, window);
+    }
+    const employees = candidates.filter((e) => windows.has(e.id));
 
     if (employees.length === 0) {
       throw new BadRequestException('لا يوجد موظفون نشطون لتوليد المسير');
     }
 
     const employeeIds = employees.map((e) => e.id);
-
-    // بداية الخدمة: فروع تأمين تتغير بسنواتها (مكافأة الوافد في البحرين)
-    const startDates = new Map(
-      (
-        await this.dataSource.getRepository(Contract).find({
-          where: { employeeId: In(employeeIds), tenantId },
-          select: { id: true, employeeId: true, startDate: true },
-        })
-      ).map((c) => [c.employeeId, new Date(c.startDate)]),
-    );
 
     // ================= Batch Queries — لا استعلامات داخل الـ Loop =================
     const [
@@ -444,7 +649,7 @@ export class PayrollService {
       ? await this.taxYearToDate(tenantId, employeeIds, month, year, salaries)
       : new Map<string, TaxYearToDate>();
 
-    const { policy, figures } = await this.attendanceFigures(
+    const { policy, overtimeRules, figures } = await this.attendanceFigures(
       tenantId,
       employeeIds,
       month,
@@ -453,6 +658,22 @@ export class PayrollService {
 
     // ================= تجميع كل شيء في Maps بمفتاح employeeId =================
     const salaryMap = new Map(salaries.map((s) => [s.employeeId, s]));
+
+    // فترات الراتب من سجله: كل يوم في الشهر براتبه الساري فيه، لا الراتب الحالي
+    const periodsOf = new Map<string, PayPeriod[]>();
+    for (const change of await this.dataSource
+      .getRepository(SalaryChange)
+      .find({
+        where: { tenantId, employeeId: In(employeeIds) },
+        order: { effectiveFrom: 'ASC' },
+      })) {
+      const list = periodsOf.get(change.employeeId) ?? [];
+      list.push({
+        from: list.length === 0 ? '0001-01-01' : dayKeyOf(change.effectiveFrom),
+        amounts: change,
+      });
+      periodsOf.set(change.employeeId, list);
+    }
 
     // المصروف مباشرة (فعلاً أو مجدولاً بتاريخه) يظهر في القسيمة ثم يُخصم من
     // صافيها: لا يُصرف مرتين — ومعه ملاحظة بمتى وكيف
@@ -558,11 +779,13 @@ export class PayrollService {
     // مدفوعة، مقصوصاً على حدود الشهر المالي
     const unpaidLeaveMap = new Map<string, number>();
     for (const leave of unpaidLeaves) {
+      const window = windows.get(leave.employeeId);
+      if (!window) continue;
       const days = overlapDaysInclusive(
         new Date(leave.startDate),
         new Date(leave.endDate),
-        monthStart,
-        monthEnd,
+        new Date(`${window.from}T00:00:00`),
+        new Date(`${window.to}T23:59:59`),
       );
       if (days <= 0) continue;
       unpaidLeaveMap.set(
@@ -577,14 +800,29 @@ export class PayrollService {
 
     for (const emp of employees) {
       const salary = salaryMap.get(emp.id);
-      const basic = new Decimal(salary?.basicSalary ?? 0);
-      const housingAllowance = new Decimal(salary?.housingAllowance ?? 0);
-      const transportAllowance = new Decimal(salary?.transportAllowance ?? 0);
-      const otherAllowances = new Decimal(salary?.otherAllowances ?? 0);
+      const window = windows.get(emp.id)!;
+      // ما يُستحق عن أيامه بفترات راتبه، والراتب الشهري الساري في آخرها
+      const pay = monthPay(
+        periodsOf.get(emp.id) ??
+          (salary ? [{ from: '0001-01-01', amounts: salary }] : []),
+        window,
+        hrPolicy.dayRateDivisor,
+      );
+      if (!window.full) {
+        note(
+          emp.id,
+          `يُصرف عن ${window.days} يوم (${window.from} — ${window.to})`,
+        );
+      }
+      const basic = pay.earned.basicSalary;
+      const housingAllowance = pay.earned.housingAllowance;
+      const transportAllowance = pay.earned.transportAllowance;
+      const otherAllowances = pay.earned.otherAllowances;
       const wage = basic
         .plus(housingAllowance)
         .plus(transportAllowance)
         .plus(otherAllowances);
+      const monthlyWage = payTotal(pay.monthly);
 
       const bonusesAmount = bonusTotals.of(emp.id);
       const settlementsAmount = settlementTotals.of(emp.id);
@@ -618,9 +856,9 @@ export class PayrollService {
         hrPolicy,
         {
           nationalityType: emp.nationalityType,
-          basicSalary: basic,
-          housingAllowance,
-          totalSalary: wage,
+          basicSalary: pay.monthly.basicSalary,
+          housingAllowance: pay.monthly.housingAllowance,
+          totalSalary: monthlyWage,
           cohort: salary?.insuranceCohort,
           insuranceWage: salary?.insuranceWage,
           month: monthKey,
@@ -635,7 +873,12 @@ export class PayrollService {
       );
 
       const unpaidDays = unpaidLeaveMap.get(emp.id) || 0;
-      const dailyRate = basic.gt(0) ? basic.div(30) : new Decimal(0);
+      const dailyRate = dayRateOf(
+        pay.monthly,
+        hrPolicy.dayRateWage,
+        hrPolicy.dayRateDivisor,
+        window.monthDays,
+      );
       const unpaidLeaveDeduction = dailyRate.times(unpaidDays);
 
       const otherDeductions = deductionTotals.of(emp.id);
@@ -649,18 +892,45 @@ export class PayrollService {
       const absenceDays = policy.deductAbsence
         ? (attendance?.absentDays ?? 0)
         : 0;
-      const absenceDeduction = dailyRate.times(absenceDays);
+      // يوم البصمة الواحدة: غياب أو نصف يوم إن قررت الشركة ذلك
+      const incompleteDays =
+        policy.deductAbsence && attendance?.incompleteCharge
+          ? attendance.incompleteDays
+          : 0;
+      const absenceDeduction = dailyRate.times(
+        absenceDays + (incompleteDays ? attendance!.incompleteCharge : 0),
+      );
       const lateMinutes = policy.deductLateness
         ? (attendance?.lateMinutes ?? 0)
         : 0;
-      const lateDeduction = minuteRate.times(lateMinutes);
+      // شرائح التأخير تخصم جزءاً من اليوم، والباقي (الانصراف والخروج) بالدقيقة
+      const lateDeduction = policy.deductLateness
+        ? minuteRate
+            .times(attendance?.minuteLateMinutes ?? 0)
+            .plus(dailyRate.times(attendance?.lateTierDays ?? 0))
+        : new Decimal(0);
       const overtimeMinutes = policy.payOvertime
         ? (attendance?.overtimeMinutes ?? 0)
         : 0;
-      const overtimeAmount = minuteRate
-        .times(overtimeMinutes)
-        .times(policy.overtimeRatePercent)
-        .div(100);
+      // كل نوع (يوم عمل، ليل، راحة، عطلة) بنسبته وأساسه من القانون أو الشركة
+      const overtime =
+        overtimeRules && attendance && overtimeMinutes > 0
+          ? priceOvertime(
+              attendance.overtime,
+              overtimeRules,
+              (base) =>
+                attendance.shiftMinutes > 0
+                  ? dayRateOf(
+                      pay.monthly,
+                      base,
+                      hrPolicy.dayRateDivisor,
+                      window.monthDays,
+                    ).div(attendance.shiftMinutes)
+                  : new Decimal(0),
+              roundMoney,
+            )
+          : null;
+      const overtimeAmount = overtime?.total ?? new Decimal(0);
 
       // Net Salary = (Basic + Allowances + Overtime + Bonuses/Settlements/EOS)
       //            - (Loans + Advances + Insurance + UnpaidLeave + Absence
@@ -695,7 +965,7 @@ export class PayrollService {
             {
               category: salary?.taxCategory ?? 'main',
               month: monthKey,
-              days: taxDaysIn(month, year, startDate),
+              days: taxDaysIn(month, year, startDate, emp.terminationDate),
               taxable: earned,
               insurance: insurance.employee,
               privateInsurance: salary?.taxPrivateInsurance,
@@ -763,10 +1033,17 @@ export class PayrollService {
         unpaidLeaveDeduction: roundMoney(unpaidLeaveDeduction),
         otherDeductions: roundMoney(otherDeductions),
         absenceDays,
+        incompleteDays,
         absenceDeduction: roundMoney(absenceDeduction),
         lateMinutes,
         lateDeduction: roundMoney(lateDeduction),
         overtimeMinutes,
+        overtimeLines: overtime?.lines.length ? overtime.lines : null,
+        attendanceDays: attendance?.days.length ? attendance.days : null,
+        paidFrom: window.from,
+        paidTo: window.to,
+        paidDays: window.days,
+        salaryPieces: pay.pieces.length > 1 || !window.full ? pay.pieces : null,
         netSalary: net,
         notes: notes.get(emp.id)?.join('\n'),
       });
@@ -781,7 +1058,25 @@ export class PayrollService {
     await queryRunner.startTransaction();
 
     try {
+      // مسيران يُعدّان معاً لا يأخذان الموظف نفسه
+      await queryRunner.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `payroll:${tenantId}:${monthKey}`,
+      ]);
+      const taken = await this.employeesInMonth(
+        queryRunner.manager,
+        tenantId,
+        month,
+        year,
+        employeeIds,
+      );
+      if (taken.size) {
+        throw new ConflictException(
+          'أُعدّ مسير لبعض هؤلاء الموظفين للتو: أعد المحاولة',
+        );
+      }
       const payroll = await queryRunner.manager.save(Payroll, {
+        scope,
+        branchId: scope === 'branch' ? options.branchId : null,
         month,
         year,
         tenantId,
@@ -841,6 +1136,7 @@ export class PayrollService {
           'المسير غير موجود أو لا ينتمي لهذه المؤسسة',
         );
       }
+      await this.assertPayrollWithinScope(queryRunner.manager, payroll);
       if (payroll.isDisbursed) {
         throw new BadRequestException('تم صرف هذا المسير مسبقاً');
       }
@@ -1160,6 +1456,59 @@ export class PayrollService {
    * حذف مسودة: الإعداد لا يترك أثراً خارج المسير وبنوده، فحذفهما يعيد الشهر كما
    * كان ويسمح بإعداده من جديد. يقفل الصف أولاً فلا يسبق تأكيدَ صرفٍ جارٍ.
    */
+  /** من في مسير لهذا الشهر بالفعل (مسودة أو مصروف) */
+  private async employeesInMonth(
+    manager: EntityManager,
+    tenantId: string,
+    month: number,
+    year: number,
+    employeeIds: string[],
+  ): Promise<Set<string>> {
+    if (employeeIds.length === 0) return new Set();
+    const rows = await manager.query<{ employeeId: string }[]>(
+      `SELECT DISTINCT i."employee_id" AS "employeeId"
+         FROM payroll_items i JOIN payrolls p ON p."id" = i."payroll_id"
+        WHERE p."tenant_id" = $1 AND p."month" = $2 AND p."year" = $3
+          AND i."employee_id" = ANY($4::uuid[])`,
+      [tenantId, month, year, employeeIds],
+    );
+    return new Set(rows.map((r) => r.employeeId));
+  }
+
+  /**
+   * المقيَّد بفروع يعمل على مسير كله داخل فروعه (فرعه، أو نهائي لموظفيه)؛ مسير
+   * فيه غيرهم كأنه غير موجود للصرف والحذف.
+   */
+  private async assertPayrollWithinScope(
+    manager: EntityManager,
+    payroll: Payroll,
+  ): Promise<void> {
+    const allowed = scopedBranchIds();
+    if (!allowed) return;
+    const [row] = await manager.query<{ outside: number }[]>(
+      `SELECT COUNT(*)::int AS "outside"
+         FROM payroll_items i JOIN employees e ON e."id" = i."employee_id"
+        WHERE i."payroll_id" = $1
+          AND (e."branch_id" IS NULL OR NOT (e."branch_id" = ANY($2::uuid[])))`,
+      [payroll.id, allowed],
+    );
+    if (row?.outside) {
+      throw new NotFoundException('المسير غير موجود أو لا ينتمي لهذه المؤسسة');
+    }
+  }
+
+  /** بنود المسير التي يراها المستخدم (فروعه)، وإجمالي صافيها */
+  private visibleItems<T extends Pick<PayrollItem, 'employee' | 'netSalary'>>(
+    items: T[],
+  ): T[] {
+    const allowed = scopedBranchIds();
+    if (!allowed) return items;
+    return items.filter(
+      (item) =>
+        !!item.employee?.branchId && allowed.includes(item.employee.branchId),
+    );
+  }
+
   async deleteDraft(payrollId: string, tenantId: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
       const payroll = await manager.findOne(Payroll, {
@@ -1171,6 +1520,7 @@ export class PayrollService {
           'المسير غير موجود أو لا ينتمي لهذه المؤسسة',
         );
       }
+      await this.assertPayrollWithinScope(manager, payroll);
       if (payroll.isDisbursed) {
         throw new BadRequestException(
           'لا يُحذف مسير تم صرفه: أثره المالي سُجّل في القروض والخصومات',
@@ -1185,11 +1535,15 @@ export class PayrollService {
     const where: FindOptionsWhere<Payroll> = { tenantId };
     if (year) where.year = year;
     if (month && year) where.month = month;
-    const payrolls = await this.payrollRepo.find({
-      where,
-      relations: ['items', 'items.employee', 'disbursedBy'],
-      order: { year: 'DESC', month: 'DESC' },
-    });
+    const payrolls = (
+      await this.payrollRepo.find({
+        where,
+        relations: ['items', 'items.employee', 'disbursedBy'],
+        order: { year: 'DESC', month: 'DESC', generatedAt: 'DESC' },
+      })
+    )
+      .map((payroll) => this.scoped(payroll))
+      .filter((payroll): payroll is Payroll => !!payroll);
     return payrolls.map((payroll) => ({
       ...payroll,
       /** كل ما خُصم من الموظفين: تأمينات وضريبة وقروض وسلف وغياب وتأخير وخصومات */
@@ -1213,11 +1567,14 @@ export class PayrollService {
   }
 
   async findByMonth(month: number, year: number, tenantId: string) {
-    return this.payrollRepo.find({ where: { month, year, tenantId } });
+    return this.payrollRepo.find({
+      where: { month, year, tenantId },
+      order: { generatedAt: 'ASC' },
+    });
   }
 
   async findOneWithDetails(id: string, tenantId: string) {
-    return this.payrollRepo.findOne({
+    const payroll = await this.payrollRepo.findOne({
       where: { id, tenantId },
       relations: [
         'items',
@@ -1226,6 +1583,23 @@ export class PayrollService {
         'disbursedBy',
       ],
       order: { items: { netSalary: 'DESC' } },
+    });
+    return payroll ? this.scoped(payroll) : null;
+  }
+
+  /**
+   * المسير كما يراه المستخدم: المقيَّد بفروع يرى بنود موظفي فروعه وإجماليها، ولا
+   * يرى مسيراً ليس فيه أحد منهم.
+   */
+  private scoped(payroll: Payroll): Payroll | null {
+    if (!scopedBranchIds()) return payroll;
+    const items = this.visibleItems(payroll.items ?? []);
+    if (items.length === 0) return null;
+    return Object.assign(payroll, {
+      items,
+      totalNetSalary: items
+        .reduce((sum, i) => sum.plus(i.netSalary ?? 0), new Decimal(0))
+        .toNumber(),
     });
   }
 }

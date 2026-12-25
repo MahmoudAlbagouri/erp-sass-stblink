@@ -108,6 +108,15 @@ export const SA: LaborProfile = {
     suggested: 30,
   },
   overtimePercent: 150,
+  overtime: {
+    // أجر الساعة الفعلي بالبدلات + نصف أجر ساعة الأساسي، ويوم الراحة والعيد مثله
+    hourOn: 'total',
+    premiumOn: 'basic',
+    normal: 50,
+    restDay: 50,
+    holiday: 50,
+    law: 'نظام العمل م107: أجر الساعة + 50% من أجر ساعة الأساسي، وساعات الراحة والأعياد إضافية',
+  },
   loanDeduction: {
     percent: 10,
     of: 'total',
@@ -195,6 +204,18 @@ export const AE: LaborProfile = {
   minLoan: 500,
   annualLeave: { days: 30 },
   overtimePercent: 125,
+  overtime: {
+    // ساعة الأساسي (الأساسي ÷ 30 ÷ 8)؛ الليلي لا يسري على عمال الورديات المتناوبة
+    hourOn: 'basic',
+    premiumOn: 'basic',
+    normal: 25,
+    night: 50,
+    restDay: 50,
+    holiday: 50,
+    nightFrom: '22:00',
+    nightTo: '04:00',
+    law: 'مرسوم بقانون 33/2021 م19: +25%، ومن 10 مساءً إلى 4 فجراً +50%، والراحة +50% أو يوم بديل',
+  },
   bank: { iban: true, length: 23 },
   reviewedOn: REVIEWED,
 };

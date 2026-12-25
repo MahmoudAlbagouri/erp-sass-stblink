@@ -5,8 +5,10 @@ import {
   type AnnualLeaveLaw,
   type InsuranceCohort,
   nationalityLabels,
+  type OvertimeLaw,
   type WageBase,
 } from '../../common/constants/labor';
+import { overtimeLawOf } from '../attendance/utils/overtime';
 import type { HrPolicy } from './hr-settings.service';
 import { taxRateIn } from './income-tax.util';
 import { rateIn } from './insurance.util';
@@ -100,6 +102,8 @@ export interface LaborView {
   minLoan: number;
   annualLeave: AnnualLeaveLaw & { suggested: number };
   overtimePercent: number;
+  /** الإضافي بالقانون بنوعه (يوم عمل، ليل، راحة، عطلة) وأساسه ونافذة الليل */
+  overtime: OvertimeLaw;
   loanDeduction: { percent: number; of: WageBase; law: string } | null;
   reviewedOn: string;
   /** مرّت سنة على مراجعة أرقامها: تُراجع */
@@ -266,6 +270,7 @@ export function laborViewOf(policy: HrPolicy, month: string): LaborView {
       suggested: labor.annualLeave.suggested ?? labor.annualLeave.days,
     },
     overtimePercent: labor.overtimePercent,
+    overtime: overtimeLawOf(labor.code),
     loanDeduction: labor.loanDeduction ?? null,
     reviewedOn: labor.reviewedOn,
     reviewDue: monthsBetween(labor.reviewedOn, month) >= 12,

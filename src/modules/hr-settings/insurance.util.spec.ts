@@ -30,6 +30,8 @@ const policy = (country: string, over: Partial<HrPolicy> = {}): HrPolicy => ({
   departmentHeadApproves: false,
   notifyLate: true,
   auditRetentionMonths: 24,
+  dayRateWage: 'basic',
+  dayRateDivisor: 'thirty',
   ...over,
 });
 

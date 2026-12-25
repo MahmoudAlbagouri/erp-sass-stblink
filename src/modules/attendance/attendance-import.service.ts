@@ -4,7 +4,7 @@
 // استيراد بالأعمدة التي أكدها المستخدم.
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { Workbook, type CellValue } from 'exceljs';
 import {
   BiometricDevice,
@@ -14,7 +14,11 @@ import { PunchType, VerifyMode } from './entities/attendance-log.entity';
 import { User } from '../users/entities/user.entity';
 import { type IncomingPunch, PunchIngestService } from './punch-ingest.service';
 import { DateOrder, ImportPunchesDto } from './dto/import-punches.dto';
-import { assertBranchVisible } from '../branches/branch-scope';
+import { assertBranchVisible, scopedBranchIds } from '../branches/branch-scope';
+import { Employee } from '../employees/entities/employee.entity';
+import { employeesByPin, pinKey } from './utils/attendance-pin';
+import { AttendanceLockService } from './attendance-lock.service';
+import { loadRoster } from '../shifts/utils/roster';
 import { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import {
   formatWallTime,
@@ -71,6 +75,7 @@ export class AttendanceImportService {
     private readonly deviceRepo: Repository<BiometricDevice>,
     private readonly dataSource: DataSource,
     private readonly ingest: PunchIngestService,
+    private readonly lock: AttendanceLockService,
   ) {}
 
   async preview(file?: Express.Multer.File): Promise<ImportPreview> {
@@ -127,7 +132,7 @@ export class AttendanceImportService {
     const dateOrder = dto.dateOrder ?? 'DMY';
     const now = Date.now();
 
-    const punches: IncomingPunch[] = [];
+    const punches: (IncomingPunch & { row: number })[] = [];
     const errors: ImportResult['errors'] = [];
     let skipped = 0;
     const fail = (row: number, reason: string) => {
@@ -162,6 +167,7 @@ export class AttendanceImportService {
       }
 
       punches.push({
+        row: rowNumber,
         pin,
         punchTime,
         rawLogId: rawIdFor(device, pin, wall, punchTime),
@@ -172,6 +178,27 @@ export class AttendanceImportService {
         verifyMode: VerifyMode.OTHER,
       });
     });
+
+    // المقيَّد بفروع لا يستورد بصمات موظفي غيرها
+    const allowed = scopedBranchIds();
+    if (allowed && punches.length) {
+      const outside = await this.pinsOutsideBranches(
+        user.tenantId,
+        punches.map((p) => p.pin),
+        allowed,
+      );
+      for (let i = punches.length - 1; i >= 0; i--) {
+        if (outside.has(pinKey(punches[i].pin))) {
+          fail(punches[i].row, 'الموظف خارج فروعك');
+          punches.splice(i, 1);
+        }
+      }
+    }
+
+    // الفترة المقفلة لا يُستورد فيها شيء (بصمات الأجهزة وحدها تُقبل دائماً)
+    const closed = await this.closedRows(user.tenantId, punches);
+    for (const [index, reason] of closed) fail(punches[index].row, reason);
+    const open = punches.filter((_, index) => !closed.has(index));
 
     const importer = await this.dataSource.getRepository(User).findOne({
       where: { id: user.id },
@@ -187,17 +214,89 @@ export class AttendanceImportService {
           name: importer?.username ?? importer?.email ?? null,
         },
       },
-      punches,
+      open,
     );
 
     return {
-      total: punches.length + skipped,
+      total: open.length + skipped,
       imported: saved.length,
-      duplicates: punches.length - saved.length,
+      duplicates: open.length - saved.length,
       unlinked: saved.filter((log) => !log.employeeId).length,
       skipped,
       errors,
     };
+  }
+
+  /** صفوف تقع في يوم مقفل لموظفها (أو للشركة): رقم الصف في القائمة ← السبب */
+  private async closedRows(
+    tenantId: string,
+    punches: IncomingPunch[],
+  ): Promise<Map<number, string>> {
+    const closed = new Map<number, string>();
+    if (punches.length === 0) return closed;
+    const manager = this.dataSource.manager;
+    const [zone, byPin] = await Promise.all([
+      tenantTimezoneOf(manager, tenantId),
+      employeesByPin(
+        manager,
+        tenantId,
+        punches.map((p) => p.pin),
+      ),
+    ]);
+    const ids = [...new Set(byPin.values())];
+    const employees = ids.length
+      ? await this.dataSource.getRepository(Employee).find({
+          where: { tenantId, id: In(ids) },
+          relations: { shift: true },
+          select: { id: true, shift: true },
+        })
+      : [];
+    const byId = new Map(employees.map((e) => [e.id, e]));
+    const roster = await loadRoster(manager, tenantId, ids, zone);
+    const days = punches.map((p) => {
+      const employeeId = byPin.get(pinKey(p.pin)) ?? null;
+      const employee = employeeId ? byId.get(employeeId) : undefined;
+      return {
+        employeeId,
+        day: roster.dayOf(employee ?? { id: '_' }, p.punchTime),
+      };
+    });
+    const sorted = days.map((d) => d.day).sort();
+    const check = await this.lock.closedDays(
+      tenantId,
+      ids,
+      sorted[0],
+      sorted[sorted.length - 1],
+    );
+    days.forEach(({ employeeId, day }, index) => {
+      const reason = check(employeeId, day);
+      if (reason) closed.set(index, reason);
+    });
+    return closed;
+  }
+
+  /** أرقام بصمة تخص موظفين خارج الفروع المسموحة */
+  private async pinsOutsideBranches(
+    tenantId: string,
+    pins: string[],
+    allowed: string[],
+  ): Promise<Set<string>> {
+    const byPin = await employeesByPin(this.dataSource.manager, tenantId, pins);
+    if (byPin.size === 0) return new Set();
+    const employees = await this.dataSource.getRepository(Employee).find({
+      where: { tenantId, id: In([...new Set(byPin.values())]) },
+      select: { id: true, branchId: true },
+    });
+    const outsideIds = new Set(
+      employees
+        .filter((e) => !e.branchId || !allowed.includes(e.branchId))
+        .map((e) => e.id),
+    );
+    return new Set(
+      [...byPin.entries()]
+        .filter(([, id]) => outsideIds.has(id))
+        .map(([key]) => key),
+    );
   }
 }
 

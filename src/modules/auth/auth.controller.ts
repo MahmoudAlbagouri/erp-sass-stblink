@@ -18,6 +18,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { AccessSnapshotDto } from './dto/access-snapshot.dto';
 import { RefreshTokenGuard } from './guards/refresh-token.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -196,6 +197,24 @@ export class AuthController {
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
+  }
+
+  /**
+   * تغيير كلمة المرور من الملف الشخصي بالحالية: هذا الجهاز يبقى داخلاً وباقي
+   * الأجهزة تخرج فوراً. خطأ الحالية ← 400، و5 أخطاء ← 429 لربع ساعة.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('change-password')
+  @HttpCode(200)
+  changePassword(
+    @CurrentUser() user: CurrentUserData,
+    @Body() dto: ChangePasswordDto,
+    @Req() request: Request,
+  ) {
+    return this.authService.changePassword(user, dto, {
+      ip: request.ip,
+      userAgent: request.headers['user-agent'],
+    });
   }
 }
 

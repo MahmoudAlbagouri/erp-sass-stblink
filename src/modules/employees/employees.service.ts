@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -9,6 +10,7 @@ import { Employee } from './entities/employee.entity';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
 import { User } from '../users/entities/user.entity';
+import { clearTermination } from './termination-reasons';
 import { generateEmployeeCode } from './utils/employee-code.util';
 import {
   assertBranchVisible,
@@ -20,6 +22,7 @@ import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { assertResidency } from './residency.util';
 import { FilesService } from '../files/files.service';
 import { assertManagerAllowed } from '../org-chart/org-rules.util';
+import { ShiftPlanningService } from '../attendance/shift-planning.service';
 import {
   assertPinFree,
   employeePin,
@@ -345,6 +348,17 @@ export class EmployeesService {
       );
     }
 
+    // الإنهاء إجراء له آثاره (آخر يوم عمل، جزء الشهر، الحساب، الأجهزة): لا حالة تُكتب
+    if (dto.status === 'terminated' && employee.status !== 'terminated') {
+      throw new BadRequestException(
+        'لإنهاء الخدمة استعمل «إنهاء الخدمة»: يحدد آخر يوم عمل وسببه، ويوقف الحساب ويحذفه من أجهزة البصمة',
+      );
+    }
+    // إعادة منتهي الخدمة للعمل: يُمسح إنهاؤه (حسابه يُفعَّل من المستخدمين)
+    if (dto.status === 'active' && employee.status === 'terminated') {
+      clearTermination(employee);
+    }
+
     if (dto.userId && dto.userId !== employee.user?.id) {
       const user = await this.userRepo.findOneBy({ id: dto.userId, tenantId });
       if (!user) throw new NotFoundException('المستخدم المحدد غير موجود');
@@ -357,6 +371,7 @@ export class EmployeesService {
     delete rest.userId; // الربط بالمستخدم تم أعلاه عبر employee.user
     // الكود يولّده النظام وبه تتعرف عليه أجهزة البصمة: لا يُعدَّل
     delete rest.employeeCode;
+    const previousShiftId = employee.shiftId ?? null;
     Object.assign(employee, rest);
 
     // غياب الحقل = لا تغيير، وقيمة فارغة/null = يعود الجهاز يعرفه بكوده
@@ -388,6 +403,19 @@ export class EmployeesService {
     }
 
     await this.repo.save(employee);
+    // تغيير الوردية من الملف يسري من اليوم: ما قبله يبقى بورديته القديمة
+    if (
+      dto.shiftId !== undefined &&
+      (dto.shiftId ?? null) !== previousShiftId
+    ) {
+      await ShiftPlanningService.recordProfileChange(
+        this.repo.manager,
+        tenantId,
+        employee.id,
+        previousShiftId,
+        dto.shiftId ?? null,
+      );
+    }
     if (pinChanged) {
       await relinkPunches(
         this.repo.manager,

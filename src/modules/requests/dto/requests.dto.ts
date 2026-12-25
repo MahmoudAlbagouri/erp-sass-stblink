@@ -8,6 +8,7 @@ export const CENTER_TYPES = [
   'advance',
   'loan',
   'resignation',
+  'attendance',
 ] as const;
 export type CenterType = (typeof CENTER_TYPES)[number];
 

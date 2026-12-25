@@ -141,6 +141,14 @@ export const PERMS = {
     labelAr:
       'إعدادات الحضور: أيام الراحة والعطلات الرسمية وربط الحضور بالرواتب ونسخ البصمات',
   },
+  ATTENDANCE_REQUEST_VIEW: {
+    name: 'view_attendance_requests',
+    labelAr: 'عرض طلبات الحضور (تصحيح بصمة، إذن، مأمورية، إضافي)',
+  },
+  ATTENDANCE_REQUEST_APPROVE: {
+    name: 'approve_attendance_requests',
+    labelAr: 'اعتماد طلبات الحضور ورفضها',
+  },
 
   // ─── Contracts (العقود) ─────────────────────────────
   CONTRACT_CREATE: { name: 'create_contract', labelAr: 'إنشاء عقد' },
@@ -161,6 +169,10 @@ export const PERMS = {
   EMPLOYEE_EXPORT: {
     name: 'export_employees',
     labelAr: 'تصدير تقرير الموظفين',
+  },
+  EMPLOYEE_TERMINATE: {
+    name: 'terminate_employee',
+    labelAr: 'إنهاء خدمة موظف (آخر يوم عمل وإيقاف حسابه وحذفه من أجهزة البصمة)',
   },
 
   // ─── Org chart (الهيكل التنظيمي) ─────────────────────
@@ -236,6 +248,10 @@ export const PERMS = {
   SHIFT_UPDATE: {
     name: 'update_shift',
     labelAr: 'تعديل وردية',
+  },
+  SHIFT_ASSIGN: {
+    name: 'assign_shifts',
+    labelAr: 'تعيين ورديات الموظفين وتناوبهم من تاريخ',
   },
 
   // ─── End of Service (نهاية الخدمة) ──────────────────

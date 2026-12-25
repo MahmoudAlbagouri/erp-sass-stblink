@@ -17,6 +17,10 @@ import { TAX_CATEGORIES, type TaxCategory } from '../income-tax.util';
 import {
   APPROVAL_MODES,
   type ApprovalMode,
+  DAY_RATE_DIVISORS,
+  type DayRateDivisor,
+  DAY_RATE_WAGES,
+  type DayRateWage,
   INSURANCE_MODES,
   type InsuranceMode,
 } from '../entities/hr-settings.entity';
@@ -130,6 +134,19 @@ export class UpdateHrSettingsDto {
   @IsOptional()
   @IsBoolean()
   departmentHeadApproves?: boolean;
+
+  /** أساس أجر اليوم في الغياب والإجازة بلا راتب: basic الأساسي، total الإجمالي */
+  @IsOptional()
+  @IsIn(DAY_RATE_WAGES)
+  dayRateWage?: DayRateWage;
+
+  /**
+   * thirty: الأجر الشهري ÷ 30 دائماً · calendar: ÷ أيام الشهر الفعلية. يسري على
+   * أجر اليوم وعلى جزء الشهر لمن التحق أو انتهت خدمته خلاله
+   */
+  @IsOptional()
+  @IsIn(DAY_RATE_DIVISORS)
+  dayRateDivisor?: DayRateDivisor;
 
   /** إشعار المدير المباشر وشؤون الموظفين بمن تأخر */
   @IsOptional()

@@ -46,7 +46,7 @@ const daysBetween = (start: DayValue, end: DayValue): number =>
 const EVENT = { async: true } as const;
 
 const REQUEST_RULE: Record<
-  'leave' | 'advance' | 'loan' | 'resignation',
+  'leave' | 'advance' | 'loan' | 'resignation' | 'attendance',
   { label: string; permission: string }
 > = {
   leave: { label: 'إجازة', permission: PERMS.LEAVE_APPROVE.name },
@@ -56,6 +56,17 @@ const REQUEST_RULE: Record<
     label: 'استقالة',
     permission: PERMS.RESIGNATION_APPROVE.name,
   },
+  attendance: {
+    label: 'حضور',
+    permission: PERMS.ATTENDANCE_REQUEST_APPROVE.name,
+  },
+};
+
+const ATTENDANCE_TYPE_LABEL: Record<string, string> = {
+  correction: 'تصحيح بصمة',
+  permission: 'إذن',
+  mission: 'مأمورية',
+  overtime: 'إضافي',
 };
 
 /** سجّلته الإدارة باسم الموظف (لا هو بنفسه) */
@@ -380,6 +391,58 @@ export class HrRequestsListener {
   }
 
   // ─── الاستقالات ─────────────────────────────────────
+
+  @OnEvent('attendance_request.submitted', EVENT)
+  async onAttendanceRequestSubmitted(
+    e: DomainEventMap['attendance_request.submitted'],
+  ): Promise<void> {
+    const employee = await this.lookup.employee(e.tenantId, e.employeeId);
+    if (!employee) return;
+    const label = ATTENDANCE_TYPE_LABEL[e.type] ?? 'حضور';
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'attendance_request',
+      title: `طلب ${label} من ${employee.fullName}`,
+      body: `ليوم ${dayText(e.date)} — بانتظار القرار`,
+      details: [
+        employeeDetail(employee),
+        { label: 'النوع', value: label },
+        { label: 'اليوم', value: dayKey(e.date), format: 'date' },
+      ],
+      entity: { type: 'attendance', id: e.requestId },
+      link: NotificationLink.request('attendance', e.requestId),
+      to: await this.approversOf(
+        e.tenantId,
+        'attendance',
+        e.requestId,
+        PERMS.ATTENDANCE_REQUEST_APPROVE.name,
+        employee.branchId,
+      ),
+      exclude: [e.actorUserId, employee.userId],
+      dedupeKey: `attendance_request:${e.requestId}`,
+    });
+  }
+
+  @OnEvent('attendance_request.decided', EVENT)
+  async onAttendanceRequestDecided(
+    e: DomainEventMap['attendance_request.decided'],
+  ): Promise<void> {
+    const decision = DECISION[e.status];
+    if (!decision) return;
+    const label = ATTENDANCE_TYPE_LABEL[e.type] ?? 'حضور';
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'attendance_request_decision',
+      severity: decision.severity,
+      title: `${decision.word} طلب ${label} ليوم ${dayText(e.date)}`,
+      body: e.notes ? `ملاحظة: ${e.notes}` : 'راجع حضورك للتفاصيل',
+      details: e.notes ? [{ label: 'ملاحظة', value: e.notes }] : [],
+      entity: { type: 'attendance', id: e.requestId },
+      link: NotificationLink.request('attendance', e.requestId),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+    });
+  }
 
   @OnEvent('resignation.submitted', EVENT)
   async onResignationSubmitted(

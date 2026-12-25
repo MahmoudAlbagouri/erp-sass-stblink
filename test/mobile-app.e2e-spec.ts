@@ -70,6 +70,9 @@ describe('Mobile app (e2e)', () => {
     return token;
   };
 
+  /** أصغر JPEG يقبله فحص النوع (بدايته) */
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+
   const punch = (token: string, body: Record<string, unknown>) =>
     api()
       .post('/attendance/me/punch')
@@ -213,6 +216,64 @@ describe('Mobile app (e2e)', () => {
       });
       const noPlan = await employeeWith();
       await punch(noPlan.token, {}).expect(403);
+    });
+
+    it('a required selfie: refused without it, accepted with a fresh own photo, never reused', async () => {
+      const { employee, token } = await employeeWith();
+      const other = await employeeWith();
+      await api()
+        .patch('/attendance/settings')
+        .set(auth(tenant.adminToken))
+        .send({ mobileSelfie: 'required' })
+        .expect(200);
+      const today = data<{ mobilePunch: { selfie: string } }>(
+        await api().get('/attendance/me/today').set(auth(token)).expect(200),
+      );
+      expect(today.mobilePunch.selfie).toBe('required');
+
+      const res = await punch(token, {}).expect(400);
+      expect((res.body as { message: string }).message).toContain('صورتك');
+
+      const upload = async (as: string) =>
+        data<{ id: string }[]>(
+          await api()
+            .post('/files/attendance')
+            .set(auth(as))
+            .attach('files', JPEG, 'me.jpg')
+            .expect(201),
+        )[0].id;
+      // صورة رفعها غيره
+      await punch(token, { selfieFileId: await upload(other.token) }).expect(
+        400,
+      );
+
+      const photo = await upload(token);
+      await punch(token, { selfieFileId: photo }).expect(201);
+      const log = await dataSource
+        .getRepository(AttendanceLog)
+        .findOneByOrFail({ employeeId: employee.id });
+      expect(log.selfieFileId).toBe(photo);
+
+      // المدير يرى الصورة برابط موقَّع مع البصمة
+      const logs = data<{ data: { selfie: { url: string } | null }[] }>(
+        await api()
+          .get('/attendance/logs')
+          .query({ employeeId: employee.id })
+          .set(auth(tenant.adminToken))
+          .expect(200),
+      );
+      expect(logs.data[0].selfie?.url).toContain(photo);
+
+      await dataSource
+        .getRepository(AttendanceLog)
+        .update(
+          { id: log.id },
+          { punchTime: new Date(Date.now() - 5 * 60_000) },
+        );
+      const reused = await punch(token, { selfieFileId: photo }).expect(400);
+      expect((reused.body as { message: string }).message).toContain(
+        'استُعملت',
+      );
     });
 
     it('needs the branch location to be set', async () => {

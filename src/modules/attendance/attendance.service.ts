@@ -12,10 +12,8 @@ import {
   FindOptionsWhere,
   DataSource,
   EntityManager,
-  IsNull,
   LessThanOrEqual,
   MoreThanOrEqual,
-  Not,
 } from 'typeorm';
 import {
   assertBranchVisible,
@@ -63,6 +61,7 @@ import {
   tenantTimezoneOf,
 } from '../../common/utils/timezone.util';
 import { AttendanceSettingsService } from './attendance-settings.service';
+import { AttendanceLockService } from './attendance-lock.service';
 import {
   BiometricSyncService,
   type DeviceCommandView,
@@ -77,11 +76,16 @@ import {
   daysBetween,
   evaluateDay,
   planDay,
-  shiftDayOf,
-  shiftDayRange,
   toDayKey,
   toHours,
 } from './attendance-days';
+import {
+  type DayShift,
+  loadRoster,
+  Roster,
+  shiftLabel,
+} from '../shifts/utils/roster';
+import type { GraceMode } from './entities/attendance-settings.entity';
 import {
   assertPinFree,
   employeePin,
@@ -94,6 +98,8 @@ import { generateDeviceKey, hashDeviceKey } from '../pos/utils/pos-crypto.util';
 
 const EDIT_WINDOW_HOURS = 24;
 const MANUAL_ENTRY_WINDOW_HOURS = 24;
+const LEAVE_PUNCH_BLOCKED =
+  'الإجازة تُسجَّل من صفحة الإجازات (برصيدها واعتمادها)، لا كبصمة';
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
@@ -116,12 +122,18 @@ export interface DailySummaryRow {
   employeeCode: string;
   employeeName: string | undefined;
   shiftName: string | undefined;
+  /** موعد اليوم كما سرى (08:00-16:00، أو بفترتين) */
+  shiftTimes: string | null;
   /** null للغائب */
   firstPunch: Date | null;
   lastPunch: Date | null;
   totalMinutes: number;
   lateMinutes: number;
   earlyLeaveMinutes: number;
+  /** خروج أثناء الدوام (وضع الأزواج) */
+  gapMinutes: number;
+  /** ما أعفاه إذن أو مأمورية */
+  excusedMinutes: number;
   overtimeMinutes: number;
   status: AttendanceStatus;
   leaveReason?: string;
@@ -173,11 +185,36 @@ export class AttendanceService {
     private readonly events: DomainEvents,
     private readonly settings: AttendanceSettingsService,
     private readonly sync: BiometricSyncService,
+    private readonly lock: AttendanceLockService,
   ) {}
 
   /** منطقة الشركة الزمنية: بها تُحدَّد الأيام والورديات وتُعرض الأوقات */
   private zoneOf(tenantId: string): Promise<string> {
     return tenantTimezoneOf(this.dataSource.manager, tenantId);
+  }
+
+  /**
+   * بصمة موظف خارج فروع المستخدم المقيَّد كأنها غير موجودة (404). وبصمة رقم
+   * غير مربوط تتبع فرع جهازها.
+   */
+  private async assertLogVisible(log: AttendanceLog): Promise<void> {
+    if (log.employeeId) {
+      const employee = await this.dataSource.getRepository(Employee).findOne({
+        where: { id: log.employeeId },
+        select: { id: true, branchId: true },
+      });
+      assertBranchVisible(employee?.branchId, 'سجل البصمة غير موجود');
+      return;
+    }
+    if (log.deviceId) {
+      const device = await this.deviceRepo.findOne({
+        where: { id: log.deviceId },
+        select: { id: true, branchId: true },
+      });
+      assertBranchVisible(device?.branchId, 'سجل البصمة غير موجود');
+      return;
+    }
+    assertBranchVisible(null, 'سجل البصمة غير موجود');
   }
 
   // ==========================================================
@@ -242,17 +279,26 @@ export class AttendanceService {
   }
 
   private evaluateFor(
-    employee: Pick<Employee, 'id' | 'shift'>,
+    employee: Pick<Employee, 'id' | 'shift' | 'shiftId' | 'terminationDate'>,
     day: string,
     personLogs: AttendanceLog[],
     calendar: AttendanceCalendar,
     startDay: string | undefined,
   ): DayAttendance {
-    const { start, end } = shiftDayRange(day, calendar.zone, employee.shift);
+    // الوردية وحدود اليوم من جدول الدوام: تعيين ساري، أو تناوب، أو وردية الملف
+    const roster = calendar.roster ?? Roster.plain(calendar.zone);
+    const schedule = roster.scheduleOf(employee, day);
+    const { start, end } = roster.boundsOf(employee, day);
     const dayLogs = personLogs.filter(
       (l) => l.punchTime >= start && l.punchTime < end,
     );
-    if (startDay && day < startDay && dayLogs.length === 0) {
+    // قبل التحاقه أو بعد آخر يوم عمل له: ليس غياباً
+    const lastDay = employee.terminationDate
+      ? toDayKey(employee.terminationDate)
+      : null;
+    const outside =
+      (startDay && day < startDay) || (lastDay !== null && day > lastDay);
+    if (outside && dayLogs.length === 0) {
       return {
         status: 'not_employed',
         checkIn: null,
@@ -264,14 +310,24 @@ export class AttendanceService {
         logs: [],
       };
     }
-    return evaluateDay(
-      dayLogs,
-      employee.shift,
+    const result = evaluateDay({
+      logs: dayLogs,
+      shift: schedule.shift,
       day,
-      calendar.zone,
-      planDay(calendar, employee.id, employee.shift, day),
-      calendar.overtimeMinMinutes,
-    );
+      zone: calendar.zone,
+      plan: planDay(
+        calendar,
+        employee.id,
+        schedule.shift,
+        day,
+        schedule.source === 'rotation' ? schedule.restDay : undefined,
+      ),
+      overtimeMinMinutes: calendar.overtimeMinMinutes,
+      night: calendar.nightWindow ?? null,
+      policy: calendar.evaluation,
+      requests: calendar.requests?.get(employee.id),
+    });
+    return { ...result, shift: schedule.shift };
   }
 
   /**
@@ -337,6 +393,7 @@ export class AttendanceService {
       where: { id: logId, tenantId: user.tenantId },
     });
     if (!log) throw new NotFoundException('سجل البصمة غير موجود');
+    await this.assertLogVisible(log);
 
     if (log.isEdited) {
       throw new BadRequestException(
@@ -357,8 +414,19 @@ export class AttendanceService {
     if (punchTime.getTime() > Date.now()) {
       throw new BadRequestException('لا يمكن تسجيل بصمة بتاريخ في المستقبل');
     }
+    // اليوم الذي تخرج منه البصمة واليوم الذي تدخله: كلاهما مفتوح
+    await this.assertPunchDaysOpen(user.tenantId, log.employeeId ?? null, [
+      log.punchTime,
+      punchTime,
+    ]);
 
     const punchType = dto.punchType ?? log.punchType;
+    if (
+      dto.punchType === PunchType.LEAVE &&
+      log.punchType !== PunchType.LEAVE
+    ) {
+      throw new BadRequestException(LEAVE_PUNCH_BLOCKED);
+    }
     if (punchType === PunchType.LEAVE && !dto.leaveReason?.trim()) {
       throw new BadRequestException('سبب الإجازة مطلوب');
     }
@@ -399,6 +467,32 @@ export class AttendanceService {
     return fresh;
   }
 
+  /** أيام ورديات هذه اللحظات لموظف (أو للشركة لبصمة بلا موظف) غير مقفلة */
+  private async assertPunchDaysOpen(
+    tenantId: string,
+    employeeId: string | null,
+    times: Date[],
+  ): Promise<void> {
+    const [zone, employee] = await Promise.all([
+      this.zoneOf(tenantId),
+      employeeId
+        ? this.dataSource.getRepository(Employee).findOne({
+            where: { id: employeeId, tenantId },
+            relations: { shift: true },
+          })
+        : null,
+    ]);
+    const roster = employee
+      ? await loadRoster(this.dataSource.manager, tenantId, [employee.id], zone)
+      : Roster.plain(zone);
+    const who = employee ?? { id: '_' };
+    await this.lock.assertOpen(
+      tenantId,
+      employeeId,
+      times.map((time) => roster.dayOf(who, time)),
+    );
+  }
+
   // ==========================================================
   // ✅ 2) إضافة بصمة/إجازة يدوية — بشرط ألا يتجاوز التاريخ 24 ساعة من الآن
   // ==========================================================
@@ -411,6 +505,7 @@ export class AttendanceService {
       where: { id: dto.employeeId, tenantId: user.tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
+    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
 
     const punchTime = new Date(dto.punchTime);
     const now = new Date();
@@ -426,9 +521,11 @@ export class AttendanceService {
       );
     }
 
-    if (dto.punchType === PunchType.LEAVE && !dto.leaveReason?.trim()) {
-      throw new BadRequestException('سبب الإجازة مطلوب');
+    // الإجازة من موديول الإجازات (رصيدها واعتمادها)، لا بصمة يدوية
+    if (dto.punchType === PunchType.LEAVE) {
+      throw new BadRequestException(LEAVE_PUNCH_BLOCKED);
     }
+    await this.assertPunchDaysOpen(user.tenantId, employee.id, [punchTime]);
 
     const creatorUser = await this.dataSource
       .getRepository(User)
@@ -442,8 +539,6 @@ export class AttendanceService {
       originalPunchTime: punchTime,
       punchType: dto.punchType,
       verifyMode: dto.verifyMode ?? VerifyMode.MANUAL,
-      leaveReason:
-        dto.punchType === PunchType.LEAVE ? dto.leaveReason : undefined,
       isManualEntry: true,
       createdByUserId: user.id,
       createdByName: creatorUser?.username ?? creatorUser?.email ?? undefined,
@@ -486,6 +581,7 @@ export class AttendanceService {
       where: { id: employeeId, tenantId: user.tenantId },
     });
     if (!employee) throw new NotFoundException('الموظف غير موجود');
+    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
 
     const commands = await this.sync.queueEmployee(device, employee);
     return { queued: commands.length };
@@ -562,6 +658,26 @@ export class AttendanceService {
       pushKeyHash: hashDeviceKey(pushKey),
     });
     return { ...device, pushKey };
+  }
+
+  /**
+   * توثيق العنوان الجديد لجهاز مثبّت على عنوانه: يصير عنوانه الموثوق، فيقبل
+   * اتصاله التالي ويرفع الجهاز ما احتفظ به من بصمات.
+   */
+  async trustDeviceIp(
+    id: string,
+    user: CurrentUserData,
+  ): Promise<BiometricDevice> {
+    const device = await this.findOneDevice(id, user);
+    if (!device.blockedIp) {
+      throw new BadRequestException('لا عنوان موقوف لهذا الجهاز');
+    }
+    await this.deviceRepo.update(device.id, {
+      ipAddress: device.blockedIp,
+      blockedIp: null,
+      blockedAt: null,
+    });
+    return this.findOneDevice(id, user);
   }
 
   async findAllDevices(user: CurrentUserData): Promise<BiometricDevice[]> {
@@ -894,6 +1010,7 @@ export class AttendanceService {
     const limit = Math.min(query.limit ?? 50, 200);
 
     const qb = (await this.buildLogsQuery(query, user))
+      .leftJoinAndSelect('log.selfie', 'selfie')
       .orderBy('log.punchTime', 'DESC')
       .take(limit)
       .skip((page - 1) * limit);
@@ -908,6 +1025,13 @@ export class AttendanceService {
     query: AttendanceQueryDto,
     user: CurrentUserData,
   ) {
+    const employee = await this.dataSource.getRepository(Employee).findOne({
+      where: { id: employeeId, tenantId: user.tenantId },
+      select: { id: true, branchId: true },
+    });
+    if (!employee) throw new NotFoundException('الموظف غير موجود');
+    assertBranchVisible(employee.branchId, 'الموظف غير موجود');
+
     const where: FindOptionsWhere<AttendanceLog> = {
       tenantId: user.tenantId,
       employeeId,
@@ -958,12 +1082,18 @@ export class AttendanceService {
       }),
     ]);
     const byId = new Map(employees.map((e) => [e.id, e]));
+    const roster = await loadRoster(
+      this.dataSource.manager,
+      tenantId,
+      employeeIds,
+      zone,
+    );
 
     const wanted = new Map<string, { employee: Employee; day: string }>();
     for (const log of linked) {
       const employee = byId.get(log.employeeId!);
       if (!employee) continue;
-      const day = shiftDayOf(log.punchTime, zone, employee.shift);
+      const day = roster.dayOf(employee, log.punchTime);
       wanted.set(`${employee.id}|${day}`, { employee, day });
     }
     if (wanted.size === 0) return;
@@ -1153,12 +1283,19 @@ export class AttendanceService {
 
       results.push({
         ...identity,
-        shiftName: shift?.name,
+        shiftName: summary.shift?.name ?? shift?.name,
+        shiftTimes: summary.shift ? shiftLabel(summary.shift) : null,
         firstPunch: summary.checkIn?.punchTime ?? null,
         lastPunch: summary.checkOut?.punchTime ?? null,
         totalMinutes: summary.minutes,
-        lateMinutes: shownLateMinutes({ ...summary, date: day }, shift, zone),
+        lateMinutes: shownLateMinutes(
+          { ...summary, date: day },
+          zone,
+          calendar.evaluation?.graceMode,
+        ),
         earlyLeaveMinutes: summary.earlyLeaveMinutes,
+        gapMinutes: summary.gapMinutes ?? 0,
+        excusedMinutes: summary.excusedMinutes ?? 0,
         overtimeMinutes: summary.overtimeMinutes,
         status: summary.status,
         leaveReason: summary.leaveReason,
@@ -1230,7 +1367,10 @@ export class AttendanceService {
   /** تقرير شهر لموظف محمَّل بورديته — بلا تحقق صلاحية: على المستدعي */
   async monthlyReportFor(employee: Employee, month: number, year: number) {
     const { id: employeeId, tenantId } = employee;
-    const zone = await this.zoneOf(tenantId);
+    const [zone, policy] = await Promise.all([
+      this.zoneOf(tenantId),
+      this.settings.getPolicy(tenantId),
+    ]);
     const first = `${year}-${String(month).padStart(2, '0')}-01`;
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const last = addDays(first, daysInMonth - 1);
@@ -1249,8 +1389,12 @@ export class AttendanceService {
       checkIn: d.checkIn?.punchTime ?? null,
       checkOut: d.checkOut?.punchTime ?? null,
       minutes: d.minutes,
-      lateMinutes: shownLateMinutes(d, employee.shift, zone),
+      lateMinutes: shownLateMinutes(d, zone, policy.graceMode),
       earlyLeaveMinutes: d.earlyLeaveMinutes,
+      gapMinutes: d.gapMinutes ?? 0,
+      excusedMinutes: d.excusedMinutes ?? 0,
+      shiftName: d.shift?.name ?? null,
+      shiftTimes: d.shift ? shiftLabel(d.shift) : null,
       overtimeMinutes: d.overtimeMinutes,
       status: d.status,
       leaveReason: d.leaveReason,
@@ -1283,11 +1427,15 @@ export class AttendanceService {
       workingDays: days.length - count('off_day', 'holiday', 'not_employed'),
       presentDays: days.filter((d) => d.checkIn !== null).length,
       leaveDays: count('on_leave'),
+      /** مأمورية يوم كامل معتمدة (حاضر بلا بصمة) */
+      missionDays: count('on_mission'),
       absentDays: count('absent'),
       incompleteDays: count('incomplete'),
       totalMinutes,
       totalLateMinutes: sum((d) => d.lateMinutes),
       totalEarlyLeaveMinutes: sum((d) => d.earlyLeaveMinutes),
+      totalGapMinutes: sum((d) => d.gapMinutes ?? 0),
+      totalExcusedMinutes: sum((d) => d.excusedMinutes ?? 0),
       totalOvertimeMinutes,
       totalWorkHours: toHours(totalMinutes),
       totalOvertimeHours: toHours(totalOvertimeMinutes),
@@ -1295,15 +1443,42 @@ export class AttendanceService {
     };
   }
 
-  /** موظفو الشركة النشطون الذين لهم وردية — من يُحاسَب بالحضور */
+  /**
+   * موظفو الشركة النشطون الذين لهم دوام — من يُحاسَب بالحضور: وردية في ملفه،
+   * أو تعيين بوردية أو تناوب في أي وقت.
+   */
   activeShiftEmployees(
     tenantId: string,
     manager: EntityManager = this.dataSource.manager,
   ): Promise<Employee[]> {
-    return manager.find(Employee, {
-      where: { tenantId, status: 'active', shiftId: Not(IsNull()) },
-      relations: ['shift'],
-    });
+    return this.trackedQuery(manager, tenantId)
+      .andWhere(`employee.status = 'active'`)
+      .getMany();
+  }
+
+  /** موظفو الدوام من هؤلاء، أياً كانت حالتهم (المسير يحاسب منتهي الخدمة حتى آخر يومه) */
+  shiftEmployeesAmong(
+    tenantId: string,
+    employeeIds: string[],
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<Employee[]> {
+    if (employeeIds.length === 0) return Promise.resolve([]);
+    return this.trackedQuery(manager, tenantId)
+      .andWhere('employee.id IN (:...employeeIds)', { employeeIds })
+      .getMany();
+  }
+
+  private trackedQuery(manager: EntityManager, tenantId: string) {
+    return manager
+      .createQueryBuilder(Employee, 'employee')
+      .leftJoinAndSelect('employee.shift', 'shift')
+      .where('employee.tenantId = :tenantId', { tenantId })
+      .andWhere(
+        `(employee.shiftId IS NOT NULL OR EXISTS (
+            SELECT 1 FROM shift_assignments a
+             WHERE a.employee_id = employee.id
+               AND (a.shift_id IS NOT NULL OR a.rotation_id IS NOT NULL)))`,
+      );
   }
 }
 
@@ -1312,12 +1487,20 @@ export class AttendanceService {
  * انصرافه. للعرض وحده — مجاميع الشهر تبقى للأيام المكتملة.
  */
 function shownLateMinutes(
-  day: Pick<EmployeeDay, 'date' | 'status' | 'checkIn' | 'lateMinutes'>,
-  shift: Shift | null | undefined,
+  day: Pick<EmployeeDay, 'date' | 'status' | 'checkIn' | 'lateMinutes'> & {
+    shift?: DayShift | null;
+  },
   zone: string,
+  graceMode: GraceMode = 'full',
 ): number {
-  return day.status === 'incomplete' && day.checkIn && shift
-    ? arrivalLateMinutes(day.checkIn.punchTime, shift, day.date, zone)
+  return day.status === 'incomplete' && day.checkIn && day.shift
+    ? arrivalLateMinutes(
+        day.checkIn.punchTime,
+        day.shift,
+        day.date,
+        zone,
+        graceMode,
+      )
     : day.lateMinutes;
 }
 

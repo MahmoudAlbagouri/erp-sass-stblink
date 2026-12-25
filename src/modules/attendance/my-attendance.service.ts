@@ -18,7 +18,7 @@ import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import { Branch } from '../branches/entities/branch.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
-import { shiftDayOf } from './attendance-days';
+import { loadRoster, shiftLabel } from '../shifts/utils/roster';
 import { AttendanceService } from './attendance.service';
 import type { MobilePunchDto } from './dto/my-attendance.dto';
 import {
@@ -27,6 +27,9 @@ import {
   VerifyMode,
 } from './entities/attendance-log.entity';
 import { PunchIngestService } from './punch-ingest.service';
+import { AttendanceSettingsService } from './attendance-settings.service';
+import { StoredFile } from '../files/entities/stored-file.entity';
+import type { MobileSelfieMode } from './entities/attendance-settings.entity';
 import { employeePin } from './utils/attendance-pin';
 import { distanceInMeters } from './utils/geo';
 
@@ -36,6 +39,8 @@ const MAX_ACCURACY_METERS = 150;
 const ACCURACY_TOLERANCE_METERS = 50;
 /** ضغطة مزدوجة أو إعادة إرسال لا تُحسب بصمة ثانية */
 const MIN_SECONDS_BETWEEN_PUNCHES = 60;
+/** صورة البصمة تُلتقط لحظتها: أقدم من هذا لا تُقبل */
+const SELFIE_MAX_AGE_MS = 10 * 60 * 1000;
 
 interface PunchPolicy {
   allowed: boolean;
@@ -50,6 +55,7 @@ export class MyAttendanceService {
     private readonly attendance: AttendanceService,
     private readonly ingest: PunchIngestService,
     private readonly subscriptions: SubscriptionManagerService,
+    private readonly settings: AttendanceSettingsService,
   ) {}
 
   private async employeeOf(user: CurrentUserData): Promise<Employee> {
@@ -76,7 +82,13 @@ export class MyAttendanceService {
   private async todayOf(employee: Employee) {
     const { tenantId } = employee;
     const zone = await tenantTimezoneOf(this.dataSource.manager, tenantId);
-    const date = shiftDayOf(new Date(), zone, employee.shift);
+    const roster = await loadRoster(
+      this.dataSource.manager,
+      tenantId,
+      [employee.id],
+      zone,
+    );
+    const date = roster.dayOf(employee, new Date());
     const days = await this.attendance.attendanceDays(
       tenantId,
       [employee],
@@ -97,18 +109,26 @@ export class MyAttendanceService {
       overtimeMinutes: day.overtimeMinutes,
       holidayName: day.holidayName ?? null,
       leaveReason: day.leaveReason ?? null,
-      shift: employee.shift
+      // وردية اليوم كما تسري (تناوب، رمضان، موعد يوم الأسبوع)
+      shift: day.shift
         ? {
-            name: employee.shift.name,
-            startTime: employee.shift.startTime,
-            endTime: employee.shift.endTime,
+            name: day.shift.name,
+            startTime: day.shift.startTime,
+            endTime: day.shift.endTime,
+            secondStart: day.shift.secondStart,
+            secondEnd: day.shift.secondEnd,
+            times: shiftLabel(day.shift),
           }
         : null,
+      gapMinutes: day.gapMinutes ?? 0,
+      excusedMinutes: day.excusedMinutes ?? 0,
       punches: day.logs.map((log) => log.punchTime),
       mobilePunch: {
         allowed: policy.allowed,
         blockedReason: policy.blockedReason,
         branchName: policy.branch?.name ?? null,
+        /** صورة مع البصمة: off بلا · optional اختيارية · required إلزامية */
+        selfie: (await this.settings.getPolicy(tenantId)).mobileSelfie,
       },
     };
   }
@@ -152,6 +172,8 @@ export class MyAttendanceService {
 
     const distanceMeters = this.assertInsideBranch(policy.branch!, dto);
     const now = new Date();
+    const { mobileSelfie } = await this.settings.getPolicy(employee.tenantId);
+    await this.assertSelfie(user, mobileSelfie, dto.selfieFileId, now);
 
     await this.dataSource.transaction(async (manager) => {
       await this.assertOwnDevice(manager, employee, dto, now);
@@ -175,6 +197,8 @@ export class MyAttendanceService {
               longitude: dto.longitude,
               distanceMeters,
             },
+            selfieFileId:
+              mobileSelfie === 'off' ? null : (dto.selfieFileId ?? null),
           },
         ],
         manager,
@@ -182,6 +206,44 @@ export class MyAttendanceService {
     });
 
     return this.todayOf(employee);
+  }
+
+  /**
+   * صورة البصمة: إلزامية إن ضبطت الشركة ذلك، وإن أُرسلت فهي صورة رفعها هو الآن
+   * (لا صورة قديمة ولا صورة استُعملت لبصمة قبلها).
+   */
+  private async assertSelfie(
+    user: CurrentUserData,
+    mode: MobileSelfieMode,
+    fileId: string | undefined,
+    now: Date,
+  ): Promise<void> {
+    if (mode === 'off') return;
+    if (!fileId) {
+      if (mode === 'required') {
+        throw new BadRequestException('التقط صورتك مع البصمة');
+      }
+      return;
+    }
+    const file = await this.dataSource.getRepository(StoredFile).findOne({
+      where: { id: fileId, tenantId: user.tenantId },
+    });
+    if (
+      !file ||
+      file.category !== 'attendance' ||
+      file.uploadedById !== user.id
+    ) {
+      throw new BadRequestException('صورة البصمة غير صالحة — أعد التقاطها');
+    }
+    if (now.getTime() - file.createdAt.getTime() > SELFIE_MAX_AGE_MS) {
+      throw new BadRequestException('صورة البصمة قديمة — أعد التقاطها');
+    }
+    const used = await this.dataSource
+      .getRepository(AttendanceLog)
+      .exists({ where: { selfieFileId: fileId } });
+    if (used) {
+      throw new BadRequestException('هذه الصورة استُعملت لبصمة سابقة');
+    }
   }
 
   /** يعيد بُعده عن الفرع بالمتر، أو يرفض البصمة */

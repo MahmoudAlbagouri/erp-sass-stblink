@@ -8,6 +8,8 @@ import {
   Res,
   UseGuards,
   BadRequestException,
+  Body,
+  NotFoundException,
   Query,
   ParseUUIDPipe,
 } from '@nestjs/common';
@@ -16,6 +18,8 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import Decimal from 'decimal.js';
 import { PayrollService } from './payroll.service';
+import { GeneratePayrollDto } from './dto/generate-payroll.dto';
+import { PayrollItem } from './entities/payroll-item.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -59,7 +63,11 @@ export class PayrollController {
     );
   }
 
-  /** إعداد مسودة مسير شهر: صافي كل موظف من راتبه وإضافاته وخصوماته (بلا أثر مالي) */
+  /**
+   * إعداد مسودة مسير شهر (بلا أثر مالي): للشركة كلها، أو لفرع (`branchId`)، أو
+   * نهائي/استثنائي لموظفين بعينهم (`employeeIds`). من التحق أو انتهت خدمته خلال
+   * الشهر يُصرف له عن أيامه، وكل يوم براتب فترته من سجل الراتب.
+   */
   @Post('generate/:month/:year')
   @Permissions(PERMS.PAYROLL_GENERATE)
   @RequiresFeature(FEATURES.PAYROLL_MODULE)
@@ -68,12 +76,14 @@ export class PayrollController {
     @Param('month') month: number,
     @Param('year') year: number,
     @CurrentTenantId() tenantId: string,
+    @Body() dto: GeneratePayrollDto,
   ) {
     if (!tenantId) throw new BadRequestException('Tenant ID is missing');
     return this.payrollService.generateMonthlyPayroll(
       Number(month),
       Number(year),
       tenantId,
+      dto ?? {},
     );
   }
 
@@ -113,7 +123,7 @@ export class PayrollController {
     return this.payrollService.findOneWithDetails(id, tenantId);
   }
 
-  /** تصدير مسير شهر (excel أو pdf) */
+  /** تصدير مسيرات شهر كلها في كشف واحد (excel أو pdf) */
   @Get('export/:type/:month/:year')
   @Permissions(PERMS.PAYROLL_EXPORT)
   @RequiresFeature(FEATURES.REPORTS_EXPORT)
@@ -132,13 +142,57 @@ export class PayrollController {
     );
     if (!payrolls.length)
       throw new BadRequestException('لا يوجد مسير لهذا الشهر');
-
-    const payroll = await this.payrollService.findOneWithDetails(
-      payrolls[0].id,
+    const items: PayrollItem[] = [];
+    for (const { id } of payrolls) {
+      const payroll = await this.payrollService.findOneWithDetails(
+        id,
+        tenantId,
+      );
+      items.push(...(payroll?.items ?? []));
+    }
+    return this.sendReport(
+      res,
+      type,
       tenantId,
+      items,
+      Number(month),
+      Number(year),
     );
+  }
 
-    if (!payroll || !payroll.items?.length) {
+  /** تصدير مسير واحد (excel أو pdf) */
+  @Get(':id/export/:type')
+  @Permissions(PERMS.PAYROLL_EXPORT)
+  @RequiresFeature(FEATURES.REPORTS_EXPORT)
+  @UseGuards(PermissionsGuard)
+  async exportOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('type') type: string,
+    @CurrentTenantId() tenantId: string,
+    @Res() res: Response,
+  ) {
+    const payroll = await this.payrollService.findOneWithDetails(id, tenantId);
+    if (!payroll) throw new NotFoundException('المسير غير موجود');
+    return this.sendReport(
+      res,
+      type,
+      tenantId,
+      payroll.items ?? [],
+      payroll.month,
+      payroll.year,
+    );
+  }
+
+  private async sendReport(
+    res: Response,
+    type: string,
+    tenantId: string,
+    items: PayrollItem[],
+    month: number,
+    year: number,
+  ) {
+    const payroll = { items };
+    if (!payroll.items.length) {
       throw new BadRequestException('لم يتم العثور على بيانات للتصدير');
     }
 

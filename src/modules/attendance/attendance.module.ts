@@ -24,6 +24,14 @@ import { MobileDevicesController } from './mobile-devices.controller';
 import { ShiftsModule } from '../shifts/shifts.module';
 import { BiometricDevicesQuotaResolver } from './biometric-devices-quota.resolver';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { AttendanceLockService } from './attendance-lock.service';
+import { AttendanceRequest } from './entities/attendance-request.entity';
+import { AttendanceRequestsService } from './attendance-requests.service';
+import { AttendanceRequestsController } from './attendance-requests.controller';
+import { ShiftPlanningService } from './shift-planning.service';
+import { ShiftPlanningController } from './shift-planning.controller';
+import { AttendanceSheetService } from './attendance-sheet.service';
+import { AttendanceSheetController } from './attendance-sheet.controller';
 import { ReportService } from '../../common/reports/report.service'; // ✅ لتصدير سجلات الحضور PDF/Excel
 
 @Module({
@@ -36,6 +44,7 @@ import { ReportService } from '../../common/reports/report.service'; // ✅ لت
       AttendanceSettings,
       PublicHoliday,
       BiometricTemplate,
+      AttendanceRequest,
     ]),
     ShiftsModule, // ✅ استيراد موديول الورديات لحل مشكلة UnknownDependenciesException
     SubscriptionsModule, // ✅ استيراد موديول الاشتراكات
@@ -47,11 +56,15 @@ import { ReportService } from '../../common/reports/report.service'; // ✅ لت
     AttendanceSettingsController,
     MyAttendanceController,
     MobileDevicesController,
+    AttendanceRequestsController,
+    ShiftPlanningController,
+    AttendanceSheetController,
   ],
   providers: [
     AdmsService,
     AttendanceService,
     AttendanceSettingsService,
+    AttendanceLockService,
     AttendanceImportService,
     BiometricSyncService,
     DevicePushService,
@@ -59,7 +72,16 @@ import { ReportService } from '../../common/reports/report.service'; // ✅ لت
     MyAttendanceService,
     BiometricDevicesQuotaResolver,
     ReportService, // ✅ جديد
+    AttendanceRequestsService,
+    ShiftPlanningService,
+    AttendanceSheetService,
   ],
-  exports: [AttendanceService, AttendanceSettingsService],
+  exports: [
+    AttendanceService,
+    AttendanceSettingsService,
+    AttendanceLockService,
+    BiometricSyncService,
+    AttendanceRequestsService,
+  ],
 })
 export class AttendanceModule {}

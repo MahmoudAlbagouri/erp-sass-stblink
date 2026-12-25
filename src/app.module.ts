@@ -17,6 +17,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { EmployeesModule } from './modules/employees/employees.module';
+import { OffboardingModule } from './modules/offboarding/offboarding.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
 import { SettlementsModule } from './modules/settlements/settlements.module';
 
@@ -107,6 +108,7 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     PermissionsModule,
     RolesModule,
     EmployeesModule,
+    OffboardingModule,
     AttendanceModule,
     ContractsModule,
     LeavesModule,

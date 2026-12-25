@@ -139,6 +139,18 @@ export class AttendanceController {
     return this.attendanceService.regeneratePushKey(id, user);
   }
 
+  /**
+   * توثيق العنوان الجديد لجهاز ZKTeco مثبّت على عنوانه (تغيّر إنترنت الفرع):
+   * يقبل اتصاله التالي، ويرفع الجهاز البصمات التي احتفظ بها.
+   */
+  @Post('devices/:id/trust-ip')
+  @Permissions(PERMS.BIOMETRIC_DEVICE_UPDATE)
+  @RequiresFeature(FEATURES.BIOMETRIC_INTEGRATION)
+  @UseGuards(PermissionsGuard)
+  trustDeviceIp(@Param('id') id: string, @CurrentUser() user: CurrentUserData) {
+    return this.attendanceService.trustDeviceIp(id, user);
+  }
+
   /** قائمة أجهزة البصمة وحالة اتصالها */
   @Get('devices')
   @Permissions(PERMS.BIOMETRIC_DEVICE_VIEW)

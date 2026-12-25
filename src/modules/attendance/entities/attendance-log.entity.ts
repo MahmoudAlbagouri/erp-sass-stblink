@@ -11,6 +11,7 @@ import {
 import { Tenant } from '../../tenants/entities/tenant.entity';
 import { Employee } from '../../employees/entities/employee.entity';
 import { BiometricDevice } from './biometric-device.entity';
+import { StoredFile } from '../../files/entities/stored-file.entity';
 
 export enum PunchType {
   CHECK_IN = 'check_in',
@@ -162,6 +163,19 @@ export class AttendanceLog {
 
   @Column({ name: 'distance_meters', type: 'int', nullable: true })
   distanceMeters?: number;
+
+  /** صورة الموظف لحظة بصمة الجوال (ملف في موديول الملفات) */
+  @Column({ name: 'selfie_file_id', nullable: true, type: 'uuid' })
+  selfieFileId?: string | null;
+
+  /** تصل الواجهة برابط موقَّع (FileUrlInterceptor) */
+  @ManyToOne(() => StoredFile, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'selfie_file_id' })
+  selfie?: StoredFile | null;
+
+  /** طلب الحضور المعتمد الذي أنشأ هذه البصمة (تصحيح بصمة منسية) */
+  @Column({ name: 'request_id', nullable: true, type: 'uuid' })
+  requestId?: string | null;
 
   // ══════════════ حقول الإجازة وساعات العمل ══════════════
 

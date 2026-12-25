@@ -18,6 +18,7 @@ export const REQUEST_TYPES = [
   'resignation',
   'bonus',
   'deduction',
+  'attendance',
 ] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 

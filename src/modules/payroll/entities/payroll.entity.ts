@@ -11,10 +11,24 @@ import { Tenant } from '../../tenants/entities/tenant.entity';
 import { PayrollItem } from './payroll-item.entity';
 import { User } from '../../users/entities/user.entity'; // ✅ تأكد من الاستيراد
 
+export const PAYROLL_SCOPES = ['company', 'branch', 'final'] as const;
+export type PayrollScope = (typeof PAYROLL_SCOPES)[number];
+
 @Entity('payrolls')
 export class Payroll {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
+
+  /**
+   * نطاقه: company الشركة كلها (من لم يدخل مسيراً آخر في الشهر)، branch موظفو
+   * فرع، final مسير نهائي/استثنائي لموظفين بعينهم
+   */
+  @Column({ type: 'varchar', length: 10, default: 'company' })
+  scope!: PayrollScope;
+
+  /** فرع مسير الفرع */
+  @Column({ name: 'branch_id', type: 'uuid', nullable: true })
+  branchId?: string | null;
 
   @Column({ type: 'int' })
   month!: number;

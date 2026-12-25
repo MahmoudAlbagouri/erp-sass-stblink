@@ -7,7 +7,8 @@ type RequestKind =
   | 'loan'
   | 'resignation'
   | 'bonus'
-  | 'deduction';
+  | 'deduction'
+  | 'attendance';
 
 export const NotificationLink = {
   /** طلب موظف في مركز الطلبات (لصاحبه ولمن يعتمده) */

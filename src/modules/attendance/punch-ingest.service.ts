@@ -9,7 +9,10 @@ import {
   PunchType,
   VerifyMode,
 } from './entities/attendance-log.entity';
-import { BiometricDevice } from './entities/biometric-device.entity';
+import {
+  BiometricDevice,
+  DeviceProtocol,
+} from './entities/biometric-device.entity';
 import { DomainEvents } from '../../common/events/domain-events';
 import { employeesByPin, pinKey } from './utils/attendance-pin';
 import { ipAllowed, normalizeIp } from './utils/ip-allowlist';
@@ -24,6 +27,8 @@ export interface IncomingPunch {
   verifyMode: VerifyMode;
   /** بصمة الجوال: موقعها وبعدها عن الفرع */
   location?: { latitude: number; longitude: number; distanceMeters: number };
+  /** صورة بصمة الجوال */
+  selfieFileId?: string | null;
 }
 
 export interface PunchSource {
@@ -92,6 +97,7 @@ export class PunchIngestService {
             latitude: punch.location?.latitude,
             longitude: punch.location?.longitude,
             distanceMeters: punch.location?.distanceMeters,
+            selfieFileId: punch.selfieFileId ?? null,
             deviceSn: source.sourceKey,
             rawLogId: punch.rawLogId,
             isManualEntry: false,
@@ -144,10 +150,23 @@ export class PunchIngestService {
       // قائمة تالفة لا تفتح الباب
       allowed = false;
     }
-    if (!allowed) {
+    // ZKTeco بلا قائمة: مثبّت على عنوانه الموثوق (أول عنوان اتصل منه)
+    const pinned =
+      allowed &&
+      device.protocol === DeviceProtocol.ZK_ADMS &&
+      device.ipLock === 'pinned' &&
+      !device.allowedIps?.trim() &&
+      !!device.ipAddress &&
+      ip !== device.ipAddress;
+    if (!allowed || pinned) {
+      if (pinned && ip && device.blockedIp !== ip) {
+        await this.dataSource
+          .getRepository(BiometricDevice)
+          .update(device.id, { blockedIp: ip, blockedAt: new Date() });
+      }
       if (this.shouldAlert(`blocked:${device.id}:${ip}`)) {
         this.logger.warn(
-          `Blocked device SN=${device.serialNumber} from ${ip ?? 'unknown'} (not in allowed IPs)`,
+          `Blocked device SN=${device.serialNumber} from ${ip ?? 'unknown'} (${pinned ? 'not its trusted IP' : 'not in allowed IPs'})`,
         );
         this.events.emit('attendance.device_blocked', {
           tenantId: device.tenantId,
@@ -155,6 +174,8 @@ export class PunchIngestService {
           deviceName: name,
           branchId: device.branchId,
           ip,
+          reason: pinned ? 'pinned' : 'list',
+          previousIp: pinned ? device.ipAddress : null,
         });
       }
       return false;

@@ -28,6 +28,7 @@ import { Deduction } from '../../deduction/entities/deduction.entity';
 import { EndOfService } from '../../eos/entities/eos.entity';
 import { ResignationRequest } from '../../resignations/entities/resignation.entity';
 import { Salary } from '../../salaries/entities/salary.entity';
+import type { TerminationReason } from '../termination-reasons';
 import { Settlement } from '../../settlements/entities/settlement.entity';
 import { LeaveRequest } from '../../leaves/entities/leave-request.entity';
 
@@ -177,6 +178,54 @@ export class Employee {
     default: 'active',
   })
   status!: 'active' | 'inactive' | 'terminated';
+
+  // --- نهاية الخدمة (POST /employees/:id/terminate) ---
+
+  /**
+   * آخر يوم عمل: يُصرف له حتى هذا اليوم (جزء الشهر)، ولا يُحاسب بالحضور بعده.
+   * في المستقبل = إنهاء مجدول تنفّذه مهمة كل ساعة في اليوم التالي له.
+   */
+  @Column({ name: 'termination_date', type: 'date', nullable: true })
+  terminationDate?: string | null;
+
+  /** سبب الانتهاء من قائمة ثابتة (termination-reasons.ts) */
+  @Column({
+    name: 'termination_reason',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  terminationReason?: TerminationReason | null;
+
+  @Column({ name: 'termination_note', type: 'text', nullable: true })
+  terminationNote?: string | null;
+
+  /** متى سُجّل القرار، ومن سجّله (اسمه منسوخ وقتها) */
+  @Column({ name: 'terminated_at', type: 'timestamptz', nullable: true })
+  terminatedAt?: Date | null;
+
+  @Column({ name: 'terminated_by_id', type: 'uuid', nullable: true })
+  terminatedById?: string | null;
+
+  @Column({
+    name: 'terminated_by_name',
+    type: 'varchar',
+    length: 150,
+    nullable: true,
+  })
+  terminatedByName?: string | null;
+
+  /** يبقى حساب دخوله نشطاً بعد الإنهاء (ليرى قسائمه مثلاً)؛ الافتراضي يُوقف */
+  @Column({ name: 'termination_keep_account', default: false })
+  terminationKeepAccount!: boolean;
+
+  /** متى نُفّذ: الحالة، إيقاف الحساب، والحذف من أجهزة البصمة */
+  @Column({
+    name: 'termination_applied_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  terminationAppliedAt?: Date | null;
 
   // --- العلاقات (Relations) ---
 

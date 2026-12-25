@@ -84,7 +84,7 @@ export interface DomainEventMap {
 
   /** اعتمد المدير خطوته في الدورة المتتابعة: الطلب صار عند من بعده */
   'request.step_approved': TenantEvent & {
-    type: 'leave' | 'advance' | 'loan' | 'resignation';
+    type: 'leave' | 'advance' | 'loan' | 'resignation' | 'attendance';
     requestId: string;
     employeeId: string;
   };
@@ -164,6 +164,22 @@ export interface DomainEventMap {
     byName?: string | null;
     leaveReason?: string | null;
   };
+  /** طلب حضور جديد (تصحيح، إذن، مأمورية، إضافي) */
+  'attendance_request.submitted': TenantEvent & {
+    requestId: string;
+    employeeId: string;
+    type: string;
+    date: DayValue;
+    reasonCode: string;
+  };
+  'attendance_request.decided': TenantEvent & {
+    requestId: string;
+    employeeId: string;
+    type: string;
+    date: DayValue;
+    status: string;
+    notes?: string | null;
+  };
   /** جهاز بصمة اتصل من عنوان IP غير الذي اعتاده */
   'attendance.device_ip_changed': TenantEvent & {
     deviceId: string;
@@ -178,6 +194,24 @@ export interface DomainEventMap {
     deviceName: string;
     branchId?: string | null;
     ip: string | null;
+    /** list = خارج العناوين المسموحة؛ pinned = تغيّر عن عنوانه الموثوق */
+    reason?: 'list' | 'pinned';
+    previousIp?: string | null;
+  };
+
+  /** سُجّل إنهاء خدمة موظف (يُنفَّذ الآن أو في يومه) */
+  'employee.termination_scheduled': TenantEvent & {
+    employeeId: string;
+    lastWorkingDay: DayValue;
+    reason: string;
+  };
+  /** نُفّذ الإنهاء: الحالة، والحساب، والحذف من أجهزة البصمة */
+  'employee.terminated': TenantEvent & {
+    employeeId: string;
+    lastWorkingDay: DayValue;
+    reason: string;
+    userId?: string | null;
+    devices: number;
   };
 
   /** تغيّر المدير المباشر لموظف في الهيكل */

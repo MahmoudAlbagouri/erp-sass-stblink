@@ -281,7 +281,8 @@ describe('Income tax (e2e)', () => {
       const worker = await person(10_000, { startDate: '2026-11-16' });
       await generate();
       const { incomeTaxCalc } = await itemOf(worker);
-      expect(incomeTaxCalc).toMatchObject({ days: 15, annualBase: 213_600 });
+      // يُصرف عن 15 يوماً: 5,000 − تأمين الشهر كاملاً 1,100 = 3,900 لـ 15 يوماً
+      expect(incomeTaxCalc).toMatchObject({ days: 15, annualBase: 93_600 });
     });
   });
 

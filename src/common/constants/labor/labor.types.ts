@@ -5,6 +5,28 @@
 /** من أي أجر تُحسب النسبة */
 export type WageBase = 'basic' | 'basic_housing' | 'total';
 
+/**
+ * أجر ساعة الإضافي بالقانون: أجر الساعة العادية (من `hourOn`) + زيادة % من
+ * أجر ساعة `premiumOn`. الزيادة تختلف بنوع الساعة؛ الغائب منها = زيادة اليوم العادي.
+ */
+export interface OvertimeLaw {
+  hourOn: 'basic' | 'total';
+  premiumOn: 'basic' | 'total';
+  /** الزيادة % في يوم العمل */
+  normal: number;
+  /** الزيادة % لساعات نافذة الليل */
+  night?: number;
+  /** الزيادة % لكل ساعة في يوم الراحة الأسبوعية */
+  restDay?: number;
+  /** الزيادة % لكل ساعة في عطلة رسمية */
+  holiday?: number;
+  /** نافذة الليل HH:mm بتوقيت الشركة */
+  nightFrom?: string;
+  nightTo?: string;
+  /** المادة، للعرض */
+  law: string | null;
+}
+
 export const WAGE_BASES: readonly WageBase[] = [
   'basic',
   'basic_housing',
@@ -210,6 +232,8 @@ export interface LaborProfile {
   annualLeave: AnnualLeaveLaw;
   /** أجر ساعة الإضافي في يوم عادي % من الساعة العادية */
   overtimePercent: number;
+  /** تفصيل الإضافي بنوعه (غيابه = `overtimePercent` من الأساسي لكل الأنواع) */
+  overtime?: OvertimeLaw;
   /** أقصى ما يُخصم لاسترداد قروض صاحب العمل بالقانون (للتنبيه) */
   loanDeduction?: { percent: number; of: WageBase; law: string };
   bank: BankAccountRule;
