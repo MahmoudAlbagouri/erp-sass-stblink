@@ -283,6 +283,9 @@ export class TransfersService {
       const overrides = new Map(
         (dto.lines ?? []).map((l) => [l.productId, l.receivedQuantity]),
       );
+      const shortageReasons = new Map(
+        (dto.lines ?? []).map((l) => [l.productId, l.shortageReason ?? null]),
+      );
       for (const productId of overrides.keys()) {
         if (!lines.some((line) => line.productId === productId)) {
           throw new BadRequestException('صنف ليس ضمن هذا التحويل');
@@ -324,7 +327,14 @@ export class TransfersService {
         await manager.update(
           StockTransferLine,
           { id: line.id },
-          { receivedQuantity: quantity },
+          {
+            receivedQuantity: quantity,
+            // السبب للعجز وحده: سطر استُلم كاملاً لا سبب له
+            shortageReason:
+              quantity < line.quantity
+                ? (shortageReasons.get(line.productId) ?? null)
+                : null,
+          },
         );
         // المرسَل كله يخرج من "في الطريق": المستلَم دخل المخزن والعجز فُقد
         await this.stock.adjustInTransit(

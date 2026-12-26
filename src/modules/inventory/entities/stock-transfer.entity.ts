@@ -8,6 +8,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { TransferShortageReason } from '../../../common/constants/commerce-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
@@ -120,6 +121,14 @@ export class StockTransferLine {
     transformer: decimalTransformer,
   })
   receivedQuantity?: number | null;
+
+  /**
+   * سبب العجز إن استُلم أقل من المرسل (TransferShortageReason: تلف في النقل،
+   * فُقد، أُرسل ناقصاً، سرقة…). اختياري — منه يُعرف أين يضيع المخزون بين
+   * الفروع. انظر docs/operations-research.md.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  shortageReason?: TransferShortageReason | null;
 
   /** متوسط التكلفة وقت الإرسال */
   @Column({

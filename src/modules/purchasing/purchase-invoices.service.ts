@@ -1,6 +1,7 @@
 // src/modules/purchasing/purchase-invoices.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -41,10 +42,15 @@ import {
   PurchaseInvoiceLine,
   PurchaseInvoiceStatus,
 } from './entities/purchase-invoice.entity';
+import { applyOrderReceipt, assertOrderLinks } from './purchase-order-receipts';
 import { SuppliersService } from './suppliers.service';
 import { computeLine, sumMoney } from '../../common/utils/document-totals.util';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
-import { tenantCalendarOf } from '../../common/utils/timezone.util';
+import {
+  documentMoment,
+  tenantCalendarOf,
+  tenantTimezoneOf,
+} from '../../common/utils/timezone.util';
 import { vatRegisteredOf } from '../../common/utils/vat.util';
 import Decimal from 'decimal.js';
 
@@ -52,7 +58,7 @@ export const PURCHASE_INVOICE_REFERENCE = 'purchase_invoice';
 const NUMBER_PREFIX = 'PI-';
 
 /** سطر محسوب جاهز للحفظ */
-type ComputedLine = Pick<
+export type PurchaseComputedLine = Pick<
   PurchaseInvoiceLine,
   | 'sortOrder'
   | 'productId'
@@ -71,7 +77,9 @@ type ComputedLine = Pick<
   | 'lotNumber'
   | 'expiryDate'
   | 'manufactureDate'
+  | 'purchaseOrderLineId'
 >;
+type ComputedLine = PurchaseComputedLine;
 
 interface Totals {
   subtotal: number;
@@ -178,6 +186,13 @@ export class PurchaseInvoicesService {
     assertWarehouseVisible(invoice.warehouseId, 'فاتورة الشراء غير موجودة');
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    if (invoice.purchaseOrderId) {
+      const [order] = await this.dataSource.query<{ number: string | null }[]>(
+        `SELECT "number" FROM purchase_orders WHERE "id" = $1 AND "tenantId" = $2`,
+        [invoice.purchaseOrderId, tenantId],
+      );
+      invoice.purchaseOrderNumber = order?.number ?? null;
+    }
     invoice.settlements = await invoiceSettlements(
       this.dataSource.manager,
       SUPPLIER_SETTLEMENT,
@@ -208,14 +223,25 @@ export class PurchaseInvoicesService {
 
   // ══════════════════════════ المسودة ══════════════════════════
 
+  /**
+   * `link.purchaseOrderId`: مسودة استلام على أمر شراء (ينشئها الأمر نفسه):
+   * أسطرها المربوطة تُحسب على الأمر عند الاعتماد.
+   */
   async create(
     dto: CreatePurchaseInvoiceDto,
     tenantId: string,
     userId?: string,
+    link: { purchaseOrderId?: string } = {},
   ): Promise<PurchaseInvoice> {
     const supplier = await this.suppliers.findActive(dto.supplierId, tenantId);
     await this.warehouses.findActiveByIds([dto.warehouseId], tenantId);
     assertOrderDate(dto.orderDate, dto.invoiceDate);
+    await this.assertSupplierReferenceFree(
+      this.dataSource.manager,
+      tenantId,
+      supplier.id,
+      dto.supplierReference,
+    );
 
     const pricesIncludeTax = dto.pricesIncludeTax ?? false;
     const lines = await this.computeLines(
@@ -223,17 +249,19 @@ export class PurchaseInvoicesService {
       pricesIncludeTax,
       tenantId,
     );
+    await assertOrderLinks(
+      this.dataSource.manager,
+      tenantId,
+      link.purchaseOrderId,
+      lines,
+    );
 
     const id = await this.dataSource.transaction(async (manager) => {
       const invoice = await manager.save(
         manager.create(PurchaseInvoice, {
           tenantId,
-          number: await nextDocumentNumber(
-            manager,
-            'purchase_invoices',
-            NUMBER_PREFIX,
-            tenantId,
-          ),
+          // الرقم عند الاعتماد: المسودة الملغاة لا تترك فجوة في التسلسل
+          number: null,
           supplierId: supplier.id,
           warehouseId: dto.warehouseId,
           supplierReference: dto.supplierReference ?? null,
@@ -241,6 +269,7 @@ export class PurchaseInvoicesService {
           dueDate:
             dto.dueDate ?? addDays(dto.invoiceDate, supplier.paymentTermsDays),
           orderDate: dto.orderDate ?? null,
+          purchaseOrderId: link.purchaseOrderId ?? null,
           pricesIncludeTax,
           note: dto.note ?? null,
           createdById: userId ?? null,
@@ -264,6 +293,11 @@ export class PurchaseInvoicesService {
 
     const supplierId = dto.supplierId ?? current.supplierId;
     const warehouseId = dto.warehouseId ?? current.warehouseId;
+    if (current.purchaseOrderId && supplierId !== current.supplierId) {
+      throw new BadRequestException(
+        'فاتورة استلام على أمر شراء: المورد هو مورد الأمر ولا يتغير',
+      );
+    }
     assertOrderDate(
       dto.orderDate !== undefined ? dto.orderDate : current.orderDate,
       dto.invoiceDate ?? current.invoiceDate,
@@ -272,6 +306,15 @@ export class PurchaseInvoicesService {
     if (dto.warehouseId) {
       await this.warehouses.findActiveByIds([warehouseId], tenantId);
     }
+    await this.assertSupplierReferenceFree(
+      this.dataSource.manager,
+      tenantId,
+      supplierId,
+      dto.supplierReference !== undefined
+        ? dto.supplierReference
+        : current.supplierReference,
+      id,
+    );
 
     // الأسطر تُعاد حسابها دائماً: تغيير "شامل الضريبة" وحده يغيّر كل المبالغ
     const pricesIncludeTax = dto.pricesIncludeTax ?? current.pricesIncludeTax;
@@ -287,11 +330,18 @@ export class PurchaseInvoicesService {
         lotNumber: line.lotNumber ?? undefined,
         expiryDate: line.expiryDate ?? undefined,
         manufactureDate: line.manufactureDate ?? undefined,
+        purchaseOrderLineId: line.purchaseOrderLineId ?? undefined,
       }));
     const lines = await this.computeLines(
       lineInputs,
       pricesIncludeTax,
       tenantId,
+    );
+    await assertOrderLinks(
+      this.dataSource.manager,
+      tenantId,
+      current.purchaseOrderId,
+      lines,
     );
 
     await this.dataSource.transaction(async (manager) => {
@@ -333,6 +383,23 @@ export class PurchaseInvoicesService {
       const invoice = await this.lock(manager, id, tenantId);
       assertStatus(invoice, PurchaseInvoiceStatus.DRAFT, 'اعتماد');
       await this.suppliers.findActive(invoice.supplierId, tenantId, manager);
+      // مسودتان بنفس رقم فاتورة المورد: الأولى تُعتمد والثانية تُرفض هنا
+      await this.assertSupplierReferenceFree(
+        manager,
+        tenantId,
+        invoice.supplierId,
+        invoice.supplierReference,
+        id,
+      );
+      const number =
+        invoice.number ??
+        (await nextDocumentNumber(
+          manager,
+          'purchase_invoices',
+          NUMBER_PREFIX,
+          tenantId,
+        ));
+      const zone = await tenantTimezoneOf(manager, tenantId);
 
       const lines = await manager.find(PurchaseInvoiceLine, {
         where: { invoiceId: id },
@@ -366,10 +433,10 @@ export class PurchaseInvoicesService {
           type: StockMovementType.PURCHASE,
           quantity: line.baseQuantity,
           unitCost: line.unitCost,
-          note: `فاتورة شراء ${invoice.number}`,
+          note: `فاتورة شراء ${number}`,
           // صنف يتتبع دفعاته: دفعة السطر، أو رقم الفاتورة إن لم تُكتب
           lot: {
-            lotNumber: line.lotNumber ?? invoice.number,
+            lotNumber: line.lotNumber ?? number,
             expiryDate: line.expiryDate ?? null,
             manufactureDate: line.manufactureDate ?? null,
             source: StockLotSource.PURCHASE,
@@ -382,13 +449,26 @@ export class PurchaseInvoicesService {
           referenceType: PURCHASE_INVOICE_REFERENCE,
           referenceId: id,
           userId,
+          // حركة الشراء في يوم الفاتورة (المؤرَّخة للخلف: بداية يومها) كقيدها،
+          // فيتطابق تقرير حركة المخزون مع الحسابات
+          occurredAt: documentMoment(invoice.invoiceDate, zone),
         },
+      );
+
+      // استلام على أمر شراء: المستلَم يزيد على أسطره (ولا يتجاوز المطلوب)
+      await applyOrderReceipt(
+        manager,
+        tenantId,
+        invoice.purchaseOrderId,
+        lines,
+        1,
       );
 
       await manager.update(
         PurchaseInvoice,
         { id, tenantId },
         {
+          number,
           status: PurchaseInvoiceStatus.POSTED,
           postedAt: new Date(),
           postedById: userId ?? null,
@@ -452,6 +532,8 @@ export class PurchaseInvoicesService {
             productId: line.productId,
             type: StockMovementType.PURCHASE_RETURN,
             quantity: -line.baseQuantity,
+            // تخرج بتكلفة دخولها ويعود متوسط التكلفة لما كان قبل الفاتورة
+            reverseCost: line.unitCost,
             note: `إلغاء فاتورة شراء ${invoice.number}`,
             lotsFrom: {
               referenceType: PURCHASE_INVOICE_REFERENCE,
@@ -463,6 +545,14 @@ export class PurchaseInvoicesService {
             referenceId: id,
             userId,
           },
+        );
+        // ما استُلم بها على أمر شراء يعود منتظراً
+        await applyOrderReceipt(
+          manager,
+          tenantId,
+          invoice.purchaseOrderId,
+          lines,
+          -1,
         );
       } else {
         assertStatus(invoice, PurchaseInvoiceStatus.DRAFT, 'إلغاء');
@@ -488,8 +578,47 @@ export class PurchaseInvoicesService {
 
   // ══════════════════════════ داخلي ══════════════════════════
 
+  /**
+   * رقم فاتورة المورد لا يتكرر لنفس المورد (بين غير الملغاة): أشهر خطأ إدخال،
+   * ونهايته سداد الفاتورة مرتين. المقارنة بلا مسافات ولا حالة أحرف.
+   */
+  private async assertSupplierReferenceFree(
+    manager: EntityManager,
+    tenantId: string,
+    supplierId: string,
+    reference: string | null | undefined,
+    excludeId?: string,
+  ): Promise<void> {
+    const normalized = reference?.trim();
+    if (!normalized) return;
+    const [duplicate] = await manager.query<
+      { number: string | null; status: string; reference: string }[]
+    >(
+      `SELECT "number", "status", "supplierReference" AS "reference"
+         FROM purchase_invoices
+        WHERE "tenantId" = $1 AND "supplierId" = $2 AND "deletedAt" IS NULL
+          AND "status" <> $3 AND LOWER(TRIM("supplierReference")) = LOWER($4)
+          AND ($5::uuid IS NULL OR "id" <> $5::uuid)
+        LIMIT 1`,
+      [
+        tenantId,
+        supplierId,
+        PurchaseInvoiceStatus.CANCELLED,
+        normalized,
+        excludeId ?? null,
+      ],
+    );
+    if (duplicate) {
+      throw new ConflictException(
+        `فاتورة المورد رقم "${duplicate.reference}" مسجّلة من قبل${
+          duplicate.number ? ` (${duplicate.number})` : ' (مسودة)'
+        } — راجعها بدل تسجيلها مرة أخرى`,
+      );
+    }
+  }
+
   /** يتحقق من الأصناف والوحدات والضرائب ويحسب مبالغ كل سطر */
-  private async computeLines(
+  async computeLines(
     inputs: PurchaseLineDto[],
     pricesIncludeTax: boolean,
     tenantId: string,
@@ -565,6 +694,7 @@ export class PurchaseInvoicesService {
         lotNumber: input.lotNumber?.trim() || null,
         expiryDate: input.expiryDate ?? null,
         manufactureDate: input.manufactureDate ?? null,
+        purchaseOrderLineId: input.purchaseOrderLineId ?? null,
         ...computeLine({
           quantity: input.quantity,
           unitPrice: input.unitPrice,
@@ -593,7 +723,10 @@ export class PurchaseInvoicesService {
   }
 }
 
-function totalsOf(lines: ComputedLine[], inputs: PurchaseLineDto[]): Totals {
+export function totalsOf(
+  lines: ComputedLine[],
+  inputs: { discount?: number }[],
+): Totals {
   return {
     subtotal: sumMoney(lines.map((l) => l.subtotal)),
     discountTotal: sumMoney(inputs.map((l) => l.discount ?? 0)),

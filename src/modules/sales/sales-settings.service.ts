@@ -3,6 +3,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { defaultVatRegistered } from '../../common/utils/vat.util';
+import { INTERNAL_BARCODE_PREFIX } from '../catalog/products.service';
 import { UpdateSalesSettingsDto } from './dto/sales.dto';
 import { PosOptions, SalesSettings } from './entities/sales-settings.entity';
 
@@ -50,6 +51,10 @@ export class SalesSettingsService {
       );
     }
     const { posOptions, ...fields } = dto;
+    await this.assertScaleKeepsInternalBarcodes(
+      tenantId,
+      posOptions as Partial<PosOptions> | undefined,
+    );
     Object.assign(current, fields);
     // دمج لا استبدال: صفحة الفوترة ترسل الميزان والموافقات فقط، فلا تمسح
     // مميزات الشاشة التي تُحفظ من صفحتها
@@ -68,8 +73,32 @@ export class SalesSettingsService {
     tenantId: string,
     patch: Partial<PosOptions>,
   ): Promise<SalesSettings> {
+    await this.assertScaleKeepsInternalBarcodes(tenantId, patch);
     const current = await this.get(tenantId);
     current.posOptions = { ...current.posOptions, ...patch };
     return this.settings.save(current);
+  }
+
+  /**
+   * بادئة ميزان "04" تجعل الكاشير يقرأ الباركود الداخلي (040…) كصنف موزون:
+   * تُرفض ما دامت أصناف تحمل باركوداً داخلياً.
+   */
+  private async assertScaleKeepsInternalBarcodes(
+    tenantId: string,
+    options: Partial<PosOptions> | undefined,
+  ): Promise<void> {
+    const prefix = INTERNAL_BARCODE_PREFIX.slice(0, 2);
+    const scale = options?.scale;
+    if (!scale?.enabled || !(scale.prefixes ?? []).includes(prefix)) return;
+    const rows = await this.settings.query<unknown[]>(
+      `SELECT 1 FROM product_barcodes
+        WHERE "tenantId" = $1 AND "barcode" LIKE $2 LIMIT 1`,
+      [tenantId, `${INTERNAL_BARCODE_PREFIX}%`],
+    );
+    if (rows.length) {
+      throw new BadRequestException(
+        `بادئة الميزان "${prefix}" تتعارض مع الباركود الداخلي الذي تحمله أصنافك (يبدأ بـ ${INTERNAL_BARCODE_PREFIX})`,
+      );
+    }
   }
 }

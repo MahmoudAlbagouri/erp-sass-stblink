@@ -1106,6 +1106,7 @@ export class PosService {
         refundMethod: op.refundMethod,
         refundAmount: op.refundAmount,
         reason: op.reason,
+        reasonCode: op.reasonCode,
       },
       device.tenantId,
       actor.id,

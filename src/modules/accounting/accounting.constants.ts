@@ -109,6 +109,8 @@ export enum JournalSource {
   SUPPLIER_PAYMENT = 'supplier_payment',
   STOCK_ADJUSTMENT = 'stock_adjustment',
   STOCKTAKE = 'stocktake',
+  /** تحويل مخزني مستلَم: بين مخزون الفرعين، والعجز إلى فروقات المخزون */
+  STOCK_TRANSFER = 'stock_transfer',
   DELIVERY_SETTLEMENT = 'delivery_settlement',
   POS_SHIFT = 'pos_shift',
   POS_CASH_MOVEMENT = 'pos_cash_movement',
@@ -138,6 +140,7 @@ export const JOURNAL_SOURCE_LABEL: Record<JournalSource, string> = {
   [JournalSource.SUPPLIER_PAYMENT]: 'سداد مورد',
   [JournalSource.STOCK_ADJUSTMENT]: 'تسوية مخزون',
   [JournalSource.STOCKTAKE]: 'جرد',
+  [JournalSource.STOCK_TRANSFER]: 'تحويل مخزني',
   [JournalSource.DELIVERY_SETTLEMENT]: 'تسوية جهة توصيل',
   [JournalSource.POS_SHIFT]: 'عجز/زيادة وردية كاشير',
   [JournalSource.POS_CASH_MOVEMENT]: 'حركة درج كاشير',

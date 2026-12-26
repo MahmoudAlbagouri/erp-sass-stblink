@@ -162,6 +162,97 @@ describe('Sales API (e2e)', () => {
     expect(statement.closingBalance).toBe(0);
   });
 
+  it('records the return reason, and a damaged line goes back in then out as damage', async () => {
+    const ids = await setup();
+    const created = data<{ id: string; lines: { id: string }[] }>(
+      await createDraft(ids),
+    );
+    await post(`/sales/invoices/${created.id}/issue`, {});
+
+    const body = (extra: object) => ({
+      invoiceId: created.id,
+      returnDate: TODAY,
+      lines: [{ invoiceLineId: created.lines[0].id, quantity: 4 }],
+      ...extra,
+    });
+    expect((await post('/sales/returns', body({ reasonCode: 'x' }))).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await post('/sales/returns', {
+          ...body({}),
+          lines: [
+            {
+              invoiceLineId: created.lines[0].id,
+              quantity: 4,
+              condition: 'broken',
+            },
+          ],
+        })
+      ).status,
+    ).toBe(400);
+
+    const ret = data<{ id: string; reasonCode: string }>(
+      await post('/sales/returns', {
+        ...body({ reasonCode: 'defective' }),
+        lines: [
+          {
+            invoiceLineId: created.lines[0].id,
+            quantity: 4,
+            condition: 'damaged',
+          },
+        ],
+      }),
+    );
+    expect(ret.reasonCode).toBe('defective');
+    expect((await post(`/sales/returns/${ret.id}/issue`, {})).status).toBe(200);
+
+    // بيع 10 من 50 = 40، والأربع الراجعة تالفة: لا تعود للرصيد
+    const stockLevels = data<{ data: { quantity: number }[] }>(
+      await get('/inventory/stock'),
+    );
+    expect(stockLevels.data).toMatchObject([{ quantity: 40 }]);
+    const movements = await dataSource.query<
+      { type: string; quantity: string; reason: string | null }[]
+    >(
+      `SELECT "type", "quantity", "reason" FROM stock_movements
+        WHERE "tenantId" = $1 AND "type" IN ('sale_return', 'adjustment')
+        ORDER BY "createdAt"`,
+      [tenant.tenantId],
+    );
+    expect(
+      movements.map((m) => [m.type, Number(m.quantity), m.reason]),
+    ).toEqual([
+      ['sale_return', 4, null],
+      ['adjustment', -4, 'damage'],
+    ]);
+    const issued = data<{ lines: { condition: string }[] }>(
+      await get(`/sales/returns/${ret.id}`),
+    );
+    expect(issued.lines[0].condition).toBe('damaged');
+  });
+
+  it('enforces the credit limit at issue time over HTTP', async () => {
+    const ids = await setup();
+    await api()
+      .patch(`/sales/customers/${ids.customerId}`)
+      .set(auth(tenant.adminToken))
+      .send({ creditLimit: 40 });
+    const first = data<{ id: string }>(await createDraft(ids));
+    const second = data<{ id: string }>(await createDraft(ids));
+    // فاتورتان آجلتان بـ 23 تُصدران معاً: واحدة فقط تمر (46 > 40)
+    const results = await Promise.all([
+      post(`/sales/invoices/${first.id}/issue`, {}),
+      post(`/sales/invoices/${second.id}/issue`, {}),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const rejected = results.find((r) => r.status === 400)!;
+    expect((rejected.body as { message: string }).message).toContain(
+      'الحد الائتماني',
+    );
+  });
+
   it('rejects invalid input with 400', async () => {
     const ids = await setup();
     const invoice = (body: object) => post('/sales/invoices', body);

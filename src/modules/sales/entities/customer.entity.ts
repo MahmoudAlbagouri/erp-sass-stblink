@@ -1,6 +1,7 @@
 // src/modules/sales/entities/customer.entity.ts
-import { Column, Entity, Index } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
+import { PriceList } from '../../catalog/entities/price-list.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 
 /**
@@ -49,6 +50,14 @@ export class Customer extends TenantOwnedEntity {
     transformer: decimalTransformer,
   })
   creditLimit?: number | null;
+
+  /** قائمة أسعاره (جملة، موزع): تملأ أسعار مستندات المكتب له. null = سعر الصنف */
+  @Column({ type: 'uuid', nullable: true })
+  priceListId?: string | null;
+
+  @ManyToOne(() => PriceList, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'priceListId' })
+  priceList?: PriceList | null;
 
   /** ما كان على العميل قبل بدء استخدام النظام */
   @Column({

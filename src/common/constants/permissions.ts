@@ -460,11 +460,11 @@ export const PERMS = {
   PURCHASE_VIEW: { name: 'view_purchases', labelAr: 'عرض فواتير الشراء' },
   PURCHASE_MANAGE: {
     name: 'manage_purchases',
-    labelAr: 'إنشاء وتعديل فواتير الشراء (مسودة)',
+    labelAr: 'إنشاء وتعديل فواتير وأوامر الشراء (مسودة) والاستلام عليها',
   },
   PURCHASE_POST: {
     name: 'post_purchases',
-    labelAr: 'اعتماد وإلغاء فواتير الشراء',
+    labelAr: 'اعتماد وإلغاء فواتير وأوامر الشراء',
   },
   PURCHASE_RETURN_MANAGE: {
     name: 'manage_purchase_returns',
@@ -488,7 +488,7 @@ export const PERMS = {
   SALES_VIEW: { name: 'view_sales', labelAr: 'عرض فواتير البيع' },
   SALES_MANAGE: {
     name: 'manage_sales',
-    labelAr: 'إنشاء وتعديل فواتير البيع (مسودة)',
+    labelAr: 'إنشاء وتعديل فواتير وأوامر البيع وعروض الأسعار (مسودة)',
   },
   SALES_ISSUE: { name: 'issue_sales', labelAr: 'إصدار فواتير البيع' },
   SALES_RETURN_MANAGE: {

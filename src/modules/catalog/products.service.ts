@@ -34,10 +34,23 @@ const PRODUCT_RELATIONS = [
   'units',
   'units.unit',
   'image',
+  'family',
+  'variantValues',
+  'variantValues.attribute',
+  'variantValues.value',
 ];
 
 const SKU_PREFIX = 'P-';
 const SKU_DIGITS = 6;
+
+/**
+ * الباركود الداخلي EAN-13 من مدى GS1 للترقيم داخل الشركة (040–049)، لا من مدى
+ * 20–29 الذي يقرأه الكاشير باركوداً موزوناً. 040 + عدّاد 9 خانات + خانة تحقق.
+ */
+export const INTERNAL_BARCODE_PREFIX = '040';
+const INTERNAL_BARCODE_DIGITS = 9;
+/** أقصى عدد أصناف في طلب توليد باركود واحد */
+export const MAX_BARCODE_BATCH = 500;
 
 /** نتيجة البحث بالباركود: الصنف + الوحدة التي يمثلها الباركود وسعرها */
 export interface BarcodeLookupResult {
@@ -75,6 +88,9 @@ export class ProductsService {
       .leftJoinAndSelect('product.baseUnit', 'baseUnit')
       .leftJoinAndSelect('product.taxRate', 'taxRate')
       .leftJoinAndSelect('product.barcodes', 'barcodes')
+      // اسم العائلة فقط: شارة "متغير من عائلة كذا" في القائمة
+      .leftJoin('product.family', 'family')
+      .addSelect(['family.id', 'family.name'])
       .where('product.tenantId = :tenantId', { tenantId });
 
     const search = query.search?.trim();
@@ -90,6 +106,11 @@ export class ProductsService {
     if (query.categoryId) {
       qb.andWhere('product.categoryId = :categoryId', {
         categoryId: query.categoryId,
+      });
+    }
+    if (query.familyId) {
+      qb.andWhere('product.familyId = :familyId', {
+        familyId: query.familyId,
       });
     }
     if (query.type) {
@@ -222,9 +243,25 @@ export class ProductsService {
   // ══════════════════════════ الإنشاء والتعديل ══════════════════════════
 
   async create(dto: CreateProductDto, tenantId: string): Promise<Product> {
-    const { barcodes = [], units = [], sku, taxRateId, ...fields } = dto;
-    await this.files.assertOwned([fields.imageFileId], tenantId);
+    const taxRateId = await this.validateTemplate(dto, tenantId);
+    const id = await this.dataSource.transaction(
+      async (manager) =>
+        (await this.insertWithin(manager, dto, tenantId, taxRateId)).id,
+    );
+    return this.findOne(id, tenantId);
+  }
 
+  /**
+   * يتحقق من بيانات صنف قبل إنشائه (المراجع، السعر، الدفعات، الوحدات،
+   * الباركودات) ويعيد معرّف ضريبته. للتوليد الجماعي (متغيرات عائلة): يُتحقق
+   * من القالب مرة ثم يُنشأ كل متغير بـ insertWithin.
+   */
+  async validateTemplate(
+    dto: CreateProductDto,
+    tenantId: string,
+  ): Promise<string> {
+    const { barcodes = [], units = [], taxRateId, ...fields } = dto;
+    await this.files.assertOwned([fields.imageFileId], tenantId);
     await this.assertReferences(tenantId, {
       categoryId: fields.categoryId,
       baseUnitId: fields.baseUnitId,
@@ -234,31 +271,95 @@ export class ProductsService {
     assertLotSettings(fields.type ?? ProductType.STOCKED, fields.trackLots);
     await this.assertUnitsValid(units, fields.baseUnitId, tenantId);
     this.assertBarcodeUnits(barcodes, units, fields.baseUnitId);
+    return taxRateId ?? (await this.settings.getDefaultTaxRate(tenantId)).id;
+  }
 
-    const resolvedTaxRateId =
-      taxRateId ?? (await this.settings.getDefaultTaxRate(tenantId)).id;
+  /** ينشئ صنفاً داخل معاملة قائمة (بعد validateTemplate) */
+  async insertWithin(
+    manager: EntityManager,
+    dto: CreateProductDto,
+    tenantId: string,
+    taxRateId: string,
+    extra: Pick<Partial<Product>, 'familyId' | 'variantKey'> = {},
+  ): Promise<Product> {
+    // taxRateId المحسوب يُكتب بعد fields فيغلب ما في الـ DTO
+    const { barcodes = [], units = [], sku, ...fields } = dto;
+    const finalSku = sku
+      ? await this.assertSkuFree(manager, sku, tenantId)
+      : await this.generateSku(manager, tenantId);
 
-    const id = await this.dataSource.transaction(async (manager) => {
-      const finalSku = sku
-        ? await this.assertSkuFree(manager, sku, tenantId)
-        : await this.generateSku(manager, tenantId);
+    const product = await manager.save(
+      manager.create(Product, {
+        ...fields,
+        ...extra,
+        categoryId: fields.categoryId ?? null,
+        sku: finalSku,
+        taxRateId,
+        tenantId,
+      }),
+    );
 
-      const product = await manager.save(
-        manager.create(Product, {
-          ...fields,
-          categoryId: fields.categoryId ?? null,
-          sku: finalSku,
-          taxRateId: resolvedTaxRateId,
-          tenantId,
-        }),
+    await this.replaceUnits(manager, product.id, tenantId, units);
+    await this.replaceBarcodes(manager, product.id, tenantId, barcodes);
+    return product;
+  }
+
+  /**
+   * باركود داخلي (EAN-13 يبدأ بـ 040) لكل صنف مختار ليس له باركود لوحدة
+   * الأساس — لطباعة ملصقات لبضاعة بلا باركود مصنع. ما له باركود يبقى كما هو.
+   * يُرفض إن كانت بادئة الميزان في إعدادات الكاشير تتعارض معه.
+   */
+  async generateBarcodes(
+    productIds: string[],
+    tenantId: string,
+  ): Promise<{ generated: number; products: Product[] }> {
+    await this.assertNoScaleConflict(tenantId);
+    const generated = await this.dataSource.transaction(async (manager) => {
+      // قفل الشركة على مستوى العدّاد: طلبان متزامنان لا يولّدان نفس الرقم
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `internal-barcode:${tenantId}`,
+      ]);
+      const products = await manager.find(Product, {
+        where: { tenantId, id: In([...new Set(productIds)]) },
+        relations: ['barcodes'],
+        order: { name: 'ASC' },
+      });
+      if (products.length !== new Set(productIds).size) {
+        throw new NotFoundException('صنف أو أكثر غير موجود');
+      }
+      const missing = products.filter(
+        (product) =>
+          product.type !== ProductType.SERVICE &&
+          !(product.barcodes ?? []).some((b) => !b.unitId),
       );
+      if (!missing.length) return 0;
 
-      await this.replaceUnits(manager, product.id, tenantId, units);
-      await this.replaceBarcodes(manager, product.id, tenantId, barcodes);
-      return product.id;
+      let next = (await this.lastInternalBarcode(manager, tenantId)) + 1;
+      for (const product of missing) {
+        await manager.save(
+          manager.create(ProductBarcode, {
+            tenantId,
+            productId: product.id,
+            barcode: internalBarcode(next++),
+            unitId: null,
+          }),
+        );
+        // تغيير في الصنف: تلتقطه مزامنة الكاشير
+        await manager.update(
+          Product,
+          { id: product.id, tenantId },
+          { updatedAt: new Date() },
+        );
+      }
+      return missing.length;
     });
-
-    return this.findOne(id, tenantId);
+    return {
+      generated,
+      products: await this.findByIds(productIds, tenantId, undefined, [
+        'baseUnit',
+        'barcodes',
+      ]),
+    };
   }
 
   async update(
@@ -419,6 +520,44 @@ export class ProductsService {
     }
   }
 
+  /** أعلى عدّاد باركود داخلي مستخدم للشركة (ولو لصنف محذوف لاحقاً) */
+  private async lastInternalBarcode(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<number> {
+    const [row] = await manager.query<{ max: string | null }[]>(
+      `SELECT MAX(SUBSTRING("barcode" FROM 4 FOR ${INTERNAL_BARCODE_DIGITS})) AS "max"
+         FROM product_barcodes
+        WHERE "tenantId" = $1 AND "barcode" ~ $2`,
+      [
+        tenantId,
+        `^${INTERNAL_BARCODE_PREFIX}[0-9]{${INTERNAL_BARCODE_DIGITS + 1}}$`,
+      ],
+    );
+    return Number(row?.max ?? 0) || 0;
+  }
+
+  /**
+   * بادئة ميزان مفعّلة تبدأ بها الأكواد الداخلية تجعل الكاشير يقرأها وزناً —
+   * تُقرأ إعدادات الكاشير مباشرة (الأصناف لا تعتمد على موديول المبيعات).
+   */
+  private async assertNoScaleConflict(tenantId: string): Promise<void> {
+    const [row] = await this.dataSource.query<
+      { posOptions: { scale?: { enabled?: boolean; prefixes?: string[] } } }[]
+    >(`SELECT "posOptions" FROM sales_settings WHERE "tenantId" = $1`, [
+      tenantId,
+    ]);
+    const scale = row?.posOptions?.scale;
+    if (
+      scale?.enabled &&
+      (scale.prefixes ?? []).includes(INTERNAL_BARCODE_PREFIX.slice(0, 2))
+    ) {
+      throw new BadRequestException(
+        `بادئة الميزان "${INTERNAL_BARCODE_PREFIX.slice(0, 2)}" في إعدادات الكاشير تتعارض مع الباركود الداخلي — احذفها من بادئات الميزان أولاً`,
+      );
+    }
+  }
+
   private async assertSkuFree(
     manager: EntityManager,
     sku: string,
@@ -437,10 +576,7 @@ export class ProductsService {
   }
 
   /** P-000001, P-000002 ... — يتجاوز أي كود مأخوذ (حتى لو أُدخل يدوياً) */
-  private async generateSku(
-    manager: EntityManager,
-    tenantId: string,
-  ): Promise<string> {
+  async generateSku(manager: EntityManager, tenantId: string): Promise<string> {
     const { max } = (await manager
       .createQueryBuilder(Product, 'product')
       .withDeleted()
@@ -518,6 +654,21 @@ export class ProductsService {
       ),
     );
   }
+}
+
+/** EAN-13 داخلي: البادئة + العدّاد + خانة التحقق */
+export function internalBarcode(counter: number): string {
+  const body = `${INTERNAL_BARCODE_PREFIX}${String(counter).padStart(INTERNAL_BARCODE_DIGITS, '0')}`;
+  return `${body}${ean13CheckDigit(body)}`;
+}
+
+/** خانة تحقق EAN-13 لاثنتي عشرة خانة */
+export function ean13CheckDigit(digits12: string): number {
+  const sum = [...digits12].reduce(
+    (total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3),
+    0,
+  );
+  return (10 - (sum % 10)) % 10;
 }
 
 /** الدفعات للأصناف المخزنية وحدها: الخدمة والمركّب لا رصيد لهما */

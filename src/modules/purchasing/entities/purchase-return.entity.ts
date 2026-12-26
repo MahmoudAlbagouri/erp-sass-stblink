@@ -8,6 +8,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { PurchaseReturnReason } from '../../../common/constants/commerce-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
@@ -47,9 +48,12 @@ const quantity = {
 @Index(['tenantId', 'supplierId'])
 @Index(['tenantId', 'invoiceId'])
 export class PurchaseReturn extends TenantOwnedEntity {
-  /** PR-000001 */
-  @Column({ type: 'varchar', length: 20 })
-  number!: string;
+  /**
+   * PR-000001 — يُعطى عند الاعتماد (المسودة الملغاة لا تترك فجوة). null =
+   * مسودة؛ مسودات قديمة أُنشئت قبل هذه القاعدة تحتفظ برقمها.
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  number!: string | null;
 
   @Column({ type: 'uuid' })
   invoiceId!: string;
@@ -92,8 +96,17 @@ export class PurchaseReturn extends TenantOwnedEntity {
   @Column(money)
   total!: number;
 
+  /** تفاصيل السبب نصاً (ما حدث بالضبط) */
   @Column({ type: 'varchar', length: 500, nullable: true })
   reason?: string | null;
+
+  /**
+   * سبب الإرجاع من قائمة ثابتة (PurchaseReturnReason: عيب، صنف خطأ، منتهي،
+   * كمية زائدة، فرق سعر، تأخر، تلف في النقل…). اختياري — أساس تقييم جودة
+   * المورد. انظر docs/operations-research.md.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  reasonCode?: PurchaseReturnReason | null;
 
   @Column({ type: 'uuid', nullable: true })
   createdById?: string | null;

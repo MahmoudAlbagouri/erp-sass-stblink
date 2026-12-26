@@ -14,6 +14,13 @@ import {
   resolvePagination,
 } from '../../common/dto/pagination.dto';
 import { getCountry } from '../../common/constants/countries';
+import {
+  DELIVERY_CANCEL_REASON_LABELS,
+  DELIVERY_FAIL_REASON_LABELS,
+  DELIVERY_FAIL_REASONS,
+  type DeliveryFailReason,
+  type ReturnCondition,
+} from '../../common/constants/commerce-reasons';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import { sumMoney } from '../../common/utils/document-totals.util';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
@@ -41,6 +48,8 @@ import { SalesReturnsService } from '../sales/sales-returns.service';
 import { dateOnly } from '../sales/utils/payment-recorder';
 import {
   AssignDeliveryOrderDto,
+  CancelDeliveryOrderDto,
+  CancelDeliverySettlementDto,
   CreateDeliveryAgentDto,
   CreateDeliveryOrderDto,
   CreateDeliverySettlementDto,
@@ -51,6 +60,7 @@ import {
   DeliverySettlementQueryDto,
   DriverOperationDto,
   FailDeliveryOrderDto,
+  ReceiveDeliveryReturnDto,
   UpdateDeliveryAgentDto,
   UpdateDeliveryZoneDto,
 } from './dto/delivery.dto';
@@ -67,6 +77,7 @@ import {
   DeliveryOrderStatus,
   DeliveryPaymentMode,
   DeliverySettlement,
+  DeliverySettlementStatus,
   DeliveryZone,
 } from './entities/delivery.entity';
 
@@ -148,6 +159,8 @@ export interface DriverBoard {
     name: string;
     heldAmount: number;
     unsettledCount: number;
+    /** أوردرات لم تُسلَّم وبضاعتها ما زالت معه (يعيدها للمحل) */
+    pendingReturnCount: number;
   };
   company: string;
   /**
@@ -190,6 +203,20 @@ export interface DeliverySummary {
   heldTotal: number;
   /** مبالغ تحصيل أوردرات في الطريق (ستُحصَّل عند التسليم) */
   outCodTotal: number;
+  /** أوردرات لم تُسلَّم ولم تُستلم بضاعتها في المخزن بعد */
+  pendingReturnCount: number;
+  /** قيمة بضاعة تلك الأوردرات (بسعر فواتيرها) */
+  pendingReturnValue: number;
+}
+
+/** إحصاءات جهة توصيل */
+interface AgentStats {
+  out: number;
+  unsettled: number;
+  held: number;
+  pendingReturns: number;
+  pendingReturnValue: number;
+  carriedDue: number;
 }
 
 /**
@@ -236,22 +263,14 @@ export class DeliveryService {
     });
 
     const stats = await this.agentStats(tenantId);
-    for (const agent of agents) {
-      const row = stats.get(agent.id);
-      agent.heldAmount = row?.held ?? 0;
-      agent.outCount = row?.out ?? 0;
-      agent.unsettledCount = row?.unsettled ?? 0;
-    }
+    for (const agent of agents) applyAgentStats(agent, stats.get(agent.id));
     return agents;
   }
 
   async findAgent(id: string, tenantId: string): Promise<DeliveryAgent> {
     const agent = await this.agents.findOne({ where: { id, tenantId } });
     if (!agent) throw new NotFoundException('جهة التوصيل غير موجودة');
-    const row = (await this.agentStats(tenantId, id)).get(id);
-    agent.heldAmount = row?.held ?? 0;
-    agent.outCount = row?.out ?? 0;
-    agent.unsettledCount = row?.unsettled ?? 0;
+    applyAgentStats(agent, (await this.agentStats(tenantId, id)).get(id));
     return agent;
   }
 
@@ -322,6 +341,11 @@ export class DeliveryService {
         `لا يمكن حذف "${agent.name}": عليه ${pending} أوردر لم ينتهِ أو لم يُسوَّ — سوِّه أولاً أو أوقفه بدل الحذف`,
       );
     }
+    if (agent.carriedDue) {
+      throw new BadRequestException(
+        `لا يمكن حذف "${agent.name}": عليه عجز مرحّل من آخر تسوية — سوِّه أولاً أو أوقفه بدل الحذف`,
+      );
+    }
     await this.agents.softDelete({ id, tenantId });
   }
 
@@ -335,47 +359,105 @@ export class DeliveryService {
     }
   }
 
-  /** لكل جهة: أوردرات في الطريق، منتهية غير مسوّاة، والمحصَّل معها */
+  /**
+   * لكل جهة: أوردرات في الطريق، منتهية غير مسوّاة، المحصَّل معها، بضاعة
+   * أوردرات راجعة لم تُستلم بعد، والعجز المرحّل عليها من آخر تسوية.
+   */
   private async agentStats(
     tenantId: string,
     agentId?: string,
-  ): Promise<Map<string, { out: number; unsettled: number; held: number }>> {
+  ): Promise<Map<string, AgentStats>> {
     const params: unknown[] = [tenantId];
     let filter = '';
     if (agentId) {
       params.push(agentId);
-      filter += ` AND "agentId" = $${params.length}`;
+      filter += ` AND o."agentId" = $${params.length}`;
     }
     const scoped = scopedWarehouseIds();
     if (scoped) {
       params.push(scoped);
-      filter += ` AND "warehouseId" = ANY($${params.length}::uuid[])`;
+      filter += ` AND o."warehouseId" = ANY($${params.length}::uuid[])`;
     }
 
     const rows = await this.dataSource.query<
-      { agentId: string; out: string; unsettled: string; held: string }[]
+      {
+        agentId: string;
+        out: string;
+        unsettled: string;
+        held: string;
+        pendingReturns: string;
+        pendingReturnValue: string;
+      }[]
     >(
-      `SELECT "agentId",
-              COUNT(*) FILTER (WHERE "status" = 'out_for_delivery') AS "out",
-              COUNT(*) FILTER (WHERE "status" IN ('delivered', 'failed')
-                                 AND "settlementId" IS NULL) AS "unsettled",
-              COALESCE(SUM("codAmount") FILTER (WHERE "status" = 'delivered'
-                                 AND "settlementId" IS NULL), 0) AS "held"
-         FROM "delivery_orders"
-        WHERE "tenantId" = $1 AND "agentId" IS NOT NULL
+      `SELECT o."agentId",
+              COUNT(*) FILTER (WHERE o."status" = 'out_for_delivery') AS "out",
+              COUNT(*) FILTER (WHERE o."status" IN ('delivered', 'failed')
+                                 AND o."settlementId" IS NULL) AS "unsettled",
+              COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'delivered'
+                                 AND o."settlementId" IS NULL), 0) AS "held",
+              COUNT(*) FILTER (WHERE o."status" = 'failed'
+                                 AND o."returnId" IS NULL) AS "pendingReturns",
+              COALESCE(SUM(i."total" - i."returnedAmount") FILTER (
+                WHERE o."status" = 'failed' AND o."returnId" IS NULL), 0)
+                AS "pendingReturnValue"
+         FROM "delivery_orders" o
+         JOIN "sales_invoices" i ON i."id" = o."invoiceId"
+        WHERE o."tenantId" = $1 AND o."agentId" IS NOT NULL
+          AND o."deletedAt" IS NULL${filter}
+        GROUP BY o."agentId"`,
+      params,
+    );
+    const carried = await this.carriedDues(tenantId, agentId);
+    const stats = new Map<string, AgentStats>();
+    for (const row of rows) {
+      stats.set(row.agentId, {
+        out: Number(row.out),
+        unsettled: Number(row.unsettled),
+        held: Number(row.held),
+        pendingReturns: Number(row.pendingReturns),
+        pendingReturnValue: Number(row.pendingReturnValue),
+        carriedDue: carried.get(row.agentId) ?? 0,
+      });
+    }
+    for (const [id, due] of carried) {
+      if (!stats.has(id)) {
+        stats.set(id, {
+          out: 0,
+          unsettled: 0,
+          held: 0,
+          pendingReturns: 0,
+          pendingReturnValue: 0,
+          carriedDue: due,
+        });
+      }
+    }
+    return stats;
+  }
+
+  /** العجز المرحّل على كل جهة: من آخر تسوية سارية لها */
+  private async carriedDues(
+    tenantId: string,
+    agentId?: string,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<Map<string, number>> {
+    const params: unknown[] = [tenantId];
+    let filter = '';
+    if (agentId) {
+      params.push(agentId);
+      filter = ` AND "agentId" = $2`;
+    }
+    const rows = await manager.query<{ agentId: string; due: string }[]>(
+      `SELECT DISTINCT ON ("agentId") "agentId", "carriedDue" AS "due"
+         FROM "delivery_settlements"
+        WHERE "tenantId" = $1 AND "status" = 'posted'
           AND "deletedAt" IS NULL${filter}
-        GROUP BY "agentId"`,
+        ORDER BY "agentId", "settledAt" DESC, "createdAt" DESC`,
       params,
     );
     return new Map(
-      rows.map((row) => [
-        row.agentId,
-        {
-          out: Number(row.out),
-          unsettled: Number(row.unsettled),
-          held: Number(row.held),
-        },
-      ]),
+      rows
+        .filter((row) => Number(row.due) !== 0)
+        .map((row) => [row.agentId, Number(row.due)]),
     );
   }
 
@@ -479,6 +561,11 @@ export class DeliveryService {
         finished: FINISHED_STATUSES,
       }).andWhere('o.settlementId IS NULL');
     }
+    if (query.pendingReturn === 'true') {
+      qb.andWhere('o.status = :failed', {
+        failed: DeliveryOrderStatus.FAILED,
+      }).andWhere('o.returnId IS NULL');
+    }
     const search = query.search?.trim();
     if (search) {
       qb.andWhere(
@@ -546,9 +633,13 @@ export class DeliveryService {
                             AND o."dispatchedAt" + make_interval(mins => z."estimatedMinutes") < now()) AS "late",
          COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'delivered'
                             AND o."settlementId" IS NULL), 0) AS "held",
-         COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'out_for_delivery'), 0) AS "outCod"
+         COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'out_for_delivery'), 0) AS "outCod",
+         COUNT(*) FILTER (WHERE o."status" = 'failed' AND o."returnId" IS NULL) AS "pendingReturns",
+         COALESCE(SUM(i."total" - i."returnedAmount") FILTER (
+           WHERE o."status" = 'failed' AND o."returnId" IS NULL), 0) AS "pendingReturnValue"
        FROM "delivery_orders" o
        LEFT JOIN "delivery_zones" z ON z."id" = o."zoneId"
+       JOIN "sales_invoices" i ON i."id" = o."invoiceId"
       WHERE o."tenantId" = $1 AND o."deletedAt" IS NULL${scope}`,
       params,
     );
@@ -561,6 +652,8 @@ export class DeliveryService {
       lateCount: Number(row?.late ?? 0),
       heldTotal: Number(row?.held ?? 0),
       outCodTotal: Number(row?.outCod ?? 0),
+      pendingReturnCount: Number(row?.pendingReturns ?? 0),
+      pendingReturnValue: Number(row?.pendingReturnValue ?? 0),
     };
   }
 
@@ -798,39 +891,74 @@ export class DeliveryService {
   }
 
   /**
-   * لم يُسلَّم (رفض، عنوان خطأ، لا يرد…): مرتجع كامل يعيد البضاعة للمخزن
-   * ويعكس ما سُجّل على الفاتورة بنفس طريقته. تكلفة الجهة تبقى (المشوار تم)
-   * وتُحسم في التسوية.
+   * لم يُسلَّم (رفض، عنوان خطأ، لا يرد…). البضاعة ما زالت مع الجهة: لا تعود
+   * للمخزن ولا يُعكس شيء على الفاتورة حتى تُستلم فعلاً (receiveReturn) —
+   * فالمخزون لا يُظهر بضاعة ليست على الرف، وذمة الجهة تبقى عليها حتى تعيدها.
+   * تكلفة الجهة تبقى (المشوار تم) وتُحسم في التسوية.
    */
   async fail(
     id: string,
     dto: FailDeliveryOrderDto,
     tenantId: string,
-    userId?: string,
+    _userId?: string,
     at?: Date,
   ): Promise<DeliveryOrder> {
+    const reasonCode = knownFailReason(dto.reasonCode);
+    const reason =
+      dto.reason?.trim() ||
+      (reasonCode ? DELIVERY_FAIL_REASON_LABELS[reasonCode] : null);
+    if (!reason) throw new BadRequestException('سبب عدم التسليم مطلوب');
     await this.dataSource.transaction(async (manager) => {
       const order = await this.lockOrder(manager, id, tenantId);
       assertOrderStatus(order, [DeliveryOrderStatus.OUT], 'تسجيل عدم تسليم');
-      const failedAt = eventTime(at, order.dispatchedAt);
-      const returnId = await this.reverseInvoice(
-        manager,
-        order,
-        `أوردر توصيل ${order.number} لم يُسلَّم: ${dto.reason}`,
-        tenantId,
-        userId,
-        failedAt,
-      );
       await manager.update(
         DeliveryOrder,
         { id, tenantId },
         {
           status: DeliveryOrderStatus.FAILED,
-          failedAt,
-          failReason: dto.reason,
-          returnId,
+          failedAt: eventTime(at, order.dispatchedAt),
+          failReason: reason.slice(0, 300),
+          failReasonCode: reasonCode,
           codAmount: 0,
         },
+      );
+    });
+    return this.findOrder(id, tenantId);
+  }
+
+  /**
+   * استلام بضاعة أوردر لم يُسلَّم في المخزن: مرتجع كامل يعيدها (أو يعيدها ثم
+   * يخرجها تالفة) ويعكس ما سُجّل على الفاتورة بنفس طريقته — فتسقط ذمة الجهة
+   * عن قيمتها. بعدها فقط يدخل الأوردر التسوية.
+   */
+  async receiveReturn(
+    id: string,
+    dto: ReceiveDeliveryReturnDto,
+    tenantId: string,
+    userId?: string,
+  ): Promise<DeliveryOrder> {
+    await this.dataSource.transaction(async (manager) => {
+      const order = await this.lockOrder(manager, id, tenantId);
+      assertOrderStatus(order, [DeliveryOrderStatus.FAILED], 'استلام مرتجع');
+      if (order.returnId) {
+        throw new ConflictException(
+          `بضاعة الأوردر ${order.number} استُلمت من قبل`,
+        );
+      }
+      const receivedAt = new Date();
+      const returnId = await this.reverseInvoice(
+        manager,
+        order,
+        `أوردر توصيل ${order.number} لم يُسلَّم: ${order.failReason ?? ''}`.trim(),
+        tenantId,
+        userId,
+        receivedAt,
+        { reasonCode: 'delivery_failed', condition: dto.condition },
+      );
+      await manager.update(
+        DeliveryOrder,
+        { id, tenantId },
+        { returnId, returnReceivedAt: receivedAt },
       );
     });
     return this.findOrder(id, tenantId);
@@ -847,6 +975,10 @@ export class DeliveryService {
     tenantId: string,
     userId?: string,
     at: Date = new Date(),
+    extra: {
+      reasonCode?: 'delivery_failed' | 'order_cancelled';
+      condition?: ReturnCondition;
+    } = {},
   ): Promise<string> {
     const timezone = await tenantTimezoneOf(manager, tenantId);
     const invoice = await this.invoices.lock(
@@ -859,7 +991,10 @@ export class DeliveryService {
       invoice.id,
       {
         returnDate: dateOnly(at, timezone),
-        reason,
+        reason: reason.slice(0, 500),
+        reasonCode: extra.reasonCode ?? null,
+        condition: extra.condition,
+        issuedAt: at,
         refund:
           invoice.paidAmount > 0
             ? {
@@ -878,68 +1013,60 @@ export class DeliveryService {
   }
 
   /**
-   * إلغاء قبل الخروج. أوردر لوحة التوصيل: تُلغى مسودة فاتورته. أوردر الكاشير
-   * (فاتورته صدرت عند البيع): مرتجع كامل يعيد البضاعة ويعكس المسجَّل.
+   * إلغاء قبل الخروج (بسببه من القائمة الثابتة). أوردر لوحة التوصيل: تُلغى
+   * مسودة فاتورته. أوردر الكاشير (فاتورته صدرت عند البيع): مرتجع كامل يعيد
+   * البضاعة ويعكس المسجَّل. الأوردر وفاتورته في معاملة واحدة.
    */
   async cancel(
     id: string,
     tenantId: string,
     userId?: string,
+    dto: CancelDeliveryOrderDto = {},
   ): Promise<DeliveryOrder> {
-    const order = await this.findOrder(id, tenantId);
-    assertOrderStatus(
-      order,
-      [DeliveryOrderStatus.NEW, DeliveryOrderStatus.ASSIGNED],
-      'إلغاء',
-    );
-
-    if (order.invoice?.status === SalesInvoiceStatus.ISSUED) {
-      await this.dataSource.transaction(async (manager) => {
-        const locked = await this.lockOrder(manager, id, tenantId);
-        assertOrderStatus(
-          locked,
-          [DeliveryOrderStatus.NEW, DeliveryOrderStatus.ASSIGNED],
-          'إلغاء',
-        );
-        const returnId = await this.reverseInvoice(
+    const note = dto.note?.trim() || null;
+    await this.dataSource.transaction(async (manager) => {
+      const order = await this.lockOrder(manager, id, tenantId);
+      assertOrderStatus(
+        order,
+        [DeliveryOrderStatus.NEW, DeliveryOrderStatus.ASSIGNED],
+        'إلغاء',
+      );
+      const invoice = await this.invoices.lock(
+        manager,
+        order.invoiceId,
+        tenantId,
+      );
+      let returnId: string | null = null;
+      if (invoice.status === SalesInvoiceStatus.ISSUED) {
+        const why = dto.reason
+          ? DELIVERY_CANCEL_REASON_LABELS[dto.reason]
+          : note;
+        returnId = await this.reverseInvoice(
           manager,
-          locked,
-          `إلغاء أوردر التوصيل ${locked.number}`,
+          order,
+          `إلغاء أوردر التوصيل ${order.number}${why ? `: ${why}` : ''}`,
           tenantId,
           userId,
+          new Date(),
+          { reasonCode: 'order_cancelled' },
         );
-        await manager.update(
-          DeliveryOrder,
-          { id, tenantId },
-          {
-            status: DeliveryOrderStatus.CANCELLED,
-            cancelledAt: new Date(),
-            returnId,
-            codAmount: 0,
-          },
-        );
-      });
-      return this.findOrder(id, tenantId);
-    }
-
-    // الإلغاء المشروط: من سبق بتغيير الحالة (خروج متزامن) يفوز
-    const result = await this.orders.update(
-      { id, tenantId, status: order.status },
-      { status: DeliveryOrderStatus.CANCELLED, cancelledAt: new Date() },
-    );
-    if (!result.affected) {
-      throw new ConflictException('تغيّرت حالة الأوردر — حدّث الصفحة');
-    }
-    try {
-      await this.invoices.cancel(order.invoiceId, tenantId, { delivery: true });
-    } catch (error) {
-      // الفاتورة لم تُلغَ: نعيد الأوردر لحالته
-      await this.orders.update(
+      } else {
+        await this.invoices.cancelWithin(manager, invoice.id, tenantId, {
+          delivery: true,
+        });
+      }
+      await manager.update(
+        DeliveryOrder,
         { id, tenantId },
-        { status: order.status, cancelledAt: null },
+        {
+          status: DeliveryOrderStatus.CANCELLED,
+          cancelledAt: new Date(),
+          cancelReason: dto.reason ?? null,
+          cancelNote: note,
+          ...(returnId ? { returnId, codAmount: 0 } : {}),
+        },
       );
-      throw error;
-    }
+    });
     return this.findOrder(id, tenantId);
   }
 
@@ -982,9 +1109,11 @@ export class DeliveryService {
   }
 
   /**
-   * تسوية جهة: تُغلق أوردرات انتهت (سُلّمت أو رجعت). المتوقع = ما حصّلته من
-   * أوردرات التحصيل المسلّمة − رسومها، والفرق عن المستلم فعلاً يُسجَّل
-   * (سالب = عجز على الجهة).
+   * تسوية جهة: تُغلق أوردرات انتهت (سُلّمت، أو رجعت واستُلمت بضاعتها).
+   * المتوقع = ما حصّلته من أوردرات التحصيل المسلّمة − رسومها + العجز المرحّل
+   * عليها من تسويتها السابقة، والفرق عن المستلم فعلاً يُسجَّل (سالب = عجز).
+   * العجز إما يُرحَّل عليها للتسوية القادمة (carry) أو يُشطب (write_off).
+   * تسوية بلا أوردرات جائزة لسداد عجز مرحّل وحده.
    */
   async settle(
     dto: CreateDeliverySettlementDto,
@@ -996,10 +1125,25 @@ export class DeliveryService {
     const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
 
     const id = await this.dataSource.transaction(async (manager) => {
-      const orders = await manager.find(DeliveryOrder, {
-        where: { tenantId, id: In(orderIds) },
-        lock: { mode: 'pessimistic_write' },
-      });
+      // قفل الجهة: تسويتان متزامنتان لا تستهلكان العجز المرحّل نفسه مرتين
+      await manager.query(
+        `SELECT 1 FROM "delivery_agents" WHERE "id" = $1 AND "tenantId" = $2 FOR UPDATE`,
+        [agent.id, tenantId],
+      );
+      const previousDue = roundMoney(
+        (await this.carriedDues(tenantId, agent.id, manager)).get(agent.id) ??
+          0,
+        decimals,
+      );
+      if (!orderIds.length && previousDue === 0) {
+        throw new BadRequestException('اختر أوردراً واحداً على الأقل');
+      }
+      const orders = orderIds.length
+        ? await manager.find(DeliveryOrder, {
+            where: { tenantId, id: In(orderIds) },
+            lock: { mode: 'pessimistic_write' },
+          })
+        : [];
       if (orders.length !== orderIds.length) {
         throw new NotFoundException('بعض الأوردرات غير موجودة');
       }
@@ -1018,6 +1162,11 @@ export class DeliveryService {
             `الأوردر ${order.number} حالته "${STATUS_LABEL[order.status]}" — التسوية للمسلَّم أو الراجع فقط`,
           );
         }
+        if (order.status === DeliveryOrderStatus.FAILED && !order.returnId) {
+          throw new BadRequestException(
+            `بضاعة الأوردر ${order.number} ما زالت مع الجهة — استلمها في المخزن أولاً`,
+          );
+        }
       }
 
       const collectedTotal = sumMoney(
@@ -1029,8 +1178,15 @@ export class DeliveryService {
         dto.feesTotal ?? sumMoney(orders.map((o) => o.agentFee)),
         decimals,
       );
-      const expectedAmount = sumMoney([collectedTotal, -feesTotal]);
+      const expectedAmount = sumMoney([
+        collectedTotal,
+        -feesTotal,
+        previousDue,
+      ]);
       const receivedAmount = roundMoney(dto.receivedAmount, decimals);
+      const difference = sumMoney([receivedAmount, -expectedAmount]);
+      const carriedDue =
+        dto.shortageAction === 'carry' && difference < 0 ? -difference : 0;
 
       const number = await nextDocumentNumber(
         manager,
@@ -1047,22 +1203,86 @@ export class DeliveryService {
           ordersCount: orders.length,
           collectedTotal,
           feesTotal,
+          previousDue,
           expectedAmount,
           receivedAmount,
-          difference: sumMoney([receivedAmount, -expectedAmount]),
+          difference,
+          carriedDue,
+          status: DeliverySettlementStatus.POSTED,
           method: dto.method,
           note: dto.note ?? null,
           createdById: userId ?? null,
         }),
       );
-      await manager.update(
-        DeliveryOrder,
-        { tenantId, id: In(orderIds) },
-        { settlementId: settlement.id },
-      );
+      if (orderIds.length) {
+        await manager.update(
+          DeliveryOrder,
+          { tenantId, id: In(orderIds) },
+          { settlementId: settlement.id },
+        );
+      }
       return settlement.id;
     });
 
+    return this.findSettlement(id, tenantId);
+  }
+
+  /**
+   * إلغاء تسوية خاطئة (بسببها): أوردراتها تعود غير مسوّاة، والعجز المرحّل
+   * يعود كما كان قبلها، وقيدها يُعكس بتاريخ الإلغاء. آخر تسوية سارية للجهة
+   * فقط — ما بعدها بُني على مرحّلها.
+   */
+  async cancelSettlement(
+    id: string,
+    dto: CancelDeliverySettlementDto,
+    tenantId: string,
+    userId?: string,
+  ): Promise<DeliverySettlement & { orders: DeliveryOrder[] }> {
+    await this.dataSource.transaction(async (manager) => {
+      const current = await manager.findOne(DeliverySettlement, {
+        where: { id, tenantId },
+      });
+      if (!current) throw new NotFoundException('التسوية غير موجودة');
+      await manager.query(
+        `SELECT 1 FROM "delivery_agents" WHERE "id" = $1 AND "tenantId" = $2 FOR UPDATE`,
+        [current.agentId, tenantId],
+      );
+      const settlement = await manager.findOne(DeliverySettlement, {
+        where: { id, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (settlement?.status !== DeliverySettlementStatus.POSTED) {
+        throw new ConflictException('التسوية ملغاة من قبل');
+      }
+      const [latest] = await manager.query<{ id: string; number: string }[]>(
+        `SELECT "id", "number" FROM "delivery_settlements"
+          WHERE "tenantId" = $1 AND "agentId" = $2 AND "status" = 'posted'
+            AND "deletedAt" IS NULL
+          ORDER BY "settledAt" DESC, "createdAt" DESC LIMIT 1`,
+        [tenantId, settlement.agentId],
+      );
+      if (latest && latest.id !== id) {
+        throw new BadRequestException(
+          `لا تُلغى إلا آخر تسوية للجهة — ألغِ ${latest.number} أولاً`,
+        );
+      }
+      await manager.update(
+        DeliveryOrder,
+        { tenantId, settlementId: id },
+        { settlementId: null },
+      );
+      await manager.update(
+        DeliverySettlement,
+        { id, tenantId },
+        {
+          status: DeliverySettlementStatus.CANCELLED,
+          cancelledAt: new Date(),
+          cancelledById: userId ?? null,
+          cancelReason: dto.reason,
+          cancelNote: dto.note?.trim() || null,
+        },
+      );
+    });
     return this.findSettlement(id, tenantId);
   }
 
@@ -1299,6 +1519,7 @@ export class DeliveryService {
         name: agent.name,
         heldAmount: stats?.held ?? 0,
         unsettledCount: stats?.unsettled ?? 0,
+        pendingReturnCount: stats?.pendingReturns ?? 0,
       },
       company: company?.name ?? '',
       tenant: {
@@ -1386,7 +1607,15 @@ export class DeliveryService {
         case 'fail':
           await this.fail(
             order.id,
-            { reason: op.reason ?? '' },
+            {
+              reasonCode: knownFailReason(op.reasonCode) ?? undefined,
+              // رمز لا يعرفه السيرفر (جوال أحدث) لا يرفض العملية: يُحفظ نصاً
+              reason:
+                op.reason ??
+                (knownFailReason(op.reasonCode)
+                  ? undefined
+                  : `لم يُسلَّم (${op.reasonCode})`),
+            },
             tenantId,
             undefined,
             at,
@@ -1592,6 +1821,23 @@ function geoPoint(
     throw new BadRequestException('موقع المستلم: أدخل خطي العرض والطول معاً');
   }
   return none;
+}
+
+/** إحصاءات الجهة على حقولها المحسوبة */
+function applyAgentStats(agent: DeliveryAgent, stats?: AgentStats): void {
+  agent.heldAmount = stats?.held ?? 0;
+  agent.outCount = stats?.out ?? 0;
+  agent.unsettledCount = stats?.unsettled ?? 0;
+  agent.pendingReturnCount = stats?.pendingReturns ?? 0;
+  agent.pendingReturnValue = stats?.pendingReturnValue ?? 0;
+  agent.carriedDue = stats?.carriedDue ?? 0;
+}
+
+/** سبب عدم تسليم معروف، وغيره يُهمل (عمليات الجوال لا تُرفض بحقل خاطئ) */
+function knownFailReason(code?: string | null): DeliveryFailReason | null {
+  return code && (DELIVERY_FAIL_REASONS as readonly string[]).includes(code)
+    ? (code as DeliveryFailReason)
+    : null;
 }
 
 function eventTime(at: Date | undefined, notBefore?: Date | null): Date {

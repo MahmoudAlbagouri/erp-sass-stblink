@@ -9,7 +9,8 @@ import { truncateAllTables } from './utils/test-database';
 
 /**
  * التوصيل والشحن عبر الـ HTTP: أوردر يخرج مع طيار ويُسلَّم ويُسوّى، أوردر
- * مدفوع مقدماً مع شركة شحن لا يُسلَّم فيرجع، والإلغاء قبل الخروج.
+ * مدفوع مقدماً مع شركة شحن لا يُسلَّم فتبقى بضاعته معها حتى تُستلم، ترحيل عجز
+ * الطيار وإلغاء التسوية (وقيودهما)، والإلغاء قبل الخروج بسببه.
  */
 describe('Delivery API (e2e)', () => {
   let app: INestApplication<App>;
@@ -41,6 +42,11 @@ describe('Delivery API (e2e)', () => {
     deliveryFee: number;
     settlementId: string | null;
     returnId: string | null;
+    returnReceivedAt: string | null;
+    failReason: string | null;
+    failReasonCode: string | null;
+    cancelReason: string | null;
+    cancelNote: string | null;
     invoice: {
       id: string;
       status: string;
@@ -311,16 +317,82 @@ describe('Delivery API (e2e)', () => {
     expect(
       (await post(`/delivery/orders/${order.id}/fail`, {})).status,
     ).toBe(400); // السبب إجباري
+    expect(
+      (
+        await post(`/delivery/orders/${order.id}/fail`, {
+          reasonCode: 'not_a_reason',
+        })
+      ).status,
+    ).toBe(400); // من القائمة فقط
+    expect(
+      (
+        await post(`/delivery/orders/${order.id}/fail`, {
+          reasonCode: 'other',
+        })
+      ).status,
+    ).toBe(400); // "أخرى" تحتاج نصاً
     const failed = data<Order>(
       await post(`/delivery/orders/${order.id}/fail`, {
-        reason: 'العميل رفض الاستلام',
+        reasonCode: 'customer_refused',
       }),
     );
-    expect(failed.status).toBe('failed');
-    expect(failed.returnId).toBeTruthy();
-    expect(failed.invoice.returnedAmount).toBe(failed.invoice.total);
-    expect(failed.invoice.paidAmount).toBe(0);
+    // البضاعة ما زالت مع شركة الشحن: لا مرتجع ولا عودة للمخزن بعد
+    expect(failed).toMatchObject({
+      status: 'failed',
+      returnId: null,
+      failReasonCode: 'customer_refused',
+      failReason: 'العميل رفض الاستلام',
+    });
+    expect(failed.invoice.returnedAmount).toBe(0);
+    expect(await stockOf(productId)).toBe(48);
+
+    const summary = data<{
+      pendingReturnCount: number;
+      pendingReturnValue: number;
+    }>(await get('/delivery/summary'));
+    expect(summary).toMatchObject({
+      pendingReturnCount: 1,
+      pendingReturnValue: failed.invoice.total,
+    });
+    expect(
+      data<{ pendingReturnCount: number }>(
+        await get(`/delivery/agents/${carrier.id}`),
+      ).pendingReturnCount,
+    ).toBe(1);
+    const pending = data<{ total: number }>(
+      await get('/delivery/orders?pendingReturn=true'),
+    );
+    expect(pending.total).toBe(1);
+
+    // لا تسوية قبل استلام البضاعة
+    expect(
+      (
+        await post('/delivery/settlements', {
+          agentId: carrier.id,
+          orderIds: [order.id],
+          receivedAmount: -25,
+          method: 'bank_transfer',
+        })
+      ).status,
+    ).toBe(400);
+
+    // الاستلام في المخزن: مرتجع كامل، والمدفوع مقدماً يُردّ للعميل
+    const received = data<Order>(
+      await post(`/delivery/orders/${order.id}/receive-return`, {}),
+    );
+    expect(received.returnId).toBeTruthy();
+    expect(received.returnReceivedAt).toBeTruthy();
+    expect(received.invoice.returnedAmount).toBe(received.invoice.total);
+    expect(received.invoice.paidAmount).toBe(0);
     expect(await stockOf(productId)).toBe(50);
+    const salesReturn = data<{ reasonCode: string | null }>(
+      await get(`/sales/returns/${received.returnId}`),
+    );
+    expect(salesReturn.reasonCode).toBe('delivery_failed');
+    // لا يُستلم مرتين
+    expect(
+      (await post(`/delivery/orders/${order.id}/receive-return`, {})).status,
+    ).toBe(409);
 
     // شركة الشحن: لا محصّل، ورسوم المشوار علينا (المتوقع سالب)
     const settlement = data<{
@@ -359,10 +431,26 @@ describe('Delivery API (e2e)', () => {
       .set(auth(tenant.adminToken));
     expect(busy.status).toBe(400);
 
+    // "أخرى" تحتاج ملاحظة، والسبب من القائمة
+    expect(
+      (await post(`/delivery/orders/${order.id}/cancel`, { reason: 'other' }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post(`/delivery/orders/${order.id}/cancel`, { reason: 'nope' }))
+        .status,
+    ).toBe(400);
     const cancelled = data<Order>(
-      await post(`/delivery/orders/${order.id}/cancel`),
+      await post(`/delivery/orders/${order.id}/cancel`, {
+        reason: 'customer_cancelled',
+        note: 'اتصل وألغى',
+      }),
     );
-    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'customer_cancelled',
+      cancelNote: 'اتصل وألغى',
+    });
     expect(cancelled.invoice.status).toBe('cancelled');
     expect(await stockOf(productId)).toBe(50);
     expect((await post(`/delivery/orders/${order.id}/dispatch`)).status).toBe(
@@ -380,6 +468,188 @@ describe('Delivery API (e2e)', () => {
           .set(auth(tenant.adminToken))
       ).status,
     ).toBe(200);
+  });
+
+  it('receives a failed order back damaged: stock goes in and out as damage', async () => {
+    const { productId, warehouseId } = await setup();
+    const driver = data<{ id: string }>(
+      await post('/delivery/agents', { type: 'driver', name: 'كريم' }),
+    );
+    const order = data<Order>(
+      await post(
+        '/delivery/orders',
+        orderBody(warehouseId, productId, { agentId: driver.id }),
+      ),
+    );
+    await post(`/delivery/orders/${order.id}/dispatch`);
+    await post(`/delivery/orders/${order.id}/fail`, {
+      reasonCode: 'damaged',
+      reason: 'الكرتونة اتكسرت',
+    });
+    expect(await stockOf(productId)).toBe(48);
+
+    expect(
+      (
+        await post(`/delivery/orders/${order.id}/receive-return`, {
+          condition: 'broken',
+        })
+      ).status,
+    ).toBe(400);
+    const received = data<Order>(
+      await post(`/delivery/orders/${order.id}/receive-return`, {
+        condition: 'damaged',
+      }),
+    );
+    // رجعت تالفة: دخلت بالمرتجع وخرجت تسويةً تالفة، فالرصيد لا يزيد
+    expect(await stockOf(productId)).toBe(48);
+    expect(received.invoice.paidAmount).toBe(0);
+    // الأوردر كله رجع تالفاً: كل سطوره (ومنها رسوم التوصيل) بحالة "تالفة"
+    const salesReturn = data<{ lines: { condition: string }[] }>(
+      await get(`/sales/returns/${received.returnId}`),
+    );
+    expect(salesReturn.lines.length).toBeGreaterThan(0);
+    expect(salesReturn.lines.every((l) => l.condition === 'damaged')).toBe(
+      true,
+    );
+    const [damage] = await dataSource.query<
+      { quantity: string; reason: string }[]
+    >(
+      `SELECT "quantity", "reason" FROM stock_movements
+        WHERE "tenantId" = $1 AND "productId" = $2 AND "type" = 'adjustment'`,
+      [tenant.tenantId, productId],
+    );
+    expect(damage).toMatchObject({ reason: 'damage' });
+    expect(Number(damage.quantity)).toBe(-2);
+  });
+
+  it('carries a driver shortage to the next settlement, cancels only the latest, and posts both', async () => {
+    tenant = await createTenantFixture(dataSource, {
+      features: [...FEATURES, 'accounting_module'],
+    });
+    expect((await post('/accounting/activate', {})).status).toBe(201);
+    const { productId, warehouseId } = await setup();
+    const driver = data<{ id: string }>(
+      await post('/delivery/agents', {
+        type: 'driver',
+        name: 'حسن',
+        defaultFee: 10,
+      }),
+    );
+    const order = data<Order>(
+      await post(
+        '/delivery/orders',
+        orderBody(warehouseId, productId, { agentId: driver.id }),
+      ),
+    );
+    await post(`/delivery/orders/${order.id}/dispatch`);
+    const delivered = data<Order>(
+      await post(`/delivery/orders/${order.id}/deliver`),
+    );
+    const total = delivered.invoice.total;
+
+    // سلّم 20 أقل من المتوقع، والعجز يُرحَّل عليه
+    const first = await post('/delivery/settlements', {
+      agentId: driver.id,
+      orderIds: [order.id],
+      receivedAmount: total - 10 - 20,
+      method: 'cash',
+      shortageAction: 'carry',
+    });
+    expect(first.status).toBe(201);
+    const firstId = data<{ id: string }>(first).id;
+    expect(data(first)).toMatchObject({
+      previousDue: 0,
+      expectedAmount: total - 10,
+      difference: -20,
+      carriedDue: 20,
+      status: 'posted',
+    });
+    expect(
+      data<{ carriedDue: number }>(await get(`/delivery/agents/${driver.id}`))
+        .carriedDue,
+    ).toBe(20);
+
+    // تسوية بلا أوردرات تسدد المرحّل وحده — سُجّلت خطأً بصفر فشُطب العجز
+    const wrongRes = await post('/delivery/settlements', {
+      agentId: driver.id,
+      orderIds: [],
+      receivedAmount: 0,
+      method: 'cash',
+    });
+    expect(wrongRes.status).toBe(201);
+    const wrong = data<{ id: string }>(wrongRes);
+    expect(data(wrongRes)).toMatchObject({
+      previousDue: 20,
+      difference: -20,
+      carriedDue: 0,
+    });
+
+    // لا تُلغى إلا الأخيرة، والسبب إجباري
+    expect(
+      (
+        await post(`/delivery/settlements/${firstId}/cancel`, {
+          reason: 'amount_error',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await post(`/delivery/settlements/${wrong.id}/cancel`, {})).status,
+    ).toBe(400);
+    const cancelled = await post(`/delivery/settlements/${wrong.id}/cancel`, {
+      reason: 'amount_error',
+    });
+    expect(cancelled.status).toBe(200);
+    expect(data(cancelled)).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'amount_error',
+    });
+    expect(
+      (
+        await post(`/delivery/settlements/${wrong.id}/cancel`, {
+          reason: 'amount_error',
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      data<{ carriedDue: number }>(await get(`/delivery/agents/${driver.id}`))
+        .carriedDue,
+    ).toBe(20);
+
+    const paid = await post('/delivery/settlements', {
+      agentId: driver.id,
+      orderIds: [],
+      receivedAmount: 20,
+      method: 'cash',
+    });
+    expect(data(paid)).toMatchObject({
+      previousDue: 20,
+      expectedAmount: 20,
+      difference: 0,
+      carriedDue: 0,
+    });
+
+    // القيود: ذمة الطيار صفر، ولا فروقات (العجز رُحّل ثم سُدّد)
+    const synced = data<{ failed: number }>(await post('/accounting/sync'));
+    expect(synced.failed).toBe(0);
+    const accounts = data<{ id: string; systemKey: string | null }[]>(
+      await get('/accounting/accounts'),
+    );
+    const closing = async (key: string) =>
+      data<{ closing: number }>(
+        await get(
+          `/accounting/reports/ledger?accountId=${accounts.find((a) => a.systemKey === key)!.id}&from=2000-01-01&to=2099-12-31`,
+        ),
+      ).closing;
+    expect(await closing('courier_receivable')).toBe(0);
+    expect(await closing('courier_differences')).toBe(0);
+    const settlementEntries = data<{ data: { description: string }[] }>(
+      await get('/accounting/journals?limit=100&sourceType=delivery_settlement'),
+    ).data;
+    // ثلاث تسويات + إلغاء واحدة
+    expect(settlementEntries).toHaveLength(4);
+    expect(
+      settlementEntries.filter((e) => e.description.startsWith('إلغاء')),
+    ).toHaveLength(1);
   });
 
   it('dispatches once when two requests race', async () => {

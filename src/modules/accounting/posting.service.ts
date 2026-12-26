@@ -24,6 +24,11 @@ import {
   StockMovement,
   StockMovementType,
 } from '../inventory/entities/stock-movement.entity';
+import {
+  StockTransfer,
+  StockTransferLine,
+  StockTransferStatus,
+} from '../inventory/entities/stock-transfer.entity';
 import { Warehouse } from '../inventory/entities/warehouse.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { PayrollItem } from '../payroll/entities/payroll-item.entity';
@@ -154,6 +159,7 @@ export class PostingService {
       this.supplierPayments(),
       this.stockAdjustments(),
       this.stocktakes(),
+      this.stockTransfers(),
       this.deliverySettlements(),
       this.posShifts(),
       this.posCashMovements(),
@@ -534,8 +540,8 @@ export class PostingService {
   /**
    * فاتورة شراء معتمدة: للمخزون (بتكلفته) والضريبة المستردة، على المورد.
    * المنشأة غير المسجّلة في الضريبة تحمّل الضريبة على التكلفة (لا مستردة).
-   * الإلغاء بعد الاعتماد يعكسها، والبضاعة تخرج بمتوسط تكلفتها وقت الإلغاء
-   * (الفرق إلى فروقات المخزون).
+   * الإلغاء بعد الاعتماد يعكسها، والبضاعة تخرج بتكلفة شرائها على السطر (ما
+   * لم ينفد رصيدها فتخرج بالمتوسط) — والفرق إن وُجد إلى فروقات المخزون.
    */
   private purchaseInvoices(): SourceHandler {
     const type = JournalSource.PURCHASE_INVOICE;
@@ -607,7 +613,10 @@ export class PostingService {
     };
   }
 
-  /** مرتجع شراء: يخصم من المورد، والبضاعة تخرج بمتوسط تكلفتها */
+  /**
+   * مرتجع شراء: يخصم من المورد، والبضاعة تخرج بتكلفة شرائها على الفاتورة
+   * (ما لم ينفد رصيدها فتخرج بالمتوسط) — والفرق إن وُجد إلى فروقات المخزون.
+   */
   private purchaseReturns(): SourceHandler {
     const type = JournalSource.PURCHASE_RETURN;
     return {
@@ -932,36 +941,138 @@ export class PostingService {
   }
 
   /**
+   * تحويل مخزني مستلَم: المستلَم يدخل مخزون الفرع المستلِم، والمرسَل يخرج من
+   * مخزون الفرع المرسِل، والعجز بينهما (تلف/فقد في الطريق) إلى فروقات المخزون
+   * على الفرع المرسِل. الكل بتكلفة الإرسال المنسوخة على السطر. تحويل داخل
+   * الفرع نفسه بلا عجز لا أثر له (يُعلَّم بلا قيد).
+   */
+  private stockTransfers(): SourceHandler {
+    const type = JournalSource.STOCK_TRANSFER;
+    return {
+      type,
+      candidates: (ctx) =>
+        this.pick(ctx, StockTransfer, 't', type, 'receive', (qb) =>
+          qb
+            .andWhere('t.status = :received', {
+              received: StockTransferStatus.RECEIVED,
+            })
+            .andWhere('t.receivedAt >= :activatedAt')
+            .orderBy('t.receivedAt', 'ASC'),
+        ),
+      build: async (manager, ctx, { id }) => {
+        const transfer = await manager.findOneOrFail(StockTransfer, {
+          where: { id, tenantId: ctx.tenantId },
+          withDeleted: true,
+        });
+        const lines = await manager.find(StockTransferLine, {
+          where: { transferId: id },
+        });
+        const from = this.branchOf(ctx, transfer.fromWarehouseId);
+        const to = this.branchOf(ctx, transfer.toWarehouseId);
+        let sent = new Decimal(0);
+        let received = new Decimal(0);
+        for (const line of lines) {
+          const cost = new Decimal(line.unitCost ?? 0);
+          sent = sent.plus(cost.mul(line.quantity));
+          received = received.plus(
+            cost.mul(line.receivedQuantity ?? line.quantity),
+          );
+        }
+        const shortage = sent.minus(received);
+        if (shortage.isZero() && (from === to || sent.isZero())) return null;
+
+        const e = new EntryLines(ctx);
+        e.add(SystemAccount.INVENTORY, received, { branchId: to });
+        e.add(SystemAccount.INVENTORY_ADJUSTMENTS, shortage, {
+          branchId: from,
+        });
+        e.add(SystemAccount.INVENTORY, sent.neg(), { branchId: from });
+        return {
+          ...base(ctx, type, id, 'receive', transfer.number),
+          date: dateOnly(transfer.receivedAt ?? new Date(), ctx.timezone),
+          description: shortage.gt(0)
+            ? `تحويل مخزني ${transfer.number} (بعجز)`
+            : `تحويل مخزني ${transfer.number}`,
+          lines: e.lines(SystemAccount.INVENTORY_ADJUSTMENTS),
+        };
+      },
+    };
+  }
+
+  /**
    * تسوية جهة توصيل: المستلم في حساب طريقة الاستلام، وأجرتها مصروف توصيل،
-   * وما حصّلته يُخصم من ذمتها، والفرق (عجز/زيادة) إلى فروقات التسويات.
+   * وما حصّلته (+ عجز مرحّل من تسويتها السابقة) يُخصم من ذمتها. العجز المرحّل
+   * للتسوية القادمة يبقى على ذمتها، وما بقي من فرق (عجز مشطوب/زيادة) إلى
+   * فروقات التسويات. إلغاء التسوية يعكس قيدها بتاريخ الإلغاء.
    */
   private deliverySettlements(): SourceHandler {
     const type = JournalSource.DELIVERY_SETTLEMENT;
     return {
       type,
-      candidates: (ctx) =>
-        this.pick(ctx, DeliverySettlement, 's', type, 'settle', (qb) =>
-          qb
-            .andWhere('s.createdAt >= :activatedAt')
-            .orderBy('s.createdAt', 'ASC'),
-        ),
-      build: async (manager, ctx, { id }) => {
+      candidates: async (ctx) => [
+        ...(await this.pick(
+          ctx,
+          DeliverySettlement,
+          's',
+          type,
+          'settle',
+          (qb) =>
+            qb
+              .andWhere('s.createdAt >= :activatedAt')
+              .orderBy('s.createdAt', 'ASC'),
+        )),
+        // يُعكس ما رُحّل فقط: تسوية قبل تفعيل المحاسبة لا قيد لها لتعكسه
+        ...(await this.pick(
+          ctx,
+          DeliverySettlement,
+          's',
+          type,
+          'cancel',
+          (qb) =>
+            qb
+              .andWhere(`s.status = 'cancelled'`)
+              .andWhere('s.createdAt >= :activatedAt')
+              .orderBy('s.cancelledAt', 'ASC'),
+        )),
+      ],
+      build: async (manager, ctx, { id, event }) => {
         const s = await manager.findOneOrFail(DeliverySettlement, {
           where: { id, tenantId: ctx.tenantId },
           withDeleted: true,
           relations: ['agent'],
         });
+        const cancel = event === 'cancel';
+        const sign = cancel ? -1 : 1;
+        const courier = { type: PartyType.COURIER, id: s.agentId };
         const e = new EntryLines(ctx);
-        e.addId(this.receiptAccount(ctx, s.method), s.receivedAmount);
-        e.add(SystemAccount.DELIVERY_EXPENSE, s.feesTotal);
-        e.add(SystemAccount.COURIER_RECEIVABLE, -s.collectedTotal, {
-          party: { type: PartyType.COURIER, id: s.agentId },
-        });
-        e.add(SystemAccount.COURIER_DIFFERENCES, -s.difference);
+        e.addId(
+          this.receiptAccount(ctx, s.method),
+          new Decimal(s.receivedAmount).mul(sign),
+        );
+        e.add(
+          SystemAccount.DELIVERY_EXPENSE,
+          new Decimal(s.feesTotal).mul(sign),
+        );
+        e.add(
+          SystemAccount.COURIER_RECEIVABLE,
+          new Decimal(s.collectedTotal)
+            .plus(s.previousDue ?? 0)
+            .minus(s.carriedDue ?? 0)
+            .mul(-sign),
+          { party: courier },
+        );
+        e.add(
+          SystemAccount.COURIER_DIFFERENCES,
+          new Decimal(s.difference).plus(s.carriedDue ?? 0).mul(-sign),
+        );
+        const name = s.agent?.name ?? 'جهة توصيل';
         return {
-          ...base(ctx, type, id, 'settle', s.number),
-          date: dateOnly(s.settledAt, ctx.timezone),
-          description: `تسوية ${s.agent?.name ?? 'جهة توصيل'} ${s.number}`,
+          ...base(ctx, type, id, event, s.number),
+          date: dateOnly(
+            cancel ? (s.cancelledAt ?? s.updatedAt) : s.settledAt,
+            ctx.timezone,
+          ),
+          description: `${cancel ? 'إلغاء ' : ''}تسوية ${name} ${s.number}`,
           lines: e.lines(SystemAccount.COURIER_DIFFERENCES),
         };
       },

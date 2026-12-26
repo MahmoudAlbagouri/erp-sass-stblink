@@ -27,6 +27,7 @@ import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   CreateProductDto,
+  GenerateBarcodesDto,
   ProductQueryDto,
   UpdateProductDto,
 } from './dto/product.dto';
@@ -57,6 +58,20 @@ export class ProductsController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.productsImport.import(dto, tenantId);
+  }
+
+  /**
+   * باركود داخلي (EAN-13 يبدأ بـ 040، خارج مدى باركود الميزان) لكل صنف مختار
+   * ليس له باركود لوحدة الأساس — لطباعة الملصقات. الخدمات تُتخطى.
+   */
+  @Post('barcodes/generate')
+  @HttpCode(HttpStatus.OK)
+  @Permissions(PERMS.PRODUCT_UPDATE)
+  generateBarcodes(
+    @Body() dto: GenerateBarcodesDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.productsService.generateBarcodes(dto.productIds, tenantId);
   }
 
   /** إضافة صنف */

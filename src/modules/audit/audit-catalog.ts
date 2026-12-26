@@ -41,6 +41,9 @@ export const AUDIT_ENTITIES: Record<string, AuditEntityDef> = {
   subscriptions: def('subscription', 'اشتراك'),
   plans: def('plan', 'خطة'),
   products: def('product', 'صنف'),
+  product_attributes: def('product_attribute', 'خاصية أصناف'),
+  product_families: def('product_family', 'عائلة أصناف'),
+  price_lists: def('price_list', 'قائمة أسعار'),
   product_categories: def('category', 'تصنيف'),
   units: def('unit', 'وحدة'),
   tax_rates: def('tax', 'ضريبة'),
@@ -68,6 +71,7 @@ export const AUDIT_ENTITIES: Record<string, AuditEntityDef> = {
   stock_transfers: def('transfer', 'تحويل مخزني'),
   stocktakes: def('stocktake', 'جرد'),
   suppliers: def('supplier', 'مورد'),
+  purchase_orders: def('purchase_order', 'أمر شراء'),
   purchase_invoices: def('purchase_invoice', 'فاتورة شراء'),
   purchase_returns: def('purchase_return', 'مرتجع شراء'),
   supplier_payments: def('supplier_payment', 'سداد مورد'),
@@ -75,6 +79,7 @@ export const AUDIT_ENTITIES: Record<string, AuditEntityDef> = {
   sales_invoices: def('sales_invoice', 'فاتورة بيع'),
   sales_returns: def('sales_return', 'مرتجع بيع'),
   sales_quotes: def('sales_quote', 'عرض سعر'),
+  sales_orders: def('sales_order', 'أمر بيع'),
   customer_payments: def('customer_payment', 'سند قبض'),
   accounts: def('account', 'حساب'),
   journal_entries: def('journal_entry', 'قيد'),
@@ -287,6 +292,11 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   decidedByName: 'قرّره',
   decidedAt: 'وقت القرار',
   capacity: 'بصفته',
+  priceListId: 'قائمة الأسعار',
+  adjustmentPercent: 'نسبة التعديل',
+  validFrom: 'سارية من',
+  validTo: 'سارية حتى',
+  familyId: 'عائلة الأصناف',
 };
 
 /** لا تُكتب قيمها أبداً، ولو تغيّرت */

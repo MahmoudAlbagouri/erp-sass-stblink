@@ -50,9 +50,12 @@ const quantity = {
 @Index(['tenantId', 'supplierId'])
 @Index(['tenantId', 'status', 'invoiceDate'])
 export class PurchaseInvoice extends TenantOwnedEntity {
-  /** PI-000001 — رقمنا الداخلي */
-  @Column({ type: 'varchar', length: 20 })
-  number!: string;
+  /**
+   * PI-000001 — رقمنا الداخلي، يُعطى عند الاعتماد فلا تترك المسودات الملغاة
+   * فجوات. null = مسودة (مسودات قديمة أُنشئت قبل هذه القاعدة تحتفظ برقمها).
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  number!: string | null;
 
   @Column({ type: 'uuid' })
   supplierId!: string;
@@ -86,6 +89,14 @@ export class PurchaseInvoice extends TenantOwnedEntity {
    */
   @Column({ type: 'date', nullable: true })
   orderDate?: string | null;
+
+  /**
+   * أمر الشراء المستلَم بهذه الفاتورة. اعتمادها يزيد المستلَم على أسطره،
+   * وإلغاؤها ينقصه.
+   */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  purchaseOrderId?: string | null;
 
   @Column({
     type: 'enum',
@@ -134,6 +145,8 @@ export class PurchaseInvoice extends TenantOwnedEntity {
   lines?: PurchaseInvoiceLine[];
 
   // ─── قيم محسوبة (ليست أعمدة) ───
+  /** رقم أمر الشراء المستلَم عليه (في عرض الفاتورة الواحدة) */
+  purchaseOrderNumber?: string | null;
   /** المتبقي للمورد = الإجمالي − المرتجع − المدفوع */
   remaining?: number;
   paymentStatus?: PaymentStatus;
@@ -265,6 +278,10 @@ export class PurchaseInvoiceLine {
 
   @Column({ type: 'date', nullable: true })
   manufactureDate?: string | null;
+
+  /** سطر أمر الشراء الذي يستلمه هذا السطر */
+  @Column({ type: 'uuid', nullable: true })
+  purchaseOrderLineId?: string | null;
 }
 
 /** فرق مبالغ مخزّنة: التقريب لأقصى دقة مدعومة يزيل ضجيج الفاصلة العائمة فقط */

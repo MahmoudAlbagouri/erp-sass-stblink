@@ -8,6 +8,10 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type {
+  ReturnCondition,
+  SalesReturnReason,
+} from '../../../common/constants/commerce-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
@@ -107,8 +111,17 @@ export class SalesReturn extends TenantOwnedEntity {
   @Column(money)
   refundedAmount!: number;
 
+  /** تفاصيل السبب نصاً */
   @Column({ type: 'varchar', length: 500, nullable: true })
   reason?: string | null;
+
+  /**
+   * سبب المرتجع من قائمة ثابتة (SalesReturnReason: عيب، صنف خطأ، غيّر رأيه،
+   * تلف في التوصيل، منتهي، لم يُسلَّم…). اختياري — منه تُحلَّل أسباب المرتجع
+   * لكل صنف ومورد. انظر docs/operations-research.md.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  reasonCode?: SalesReturnReason | null;
 
   @Column({ type: 'uuid', nullable: true })
   createdById?: string | null;
@@ -170,6 +183,13 @@ export class SalesReturnLine {
   /** بوحدة الأساس (ما يعود للمخزون) */
   @Column(quantity)
   baseQuantity!: number;
+
+  /**
+   * حالة البضاعة: sellable تعود للبيع، damaged تدخل ثم تُشطب بتسوية «تالف»
+   * (خسارة في فروقات المخزون) فلا يُباع التالف مرة أخرى
+   */
+  @Column({ type: 'varchar', length: 20, default: 'sellable' })
+  condition!: ReturnCondition;
 
   @Column(money)
   subtotal!: number;

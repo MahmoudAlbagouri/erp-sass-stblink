@@ -191,6 +191,18 @@ export class SalesInvoice extends TenantOwnedEntity {
   @Column({ default: false })
   isDelivery!: boolean;
 
+  /**
+   * أمر البيع الذي تُسلَّم كمياته بهذه الفاتورة. إصدارها يزيد المفوتر على
+   * أسطره ويفك حجزها بنفس الكمية.
+   */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  salesOrderId?: string | null;
+
+  /** قائمة الأسعار التي سُعّرت بها (فواتير المكتب) — سجل لتحليل السعر الفعلي مقابل القائمة */
+  @Column({ type: 'uuid', nullable: true })
+  priceListId?: string | null;
+
   // ─── سياق طلب المطعم (من الكاشير): لدوران الطاولات وإيراد الضيف ───
   /** dine_in | takeaway | delivery (null = بيع عادي) */
   @Column({ type: 'varchar', length: 20, nullable: true })
@@ -217,6 +229,8 @@ export class SalesInvoice extends TenantOwnedEntity {
   lines?: SalesInvoiceLine[];
 
   // ─── قيم محسوبة (ليست أعمدة) ───
+  /** رقم أمر البيع المسلَّم عليه (في عرض الفاتورة الواحدة) */
+  salesOrderNumber?: string | null;
   /** المتبقي على العميل = الإجمالي − المرتجع − المدفوع */
   remaining?: number;
   /** مدفوع زائد عن صافي الفاتورة (بعد مرتجع) — يُردّ للعميل أو يبقى له */
@@ -385,6 +399,10 @@ export class SalesInvoiceLine {
   /** ما أُرجع من هذا السطر (بوحدة البيع) */
   @Column({ ...quantity, default: 0 })
   returnedQuantity!: number;
+
+  /** سطر أمر البيع الذي يسلّمه هذا السطر */
+  @Column({ type: 'uuid', nullable: true })
+  salesOrderLineId?: string | null;
 }
 
 /** فرق مبالغ مخزّنة: التقريب لأقصى دقة مدعومة يزيل ضجيج الفاصلة العائمة فقط */

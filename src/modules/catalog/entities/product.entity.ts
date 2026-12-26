@@ -11,6 +11,7 @@ import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity'
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { ProductBarcode } from './product-barcode.entity';
 import { ProductCategory } from './product-category.entity';
+import { ProductFamily, ProductVariantValue } from './product-family.entity';
 import { ProductUnit } from './product-unit.entity';
 import { TaxRate } from './tax-rate.entity';
 import { Unit } from './unit.entity';
@@ -39,6 +40,11 @@ export enum ProductProcurement {
 @Index(['tenantId', 'categoryId'])
 // مزامنة نقاط البيع تسحب "ما تغيّر منذ وقت معيّن" لكل شركة
 @Index(['tenantId', 'updatedAt'])
+// متغير واحد لكل تركيبة قيم داخل العائلة
+@Index(['familyId', 'variantKey'], {
+  unique: true,
+  where: '"deletedAt" IS NULL AND "familyId" IS NOT NULL',
+})
 export class Product extends TenantOwnedEntity {
   @Column()
   name!: string;
@@ -144,6 +150,24 @@ export class Product extends TenantOwnedEntity {
 
   @Column({ default: true })
   isActive!: boolean;
+
+  /** عائلة المتغيرات التي ينتمي لها (قميص ← هذا المقاس وهذا اللون). null = صنف مستقل */
+  @Column({ type: 'uuid', nullable: true })
+  familyId?: string | null;
+
+  @ManyToOne(() => ProductFamily, (family) => family.variants, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'familyId' })
+  family?: ProductFamily | null;
+
+  /** معرّفات قيم المتغير مرتبة ومفصولة بفاصلة — تمنع تكرار التركيبة */
+  @Column({ type: 'varchar', length: 400, nullable: true })
+  variantKey?: string | null;
+
+  @OneToMany(() => ProductVariantValue, (value) => value.product)
+  variantValues?: ProductVariantValue[];
 
   @OneToMany(() => ProductBarcode, (barcode) => barcode.product)
   barcodes?: ProductBarcode[];

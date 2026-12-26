@@ -3,6 +3,7 @@ import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -174,6 +175,11 @@ export class ProductQueryDto extends PaginationQueryDto {
   @IsUUID()
   categoryId?: string;
 
+  /** متغيرات عائلة واحدة */
+  @IsOptional()
+  @IsUUID()
+  familyId?: string;
+
   @IsOptional()
   @IsEnum(ProductType)
   type?: ProductType;
@@ -181,4 +187,13 @@ export class ProductQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   isActive?: string;
+}
+
+export class GenerateBarcodesDto {
+  /** الأصناف المطلوب لها باركود داخلي (ما له باركود لوحدة الأساس يُتخطى) */
+  @IsArray()
+  @ArrayMinSize(1, { message: 'اختر صنفاً واحداً على الأقل' })
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  productIds!: string[];
 }

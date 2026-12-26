@@ -232,6 +232,32 @@ const SUPPLIER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
       expect(orders.status).toBe(200);
       expect(JSON.stringify(orders.body)).toContain('حي النخيل، شارع 5');
 
+      // المرتجع: سببه من القائمة، والسطر التالف يُشطب (تسوية تالفة)
+      const returnOp = dump.operations.find((op) => op.type === 'return');
+      if (
+        returnOp &&
+        (returnOp.payload as { reasonCode?: string }).reasonCode
+      ) {
+        const [ret] = await dataSource.query<
+          { id: string; reasonCode: string | null }[]
+        >(
+          `SELECT id, "reasonCode" FROM sales_returns WHERE "tenantId" = $1`,
+          [tenant.tenantId],
+        );
+        expect(ret.reasonCode).toBe('defective');
+        const lines = await dataSource.query<{ condition: string }[]>(
+          `SELECT "condition" FROM sales_return_lines WHERE "returnId" = $1`,
+          [ret.id],
+        );
+        expect(lines.map((l) => l.condition)).toEqual(['damaged']);
+        const [damage] = await dataSource.query<{ reason: string }[]>(
+          `SELECT "reason" FROM stock_movements
+            WHERE "tenantId" = $1 AND "type" = 'adjustment'`,
+          [tenant.tenantId],
+        );
+        expect(damage?.reason).toBe('damage');
+      }
+
       // القبض من العميل والسداد للمورد على الدرج: برقم الجهاز وعلى الوردية
       if (dump.payments) {
         const [receipt] = await dataSource.query<

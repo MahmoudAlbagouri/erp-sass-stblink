@@ -21,6 +21,11 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import {
+  REASON_MESSAGE,
+  TRANSFER_SHORTAGE_REASONS,
+  type TransferShortageReason,
+} from '../../../common/constants/commerce-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import {
   StockAdjustmentReason,
@@ -237,6 +242,15 @@ export class ReceiveLineDto {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
   receivedQuantity!: number;
+
+  /**
+   * سبب العجز إن استُلم أقل من المرسل: damaged_in_transit (تلف في النقل)،
+   * lost (فُقد)، sent_short (أُرسل ناقصاً)، theft (سرقة)، other. اختياري
+   * للتوافق، والشاشة تطلبه مع كل عجز. يُهمل إن لم يكن هناك عجز.
+   */
+  @IsOptional()
+  @IsIn(TRANSFER_SHORTAGE_REASONS, { message: REASON_MESSAGE })
+  shortageReason?: TransferShortageReason;
 }
 
 export class ReceiveTransferDto {
@@ -269,6 +283,14 @@ export class StocktakeLineDto {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0, { message: 'الكمية المعدودة لا تقل عن صفر' })
   countedQuantity!: number;
+
+  /**
+   * سبب الفرق عن رصيد النظام (تالف، منتهي، فاقد، زيادة وُجدت…). اختياري؛
+   * غيابه يُبقي السبب المسجّل من قبل، و`null` يزيله. يُنسخ على حركة الجرد.
+   */
+  @IsOptional()
+  @IsEnum(StockAdjustmentReason, { message: 'سبب الفرق غير معروف' })
+  reason?: StockAdjustmentReason | null;
 }
 
 export class CreateStocktakeDto {

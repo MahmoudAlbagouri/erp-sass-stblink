@@ -20,6 +20,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -27,8 +28,22 @@ import {
   PAYMENT_CANCEL_REASONS,
   type PaymentCancelReason,
 } from '../../../common/constants/payment-cancel-reasons';
+import {
+  QUOTE_LOST_REASONS,
+  REASON_MESSAGE,
+  RETURN_CONDITIONS,
+  SALES_ORDER_CANCEL_REASONS,
+  SALES_ORDER_CLOSE_REASONS,
+  SALES_RETURN_REASONS,
+  type QuoteLostReason,
+  type ReturnCondition,
+  type SalesOrderCancelReason,
+  type SalesOrderCloseReason,
+  type SalesReturnReason,
+} from '../../../common/constants/commerce-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import { PaymentAllocationDto } from '../../../common/dto/payment-settlement.dto';
+import { ResolvePricesDto } from '../../catalog/dto/price-list.dto';
 import {
   CustomerPaymentStatus,
   PAYMENT_METHOD_MESSAGE,
@@ -199,6 +214,15 @@ export class CreateCustomerDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   openingBalance?: number;
 
+  /**
+   * قائمة أسعاره (جملة، موزع): تملأ أسعار مستندات المكتب له. null = سعر
+   * الصنف. لا تؤثر على الكاشير
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  priceListId?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(500)
@@ -260,6 +284,14 @@ export class SalesLineDto {
   @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   discount?: number;
+
+  /**
+   * سطر أمر البيع الذي يسلّمه هذا السطر. يملؤه «فاتورة من أمر بيع»، ويعيده
+   * الويب كما هو عند تعديل المسودة (بلا هذا الحقل يصير السطر خارج الأمر).
+   */
+  @IsOptional()
+  @IsUUID()
+  salesOrderLineId?: string;
 }
 
 export class CreateSalesInvoiceDto {
@@ -290,6 +322,15 @@ export class CreateSalesInvoiceDto {
   @IsOptional()
   @IsBoolean()
   pricesIncludeTax?: boolean;
+
+  /**
+   * قائمة الأسعار التي مُلئت منها الأسعار (تاريخ للتحليل؛ الأسعار نفسها في
+   * الأسطر). null = سعر الصنف
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  priceListId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -375,6 +416,278 @@ export class SalesQuoteQueryDto extends PaginationQueryDto {
   status?: SalesQuoteFilter;
 }
 
+/** سطر عرض أو أمر بيع: الصنف والكمية والسعر */
+export class SalesDocumentLineDto {
+  @IsUUID()
+  productId!: string;
+
+  /** وحدة البيع. إذا تُركت = وحدة الأساس */
+  @IsOptional()
+  @IsUUID()
+  unitId?: string;
+
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
+  quantity!: number;
+
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0, { message: 'السعر لا يقل عن صفر' })
+  unitPrice!: number;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  discount?: number;
+}
+
+/** عرض سعر من لوحة التحكم (رقمه QT-000001) */
+export class CreateSalesQuoteDto {
+  /** عميل مسجّل: اسمه وجواله ورقمه الضريبي منه. أو اكتب بيانات عميل عابر */
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  customerName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  customerPhone?: string;
+
+  @IsOptional()
+  @Matches(TAX_NUMBER, { message: TAX_NUMBER_MESSAGE })
+  customerTaxNumber?: string;
+
+  /** المخزن (الفرع) الذي يصدر منه العرض */
+  @IsUUID(undefined, { message: 'المخزن مطلوب' })
+  warehouseId!: string;
+
+  /** آخر يوم صلاحية. إذا تُرك = اليوم + مدة الصلاحية في إعدادات الكاشير */
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  validUntil?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  pricesIncludeTax?: boolean;
+
+  /**
+   * قائمة الأسعار التي مُلئت منها الأسعار (تاريخ للتحليل؛ الأسعار نفسها في
+   * الأسطر). null = سعر الصنف
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  priceListId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
+  @ArrayMaxSize(MAX_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => SalesDocumentLineDto)
+  lines!: SalesDocumentLineDto[];
+}
+
+/** تحويل عرض قائم لمسودة فاتورة أو مسودة أمر بيع بأسعاره */
+export class ConvertSalesQuoteDto {
+  @IsIn(['invoice', 'order'], { message: 'اختر فاتورة أو أمر بيع' })
+  target!: 'invoice' | 'order';
+
+  /** تاريخ الفاتورة أو الأمر. إذا تُرك = اليوم بتوقيت الشركة */
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  date?: string;
+
+  /** للعرض المكتوب لعميل عابر: العميل المسجّل الذي يُنسب له (يلزم لأمر البيع) */
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+}
+
+export class CancelSalesQuoteDto {
+  /**
+   * لماذا خسرنا العرض: price (السعر مرتفع)، competitor (اشترى من منافس)،
+   * no_response (لم يرد)، out_of_stock، delivery_time (مدة التوريد)، duplicate
+   * (عرض مكرر)، other. اختياري للتوافق، ولوحة التحكم تطلبه.
+   */
+  @IsOptional()
+  @IsIn(QUOTE_LOST_REASONS, { message: REASON_MESSAGE })
+  reason?: QuoteLostReason;
+
+  /** تفاصيل نصية (اسم المنافس، السعر الذي طلبه العميل…) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+// ══════════════════════════ أوامر البيع ══════════════════════════
+
+export const SALES_ORDER_FILTERS = [
+  'draft',
+  'confirmed',
+  'overdue',
+  'completed',
+  'cancelled',
+] as const;
+export type SalesOrderFilter = (typeof SALES_ORDER_FILTERS)[number];
+
+export class CreateSalesOrderDto {
+  /** أمر البيع لعميل مسجّل دائماً */
+  @IsUUID(undefined, { message: 'العميل مطلوب' })
+  customerId!: string;
+
+  /** المخزن الذي تُحجز منه البضاعة */
+  @IsUUID(undefined, { message: 'المخزن مطلوب' })
+  warehouseId!: string;
+
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  orderDate!: string;
+
+  /** موعد التسليم الموعود (لا يسبق تاريخ الأمر) */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  expectedDate?: string | null;
+
+  /** رقم أمر الشراء عند العميل */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  customerReference?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  pricesIncludeTax?: boolean;
+
+  /**
+   * قائمة الأسعار التي مُلئت منها الأسعار (تاريخ للتحليل؛ الأسعار نفسها في
+   * الأسطر). null = سعر الصنف
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  priceListId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
+  @ArrayMaxSize(MAX_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => SalesDocumentLineDto)
+  lines!: SalesDocumentLineDto[];
+}
+
+export class UpdateSalesOrderDto extends PartialType(CreateSalesOrderDto) {}
+
+/** حساب أسعار أسطر مستند بيع: القائمة المرسلة، وإلا قائمة العميل */
+export class ResolveSalesPricesDto extends ResolvePricesDto {
+  /** العميل: قائمته تُستخدم إن لم تُرسل priceListId (لا undefined ولا null) */
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+}
+
+export class SalesOrderQueryDto extends PaginationQueryDto {
+  /** بحث برقم الأمر أو اسم العميل أو رقم أمر العميل */
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  /** confirmed = مفتوح، overdue = مفتوح تجاوز موعد تسليمه */
+  @IsOptional()
+  @IsIn(SALES_ORDER_FILTERS)
+  status?: SalesOrderFilter;
+
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+}
+
+export class ConfirmSalesOrderDto {
+  /**
+   * تأكيد رغم نقص المتاح (طلب مسبق): يُحجز المطلوب كله والمتاح يصير سالباً
+   * حتى تصل البضاعة. بدونه يُرفض التأكيد بقائمة النقص.
+   */
+  @IsOptional()
+  @IsBoolean()
+  allowShortage?: boolean;
+}
+
+export class CancelSalesOrderDto {
+  /**
+   * customer_cancelled، out_of_stock، price، credit_hold، delivery_time،
+   * duplicate، entry_error، other (يحتاج ملاحظة)
+   */
+  @IsIn(SALES_ORDER_CANCEL_REASONS, { message: REASON_MESSAGE })
+  reason!: SalesOrderCancelReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export class CloseSalesOrderDto {
+  /**
+   * لماذا لن يُسلَّم الباقي: out_of_stock (مبيعات ضائعة)، customer_declined،
+   * price_changed، discontinued، other (يحتاج ملاحظة)
+   */
+  @IsIn(SALES_ORDER_CLOSE_REASONS, { message: REASON_MESSAGE })
+  reason!: SalesOrderCloseReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export class InvoiceOrderLineDto {
+  @IsUUID()
+  orderLineId!: string;
+
+  /** الكمية المسلّمة بوحدة سطر الأمر */
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
+  quantity!: number;
+}
+
+export class InvoiceSalesOrderDto {
+  /** تاريخ الفاتورة. إذا تُرك = اليوم بتوقيت الشركة */
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  invoiceDate?: string;
+
+  /** ما يُسلَّم الآن من كل سطر. إذا تُرك = كل المتبقي */
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => InvoiceOrderLineDto)
+  lines?: InvoiceOrderLineDto[];
+}
+
 // ══════════════════════════ المرتجعات ══════════════════════════
 
 export class SalesReturnLineDto {
@@ -385,6 +698,14 @@ export class SalesReturnLineDto {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
   quantity!: number;
+
+  /**
+   * حالة البضاعة: sellable (تعود للبيع، الافتراضي) أو damaged (تدخل ثم تُشطب
+   * بتسوية «تالف» فلا تُباع مرة أخرى)
+   */
+  @IsOptional()
+  @IsIn(RETURN_CONDITIONS, { message: 'حالة البضاعة: سليمة أو تالفة' })
+  condition?: ReturnCondition;
 }
 
 export class CreateSalesReturnDto {
@@ -394,6 +715,16 @@ export class CreateSalesReturnDto {
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   returnDate!: string;
 
+  /**
+   * سبب المرتجع من قائمة ثابتة: defective (عيب)، wrong_item (صنف خطأ)،
+   * changed_mind (غيّر رأيه)، damaged_in_delivery، expired، price_issue،
+   * delivery_failed، order_cancelled، other. اختياري للتوافق، والشاشة تطلبه.
+   */
+  @IsOptional()
+  @IsIn(SALES_RETURN_REASONS, { message: REASON_MESSAGE })
+  reasonCode?: SalesReturnReason;
+
+  /** تفاصيل السبب نصاً */
   @IsOptional()
   @IsString()
   @MaxLength(500)

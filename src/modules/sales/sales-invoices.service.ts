@@ -20,6 +20,7 @@ import {
 import { computeLine, sumMoney } from '../../common/utils/document-totals.util';
 import { searchCondition } from '../../common/utils/arabic-search.util';
 import {
+  documentMoment,
   startOfDayInZone,
   tenantCalendarOf,
   tenantTimezoneOf,
@@ -36,9 +37,11 @@ import {
 } from '../branches/branch-scope';
 import { Product, ProductType } from '../catalog/entities/product.entity';
 import { TaxCategory } from '../catalog/entities/tax-rate.entity';
+import { PriceListsService } from '../catalog/price-lists.service';
 import { ProductsService } from '../catalog/products.service';
 import { StockMovementType } from '../inventory/entities/stock-movement.entity';
 import { StockEntry, StockService } from '../inventory/stock.service';
+import { assertReservationsRespected } from '../inventory/stock-reservations';
 import { RecipeConsumptionService } from '../manufacturing/recipe-consumption.service';
 import { WarehousesService } from '../inventory/warehouses.service';
 import { CustomersService } from './customers.service';
@@ -62,8 +65,15 @@ import {
 import { SalesSettings } from './entities/sales-settings.entity';
 import { SalesSettingsService } from './sales-settings.service';
 import {
+  applyOrderDelivery,
+  assertSalesOrderLinks,
+  reopenQuoteOf,
+  stampQuoteInvoiceNumber,
+} from './sales-order-fulfillment';
+import {
   CUSTOMER_SETTLEMENT,
   invoiceSettlements,
+  lockParty,
   reallocateParty,
 } from '../../common/utils/settlement-allocation.util';
 import { dateOnly, recordPayment } from './utils/payment-recorder';
@@ -100,9 +110,12 @@ export type ComputedLine = Pick<
   | 'total'
   | 'baseQuantity'
 > &
-  // تملؤها شاشة الكاشير وحدها
+  // تملؤها شاشة الكاشير وحدها، والربط بأمر البيع فاتورةُ الأمر وحدها
   Partial<
-    Pick<SalesInvoiceLine, 'promotionId' | 'promotionSaving' | 'modifiers'>
+    Pick<
+      SalesInvoiceLine,
+      'promotionId' | 'promotionSaving' | 'modifiers' | 'salesOrderLineId'
+    >
   >;
 
 /** فاتورة أصدرها جهاز كاشير، كما يرفعها */
@@ -186,6 +199,11 @@ interface FinalizeOptions {
    * منها رصيد العميل على الحساب
    */
   delivery?: boolean;
+  /**
+   * لحظة خروج البضاعة في دفتر الحركات إن اختلفت عن لحظة الإصدار (فاتورة
+   * مكتب مؤرَّخة للخلف: بداية يومها). الافتراضي لحظة الإصدار.
+   */
+  movementAt?: Date;
 }
 
 /** سطر فاتورة كاشير مقابل بيانات صنفه في السيرفر (للإبلاغ، لا للرفض) */
@@ -261,6 +279,7 @@ export class SalesInvoicesService {
     private readonly settings: SalesSettingsService,
     private readonly dataSource: DataSource,
     private readonly recipes: RecipeConsumptionService,
+    private readonly priceLists: PriceListsService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -342,6 +361,13 @@ export class SalesInvoicesService {
     assertWarehouseVisible(invoice.warehouseId, 'فاتورة البيع غير موجودة');
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    if (invoice.salesOrderId) {
+      const [order] = await this.dataSource.query<{ number: string | null }[]>(
+        `SELECT "number" FROM sales_orders WHERE "id" = $1 AND "tenantId" = $2`,
+        [invoice.salesOrderId, tenantId],
+      );
+      invoice.salesOrderNumber = order?.number ?? null;
+    }
     invoice.settlements = await invoiceSettlements(
       this.dataSource.manager,
       CUSTOMER_SETTLEMENT,
@@ -520,11 +546,15 @@ export class SalesInvoicesService {
 
   // ══════════════════════════ المسودة ══════════════════════════
 
+  /**
+   * `options.salesOrderId`: مسودة تسليم على أمر بيع (ينشئها الأمر نفسه):
+   * أسطرها المربوطة تُحسب على الأمر عند الإصدار.
+   */
   async create(
     dto: CreateSalesInvoiceDto,
     tenantId: string,
     userId?: string,
-    options: DeliveryAccess = {},
+    options: DeliveryAccess & { salesOrderId?: string } = {},
   ): Promise<SalesInvoice> {
     // نفس الـ uuid أُرسل من قبل (إعادة محاولة بعد انقطاع): نعيد الفاتورة نفسها
     if (dto.uuid) {
@@ -538,6 +568,9 @@ export class SalesInvoicesService {
       ? await this.customers.findActive(dto.customerId, tenantId)
       : null;
     await this.warehouses.findActiveByIds([dto.warehouseId], tenantId);
+    await this.priceLists.assertBelongs(tenantId, dto.priceListId, {
+      includeDeleted: true,
+    });
 
     // الافتراضي أساس تسعير الشركة (شامل الضريبة أو قبلها)
     const seller = await this.settings.get(tenantId);
@@ -547,6 +580,12 @@ export class SalesInvoicesService {
       pricesIncludeTax,
       tenantId,
       seller.vatRegistered,
+    );
+    await assertSalesOrderLinks(
+      this.dataSource.manager,
+      tenantId,
+      options.salesOrderId,
+      lines,
     );
 
     const id = await this.dataSource.transaction(async (manager) => {
@@ -563,6 +602,8 @@ export class SalesInvoicesService {
           note: dto.note ?? null,
           createdById: userId ?? null,
           isDelivery: options.delivery ?? false,
+          salesOrderId: options.salesOrderId ?? null,
+          priceListId: dto.priceListId ?? null,
           ...totalsOf(lines),
         }),
       );
@@ -591,6 +632,18 @@ export class SalesInvoicesService {
     if (dto.warehouseId) {
       await this.warehouses.findActiveByIds([warehouseId], tenantId);
     }
+    await this.priceLists.assertBelongs(tenantId, dto.priceListId, {
+      includeDeleted: true,
+    });
+    // فاتورة أمر بيع: عميله ومخزنه (منه حُجزت البضاعة) لا يتغيران
+    if (
+      current.salesOrderId &&
+      (customerId !== current.customerId || warehouseId !== current.warehouseId)
+    ) {
+      throw new BadRequestException(
+        'فاتورة على أمر بيع: العميل والمخزن هما عميل الأمر ومخزنه ولا يتغيران',
+      );
+    }
 
     // الأسطر تُعاد حسابها دائماً: تغيير "شامل الضريبة" وحده يغيّر كل المبالغ
     const pricesIncludeTax = dto.pricesIncludeTax ?? current.pricesIncludeTax;
@@ -602,12 +655,19 @@ export class SalesInvoicesService {
         quantity: line.quantity,
         unitPrice: line.unitPrice,
         discount: line.discount,
+        salesOrderLineId: line.salesOrderLineId ?? undefined,
       }));
     const lines = await this.computeLines(
       lineInputs,
       pricesIncludeTax,
       tenantId,
       (await this.settings.get(tenantId)).vatRegistered,
+    );
+    await assertSalesOrderLinks(
+      this.dataSource.manager,
+      tenantId,
+      current.salesOrderId,
+      lines,
     );
 
     await this.dataSource.transaction(async (manager) => {
@@ -625,6 +685,9 @@ export class SalesInvoicesService {
           invoiceDate: dto.invoiceDate ?? current.invoiceDate,
           ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate } : {}),
           ...(dto.note !== undefined ? { note: dto.note } : {}),
+          ...(dto.priceListId !== undefined
+            ? { priceListId: dto.priceListId }
+            : {}),
           ...totalsOf(lines),
         },
       );
@@ -640,24 +703,38 @@ export class SalesInvoicesService {
     tenantId: string,
     options: DeliveryAccess = {},
   ): Promise<SalesInvoice> {
-    await this.dataSource.transaction(async (manager) => {
-      const invoice = await this.lock(manager, id, tenantId);
-      if (!options.delivery) assertNotDelivery(invoice);
-      if (invoice.status === SalesInvoiceStatus.ISSUED) {
-        throw new BadRequestException(
-          'الفاتورة الصادرة لا تُلغى — سجّل مرتجع بيع (إشعار دائن) لتصحيحها',
-        );
-      }
-      assertStatus(invoice, SalesInvoiceStatus.DRAFT, 'إلغاء');
-
-      await manager.update(
-        SalesInvoice,
-        { id, tenantId },
-        { status: SalesInvoiceStatus.CANCELLED },
-      );
-    });
-
+    await this.dataSource.transaction((manager) =>
+      this.cancelWithin(manager, id, tenantId, options),
+    );
     return this.findOne(id, tenantId);
+  }
+
+  /**
+   * إلغاء المسودة داخل معاملة المستدعي: أوردر توصيل يُلغى مع فاتورته فيقعان
+   * معاً أو لا يقع أيهما.
+   */
+  async cancelWithin(
+    manager: EntityManager,
+    id: string,
+    tenantId: string,
+    options: DeliveryAccess = {},
+  ): Promise<void> {
+    const invoice = await this.lock(manager, id, tenantId);
+    if (!options.delivery) assertNotDelivery(invoice);
+    if (invoice.status === SalesInvoiceStatus.ISSUED) {
+      throw new BadRequestException(
+        'الفاتورة الصادرة لا تُلغى — سجّل مرتجع بيع (إشعار دائن) لتصحيحها',
+      );
+    }
+    assertStatus(invoice, SalesInvoiceStatus.DRAFT, 'إلغاء');
+
+    await manager.update(
+      SalesInvoice,
+      { id, tenantId },
+      { status: SalesInvoiceStatus.CANCELLED },
+    );
+    // عرض سعر تحوّل لهذه المسودة يعود قائماً
+    await reopenQuoteOf(manager, tenantId, { invoiceId: id });
   }
 
   // ══════════════════════════ الإصدار ══════════════════════════
@@ -715,17 +792,8 @@ export class SalesInvoicesService {
         'البيع الآجل يحتاج عميلاً — اختر العميل أو اقبض كامل المبلغ',
       );
     }
-    if (customer) {
-      if (!customer.isActive) {
-        throw new BadRequestException(`العميل "${customer.name}" موقوف`);
-      }
-      const limit = customer.creditLimit;
-      const balanceAfter = sumMoney([customer.balance ?? 0, credit]);
-      if (limit !== null && limit !== undefined && balanceAfter > limit) {
-        throw new BadRequestException(
-          `تجاوز الحد الائتماني للعميل "${customer.name}": الحد ${limit} وسيصبح عليه ${balanceAfter}`,
-        );
-      }
+    if (customer && !customer.isActive) {
+      throw new BadRequestException(`العميل "${customer.name}" موقوف`);
     }
 
     const seller = await this.settings.get(tenantId);
@@ -736,6 +804,24 @@ export class SalesInvoicesService {
       );
     }
 
+    // حد الائتمان تحت قفل العميل (العميل قبل الفاتورة: نفس ترتيب أقفال القبض
+    // والمرتجع)، فإصداران متزامنان لنفس العميل لا يعبران الحد معاً
+    if (customer) {
+      await lockParty(manager, CUSTOMER_SETTLEMENT, tenantId, customer.id);
+      const limit = customer.creditLimit;
+      if (limit !== null && limit !== undefined && credit > 0) {
+        const balanceAfter = sumMoney([
+          await this.customers.balanceWithin(manager, customer.id, tenantId),
+          credit,
+        ]);
+        if (balanceAfter > limit) {
+          throw new BadRequestException(
+            `تجاوز الحد الائتماني للعميل "${customer.name}": الحد ${limit} وسيصبح عليه ${balanceAfter}`,
+          );
+        }
+      }
+    }
+
     const invoice = await this.lock(manager, id, tenantId);
     assertStatus(invoice, SalesInvoiceStatus.DRAFT, 'إصدار');
 
@@ -743,12 +829,47 @@ export class SalesInvoicesService {
       where: { invoiceId: id },
       order: { sortOrder: 'ASC' },
     });
+    // تسليم على أمر بيع: المفوتر يزيد على أسطره (قفل الأمر قبل الأصناف،
+    // كترتيب تأكيد الأمر)
+    await applyOrderDelivery(manager, tenantId, invoice.salesOrderId, lines);
+    const issuedAt = options.issuedAt ?? new Date();
+    // فاتورة مكتب مؤرَّخة للخلف: تخرج بضاعتها في يومها كقيدها. أوردر التوصيل
+    // يخرج فعلاً لحظة خروجه مع الطيار، فيبقى بلحظة الإصدار
+    const movementAt =
+      options.delivery || invoice.isDelivery
+        ? issuedAt
+        : documentMoment(
+            invoice.invoiceDate,
+            await tenantTimezoneOf(manager, tenantId),
+            issuedAt,
+          );
     await this.finalize(manager, invoice, lines, {
-      issuedAt: options.issuedAt ?? new Date(),
+      issuedAt,
       tenders,
       seller,
       userId,
+      movementAt,
     });
+
+    // الموعود لعملاء بأوامر مؤكدة لا يخرج لغيرهم (أمر الفاتورة نفسه مستثنى)
+    await assertReservationsRespected(
+      manager,
+      tenantId,
+      invoice.warehouseId,
+      lines
+        .filter((line) => line.isStocked)
+        .map((line) => ({
+          productId: line.productId,
+          productName: line.productName,
+          baseQuantity: line.baseQuantity,
+        })),
+      invoice.salesOrderId,
+    );
+    const [issued] = await manager.query<{ number: string }[]>(
+      `SELECT "number" FROM sales_invoices WHERE "id" = $1`,
+      [id],
+    );
+    await stampQuoteInvoiceNumber(manager, tenantId, id, issued.number);
   }
 
   // ══════════════════════════ نقاط البيع ══════════════════════════
@@ -1109,7 +1230,7 @@ export class SalesInvoicesService {
       referenceType: SALES_INVOICE_REFERENCE,
       referenceId: invoice.id,
       userId: options.userId,
-      occurredAt: options.issuedAt,
+      occurredAt: options.movementAt ?? options.issuedAt,
       allowNegative: true,
     });
     const costs = new Map<number, Decimal>();
@@ -1171,7 +1292,7 @@ export class SalesInvoicesService {
         referenceType: SALES_INVOICE_REFERENCE,
         referenceId: id,
         userId,
-        occurredAt: issuedAt,
+        occurredAt: options.movementAt ?? issuedAt,
         allowNegative: options.allowNegativeStock,
       },
     );
@@ -1288,7 +1409,7 @@ export class SalesInvoicesService {
   }
 
   /** يتحقق من الأصناف والوحدات وقواعد التسعير ويحسب مبالغ كل سطر */
-  private async computeLines(
+  async computeLines(
     inputs: SalesLineDto[],
     pricesIncludeTax: boolean,
     tenantId: string,
@@ -1371,6 +1492,7 @@ export class SalesInvoicesService {
         taxAmount: amounts.taxAmount,
         total: amounts.total,
         baseQuantity: amounts.baseQuantity,
+        salesOrderLineId: input.salesOrderLineId ?? null,
       };
     });
   }

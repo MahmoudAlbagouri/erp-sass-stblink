@@ -9,6 +9,10 @@ import {
   PurchaseInvoiceLine,
 } from './entities/purchase-invoice.entity';
 import {
+  PurchaseOrder,
+  PurchaseOrderLine,
+} from './entities/purchase-order.entity';
+import {
   PurchaseReturn,
   PurchaseReturnLine,
 } from './entities/purchase-return.entity';
@@ -16,6 +20,8 @@ import { SupplierPayment } from './entities/supplier-payment.entity';
 import { Supplier } from './entities/supplier.entity';
 import { PurchaseInvoicesController } from './purchase-invoices.controller';
 import { PurchaseInvoicesService } from './purchase-invoices.service';
+import { PurchaseOrdersController } from './purchase-orders.controller';
+import { PurchaseOrdersService } from './purchase-orders.service';
 import { PurchaseReturnsController } from './purchase-returns.controller';
 import { PurchaseReturnsService } from './purchase-returns.service';
 import { SupplierPaymentsController } from './supplier-payments.controller';
@@ -24,8 +30,8 @@ import { SuppliersController } from './suppliers.controller';
 import { SuppliersService } from './suppliers.service';
 
 /**
- * موديول المشتريات والموردين: الموردون وكشوف حساباتهم، فواتير الشراء،
- * مرتجعات الشراء، والسداد.
+ * موديول المشتريات والموردين: الموردون وكشوف حساباتهم، أوامر الشراء والاستلام
+ * عليها، فواتير الشراء، مرتجعات الشراء، والسداد.
  *
  * يعتمد على الأصناف (الأصناف، الوحدات، الضرائب) وعلى المخزون: البضاعة تدخل
  * وتخرج عبر StockService.apply فقط — لا يكتب في جداول المخزون مباشرة.
@@ -36,6 +42,8 @@ import { SuppliersService } from './suppliers.service';
       Supplier,
       PurchaseInvoice,
       PurchaseInvoiceLine,
+      PurchaseOrder,
+      PurchaseOrderLine,
       PurchaseReturn,
       PurchaseReturnLine,
       SupplierPayment,
@@ -47,15 +55,22 @@ import { SuppliersService } from './suppliers.service';
   controllers: [
     SuppliersController,
     PurchaseInvoicesController,
+    PurchaseOrdersController,
     PurchaseReturnsController,
     SupplierPaymentsController,
   ],
   providers: [
     SuppliersService,
     PurchaseInvoicesService,
+    PurchaseOrdersService,
     PurchaseReturnsService,
     SupplierPaymentsService,
   ],
-  exports: [SuppliersService, PurchaseInvoicesService, SupplierPaymentsService],
+  exports: [
+    SuppliersService,
+    PurchaseInvoicesService,
+    PurchaseOrdersService,
+    SupplierPaymentsService,
+  ],
 })
 export class PurchasingModule {}

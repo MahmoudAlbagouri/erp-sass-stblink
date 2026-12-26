@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import Decimal from 'decimal.js';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import {
   paginated,
@@ -139,15 +140,25 @@ export class StocktakesService {
     if (!stocktake) throw new NotFoundException(NOT_FOUND);
     assertWarehouseVisible(stocktake.warehouseId, NOT_FOUND);
 
-    // المسودة تعرض رصيد النظام الحالي بجانب المعدود ليظهر الفرق قبل الاعتماد
+    // المسودة تعرض رصيد النظام بجانب المعدود ليظهر الفرق قبل الاعتماد — رصيده
+    // لحظة عدّ الصنف (الحالي ناقص ما تحرّك بعد العدّ)، وهو ما سيُسوّى عليه
     if (stocktake.status === StocktakeStatus.DRAFT && stocktake.lines) {
       const quantities = await this.stock.getQuantities(
         tenantId,
         stocktake.warehouseId,
         stocktake.lines.map((line) => line.productId),
       );
+      const moved = await this.movedSinceCount(
+        tenantId,
+        stocktake.warehouseId,
+        id,
+      );
       for (const line of stocktake.lines) {
-        line.currentQuantity = quantities.get(line.productId) ?? 0;
+        const since = moved.get(line.productId) ?? 0;
+        line.movedSinceCount = since;
+        line.currentQuantity = new Decimal(quantities.get(line.productId) ?? 0)
+          .minus(since)
+          .toNumber();
       }
     }
     return stocktake;
@@ -443,7 +454,8 @@ export class StocktakesService {
       }
 
       // targetQuantity: الفرق يُحسب داخل قفل الصنف، فبيع يتم أثناء الاعتماد
-      // لا يفسد النتيجة
+      // لا يفسد النتيجة. targetAsOf: ما تحرّك بعد عدّ الصنف (بيع الكاشير
+      // والعدّ لم يُعتمد بعد) يُضاف على المعدود، فلا يعود ما بيع بعد العدّ
       const results = await this.stock.apply(
         manager,
         tenantId,
@@ -452,17 +464,23 @@ export class StocktakesService {
           productId: line.productId,
           type: StockMovementType.STOCKTAKE,
           targetQuantity: line.countedQuantity,
+          targetAsOf: line.countedAt ?? undefined,
+          reason: line.reason ?? undefined,
           note: `جرد ${stocktake.number}`,
         })),
         { referenceType: REFERENCE_TYPE, referenceId: id, userId },
       );
 
       for (const [index, line] of lines.entries()) {
+        // رصيد النظام لحظة العدّ = المعدود − الفرق المسجّل
+        const delta = results[index].movement?.quantity ?? 0;
         await manager.update(
           StocktakeLine,
           { id: line.id },
           {
-            expectedQuantity: results[index].previousQuantity,
+            expectedQuantity: new Decimal(line.countedQuantity)
+              .minus(delta)
+              .toNumber(),
             unitCost: results[index].unitCost,
           },
         );
@@ -522,6 +540,27 @@ export class StocktakesService {
     return stocktake;
   }
 
+  /** صافي حركة كل صنف معدود بعد لحظة عدّه (استعلام واحد لكل الأسطر) */
+  private async movedSinceCount(
+    tenantId: string,
+    warehouseId: string,
+    stocktakeId: string,
+  ): Promise<Map<string, number>> {
+    const rows = await this.dataSource.query<
+      { productId: string; since: string }[]
+    >(
+      `SELECT l."productId", COALESCE(SUM(m."quantity"), 0) AS "since"
+         FROM stocktake_lines l
+         JOIN stock_movements m
+           ON m."tenantId" = $1 AND m."warehouseId" = $2
+          AND m."productId" = l."productId" AND m."occurredAt" > l."countedAt"
+        WHERE l."stocktakeId" = $3 AND l."countedAt" IS NOT NULL
+        GROUP BY l."productId"`,
+      [tenantId, warehouseId, stocktakeId],
+    );
+    return new Map(rows.map((row) => [row.productId, Number(row.since)]));
+  }
+
   /** مخزنية وغير محذوفة: يجوز عدّها (الموقوف قد يبقى له رصيد) */
   private async countableProductIds(
     manager: EntityManager,
@@ -570,6 +609,9 @@ export class StocktakesService {
           countedById: unchanged
             ? (before.countedById ?? null)
             : (userId ?? null),
+          // غياب السبب (شاشة قديمة) يُبقي المسجّل؛ null يزيله
+          reason:
+            line.reason !== undefined ? line.reason : (before?.reason ?? null),
         });
       }),
     );

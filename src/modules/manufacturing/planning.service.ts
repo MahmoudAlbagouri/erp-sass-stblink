@@ -284,7 +284,7 @@ export class PlanningService {
     dto: MrpPurchaseDraftsDto,
     tenantId: string,
     userId?: string,
-  ): Promise<{ id: string; number: string; supplierId: string }[]> {
+  ): Promise<{ id: string; number: string | null; supplierId: string }[]> {
     const bySupplier = new Map<string, typeof dto.lines>();
     for (const line of dto.lines) {
       if (!bySupplier.has(line.supplierId)) bySupplier.set(line.supplierId, []);
@@ -302,7 +302,8 @@ export class PlanningService {
     );
     const today = new Date().toISOString().slice(0, 10);
 
-    const created: { id: string; number: string; supplierId: string }[] = [];
+    const created: { id: string; number: string | null; supplierId: string }[] =
+      [];
     for (const [supplierId, lines] of bySupplier) {
       const invoice = await this.purchases.create(
         {
@@ -575,7 +576,10 @@ export class PlanningService {
 
   // ══════════════════════════ داخلي ══════════════════════════
 
-  /** المتاح (الرصيد) والقادم (مسودات شراء + أوامر إنتاج مفتوحة) لكل صنف */
+  /**
+   * المتاح (الرصيد) والقادم لكل صنف: مسودات شراء، والمتبقي في أوامر شراء معتمدة
+   * (مسودة استلام على أمر جزء من متبقيه فلا تُعدّ مرتين)، وأوامر إنتاج مفتوحة.
+   */
   private async supply(
     tenantId: string,
     productIds: string[],
@@ -587,7 +591,7 @@ export class PlanningService {
       params.push(warehouseIds);
       filter = ` AND "warehouseId" = ANY($3::uuid[])`;
     }
-    const [stock, purchases, production] = await Promise.all([
+    const [stock, purchases, ordered, production] = await Promise.all([
       this.dataSource.query<{ productId: string; quantity: string }[]>(
         `SELECT "productId", SUM(GREATEST("quantity", 0)) AS "quantity" FROM stock_levels
           WHERE "tenantId" = $1 AND "productId" = ANY($2::uuid[]) ${filter}
@@ -599,7 +603,18 @@ export class PlanningService {
            FROM purchase_invoice_lines l
            JOIN purchase_invoices i ON i."id" = l."invoiceId"
           WHERE i."tenantId" = $1 AND i."status" = 'draft' AND i."deletedAt" IS NULL
+            AND l."purchaseOrderLineId" IS NULL
             AND l."productId" = ANY($2::uuid[]) ${filter.replace('"warehouseId"', 'i."warehouseId"')}
+          GROUP BY l."productId"`,
+        params,
+      ),
+      this.dataSource.query<{ productId: string; quantity: string }[]>(
+        `SELECT l."productId",
+                SUM(GREATEST(l."quantity" - l."receivedQuantity", 0) * l."factor") AS "quantity"
+           FROM purchase_order_lines l
+           JOIN purchase_orders o ON o."id" = l."orderId"
+          WHERE o."tenantId" = $1 AND o."status" = 'approved' AND o."deletedAt" IS NULL
+            AND l."productId" = ANY($2::uuid[]) ${filter.replace('"warehouseId"', 'o."warehouseId"')}
           GROUP BY l."productId"`,
         params,
       ),
@@ -616,7 +631,7 @@ export class PlanningService {
       stock.map((r) => [r.productId, new Decimal(r.quantity)]),
     );
     const incoming = new Map<string, Decimal>();
-    for (const row of [...purchases, ...production]) {
+    for (const row of [...purchases, ...ordered, ...production]) {
       incoming.set(
         row.productId,
         (incoming.get(row.productId) ?? new Decimal(0)).plus(row.quantity),

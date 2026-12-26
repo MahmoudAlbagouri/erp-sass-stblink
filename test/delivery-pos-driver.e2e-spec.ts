@@ -288,6 +288,11 @@ describe('Delivery from POS and the driver screen (e2e)', () => {
     await post(`/delivery/orders/${cod.id}/fail`, { reason: 'x' }); // خرج: يُرفض الإلغاء ويُقبل عدم التسليم
     const third = data<{ data: Order[] }>(await get('/delivery/orders')).data;
     expect(third.find((o) => o.id === cod.id)!.status).toBe('failed');
+    // البضاعة مع الطيار حتى تُستلم في المخزن
+    expect(await stockOf(ctx.productId)).toBe(46);
+    expect(
+      (await post(`/delivery/orders/${cod.id}/receive-return`, {})).status,
+    ).toBe(200);
     expect(await stockOf(ctx.productId)).toBe(48);
 
     await sync(ctx, [
@@ -515,7 +520,8 @@ describe('Delivery from POS and the driver screen (e2e)', () => {
       status: 'failed',
       failReason: 'العميل لا يرد',
     });
-    expect(back.returnId).toBeTruthy();
+    // البضاعة ما زالت مع الطيار: لا مرتجع حتى تُستلم في المخزن
+    expect(back.returnId).toBeNull();
     expect(at(back.failedAt)).toBe(operations[3].occurredAt);
 
     const future = data<Timed>(await get(`/delivery/orders/${early.id}`));
@@ -523,8 +529,8 @@ describe('Delivery from POS and the driver screen (e2e)', () => {
       Date.now(),
     );
 
-    // 50 − المسلَّم − الخارج الآن (الراجع عاد، والملغي لم يخرج)
-    expect(await stockOf(ctx.productId)).toBe(48);
+    // 50 − المسلَّم − الراجع (ما زال مع الطيار) − الخارج الآن (والملغي لم يخرج)
+    expect(await stockOf(ctx.productId)).toBe(47);
 
     // نفس الرفع مرة ثانية (انقطع الاتصال قبل الرد): لا شيء يتكرر
     const again = data<Results>(await sync(operations));
@@ -537,12 +543,21 @@ describe('Delivery from POS and the driver screen (e2e)', () => {
       'error',
       'duplicate',
     ]);
-    expect(await stockOf(ctx.productId)).toBe(48);
+    expect(await stockOf(ctx.productId)).toBe(47);
     expect(
-      data<{ agent: { heldAmount: number } }>(
+      data<{ agent: { heldAmount: number; pendingReturnCount: number } }>(
         await api().get('/delivery/driver/board').set(driverHeaders),
-      ).agent.heldAmount,
-    ).toBe(2.3);
+      ).agent,
+    ).toMatchObject({ heldAmount: 2.3, pendingReturnCount: 1 });
+
+    // سبب من القائمة بلا نص، ورمز لا يعرفه السيرفر لا يرفض العملية
+    const coded = { ...op('fail', early.id, 1), reasonCode: 'no_answer' };
+    expect(data<Results>(await sync([coded])).results[0].status).toBe('ok');
+    expect(
+      data<Timed & { failReasonCode: string }>(
+        await get(`/delivery/orders/${early.id}`),
+      ),
+    ).toMatchObject({ failReasonCode: 'no_answer', failReason: 'لا يرد' });
 
     // "لم يُسلَّم" بلا سبب: الدفعة كلها مرفوضة
     expect(

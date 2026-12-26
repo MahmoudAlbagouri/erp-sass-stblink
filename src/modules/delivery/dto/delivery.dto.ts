@@ -21,6 +21,17 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import {
+  DELIVERY_CANCEL_REASONS,
+  DELIVERY_FAIL_REASONS,
+  REASON_MESSAGE,
+  RETURN_CONDITIONS,
+  SETTLEMENT_CANCEL_REASONS,
+  type DeliveryCancelReason,
+  type DeliveryFailReason,
+  type ReturnCondition,
+  type SettlementCancelReason,
+} from '../../../common/constants/commerce-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import { SalesLineDto } from '../../sales/dto/sales.dto';
 import {
@@ -32,6 +43,8 @@ import {
   DeliveryAgentType,
   DeliveryOrderStatus,
   DeliveryPaymentMode,
+  SHORTAGE_ACTIONS,
+  type ShortageAction,
 } from '../entities/delivery.entity';
 
 const MONEY = { maxDecimalPlaces: 3 };
@@ -225,10 +238,48 @@ export class AssignDeliveryOrderDto {
 }
 
 export class FailDeliveryOrderDto {
+  /** سبب عدم التسليم من القائمة الثابتة (رفض، لا يرد، عنوان خطأ…) */
+  @IsOptional()
+  @IsIn(DELIVERY_FAIL_REASONS, { message: REASON_MESSAGE })
+  reasonCode?: DeliveryFailReason;
+
+  /** نص السبب: إجباري بلا reasonCode أو مع "other"، واختياري غير ذلك */
+  @ValidateIf(
+    (dto: FailDeliveryOrderDto) =>
+      !dto.reasonCode || dto.reasonCode === 'other' || dto.reason != null,
+  )
   @IsString()
   @IsNotEmpty({ message: 'سبب عدم التسليم مطلوب' })
   @MaxLength(300)
-  reason!: string;
+  reason?: string;
+}
+
+/** إلغاء أوردر قبل خروجه */
+export class CancelDeliveryOrderDto {
+  /** سبب الإلغاء من القائمة الثابتة */
+  @IsOptional()
+  @IsIn(DELIVERY_CANCEL_REASONS, { message: REASON_MESSAGE })
+  reason?: DeliveryCancelReason;
+
+  /** ملاحظة (إجبارية مع "other") */
+  @ValidateIf(
+    (dto: CancelDeliveryOrderDto) => dto.reason === 'other' || dto.note != null,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'اكتب سبب الإلغاء' })
+  @MaxLength(300)
+  note?: string;
+}
+
+/** استلام بضاعة أوردر لم يُسلَّم في المخزن */
+export class ReceiveDeliveryReturnDto {
+  /**
+   * حالة البضاعة الراجعة: sellable تعود للرصيد (الافتراضي)، damaged تعود ثم
+   * تخرج تسويةً تالفة
+   */
+  @IsOptional()
+  @IsIn(RETURN_CONDITIONS, { message: 'حالة البضاعة: سليمة أو تالفة' })
+  condition?: ReturnCondition;
 }
 
 // ══════════════════════════ شاشة الطيار: الرفع ══════════════════════════
@@ -253,8 +304,20 @@ export class DriverOperationDto {
   @IsDateString()
   occurredAt!: string;
 
-  /** سبب عدم التسليم — إجباري لـ fail */
-  @ValidateIf((op: DriverOperationDto) => op.type === 'fail')
+  /**
+   * سبب عدم التسليم من القائمة الثابتة. نص حر عمداً: العملية وقعت على الجوال
+   * (ربما بلا إنترنت)، فالقيمة غير المعروفة تُهمل ولا تُرفض بها العملية
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  reasonCode?: string;
+
+  /** نص سبب عدم التسليم — إجباري لـ fail إن لم يُرسل reasonCode */
+  @ValidateIf(
+    (op: DriverOperationDto) =>
+      (op.type === 'fail' && !op.reasonCode) || op.reason != null,
+  )
   @IsString()
   @IsNotEmpty({ message: 'سبب عدم التسليم مطلوب' })
   @MaxLength(300)
@@ -286,6 +349,11 @@ export class DeliveryOrderQueryDto extends PaginationQueryDto {
   @IsIn(['true', 'false'])
   unsettled?: 'true' | 'false';
 
+  /** "true" = الراجعة التي لم تُستلم بضاعتها في المخزن بعد */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  pendingReturn?: 'true' | 'false';
+
   /** رقم الأوردر أو الفاتورة أو اسم/جوال المستلم أو رقم البوليصة */
   @IsOptional()
   @IsString()
@@ -309,9 +377,11 @@ export class CreateDeliverySettlementDto {
   @IsUUID(undefined, { message: 'اختر الطيار أو شركة الشحن' })
   agentId!: string;
 
-  /** الأوردرات المنتهية (مسلّمة أو راجعة) التي تشملها التسوية */
+  /**
+   * الأوردرات المنتهية (مسلّمة أو راجعة استُلمت بضاعتها) التي تشملها التسوية.
+   * قد تكون فارغة إن كان على الجهة عجز مرحّل تسدده وحده
+   */
   @IsArray()
-  @ArrayMinSize(1, { message: 'اختر أوردراً واحداً على الأقل' })
   @ArrayMaxSize(1000)
   @IsUUID(undefined, { each: true })
   orderIds!: string[];
@@ -329,10 +399,34 @@ export class CreateDeliverySettlementDto {
   @IsIn(PUBLIC_PAYMENT_METHODS, { message: PAYMENT_METHOD_MESSAGE })
   method!: SalesPaymentMethod;
 
+  /**
+   * العجز (إن وُجد): carry يُرحَّل على الجهة ويُضاف لمتوقع تسويتها القادمة،
+   * write_off يُشطب إلى فروقات التسويات. الافتراضي write_off
+   */
+  @IsOptional()
+  @IsIn(SHORTAGE_ACTIONS, { message: 'العجز: ترحيل أو شطب' })
+  shortageAction?: ShortageAction;
+
   @IsOptional()
   @IsString()
   @MaxLength(500)
   note?: string | null;
+}
+
+/** إلغاء تسوية (آخر تسوية للجهة فقط): أوردراتها تعود غير مسوّاة */
+export class CancelDeliverySettlementDto {
+  @IsIn(SETTLEMENT_CANCEL_REASONS, { message: REASON_MESSAGE })
+  reason!: SettlementCancelReason;
+
+  /** ملاحظة (إجبارية مع "other") */
+  @ValidateIf(
+    (dto: CancelDeliverySettlementDto) =>
+      dto.reason === 'other' || dto.note != null,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'اكتب سبب الإلغاء' })
+  @MaxLength(300)
+  note?: string;
 }
 
 export class DeliverySettlementQueryDto extends PaginationQueryDto {

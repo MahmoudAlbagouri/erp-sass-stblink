@@ -508,6 +508,44 @@ describe('Manufacturing and lots (e2e)', () => {
       supplierId: supplier.id,
       orderBy: day(7),
     });
+
+    // أمر شراء معتمد يُحسب قادماً، ومسودة استلامه لا تُعدّ مرتين
+    const shortageOfFlour = async () =>
+      (
+        await ok<{ productId: string; shortage: number }[]>(
+          get('/manufacturing/planning/mrp'),
+        )
+      ).find((r) => r.productId === flour.id)?.shortage;
+    const po = await ok<{ id: string }>(
+      post('/purchasing/orders', {
+        supplierId: supplier.id,
+        warehouseId,
+        orderDate: day(0),
+        lines: [{ productId: flour.id, quantity: 40, unitPrice: 1 }],
+      }),
+    );
+    expect(await shortageOfFlour()).toBe(110); // المسودة لا تُحسب
+    await ok(post(`/purchasing/orders/${po.id}/approve`));
+    expect(await shortageOfFlour()).toBe(70);
+    await ok(post(`/purchasing/orders/${po.id}/receive`, {}));
+    expect(await shortageOfFlour()).toBe(70);
+    // عليه مسودة استلام: الإلغاء مرفوض حتى تُلغى
+    expect(
+      (
+        await post(`/purchasing/orders/${po.id}/cancel`, {
+          reason: 'not_needed',
+        })
+      ).status,
+    ).toBe(400);
+    const pending = await ok<{ invoices: { id: string }[] }>(
+      get(`/purchasing/orders/${po.id}`),
+    );
+    await ok(post(`/purchasing/invoices/${pending.invoices[0].id}/cancel`));
+    await ok(
+      post(`/purchasing/orders/${po.id}/cancel`, { reason: 'not_needed' }),
+    );
+    expect(await shortageOfFlour()).toBe(110);
+
     const drafts = await ok<{ id: string }[]>(
       post('/manufacturing/planning/mrp/purchase-drafts', {
         warehouseId,

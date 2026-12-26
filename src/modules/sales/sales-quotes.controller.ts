@@ -1,6 +1,7 @@
 // src/modules/sales/sales-quotes.controller.ts
 import {
   Controller,
+  Body,
   Get,
   HttpCode,
   HttpStatus,
@@ -21,10 +22,16 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
 import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { SalesQuoteQueryDto } from './dto/sales.dto';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import {
+  CancelSalesQuoteDto,
+  ConvertSalesQuoteDto,
+  CreateSalesQuoteDto,
+  SalesQuoteQueryDto,
+} from './dto/sales.dto';
 import { SalesQuotesService } from './sales-quotes.service';
 
-/** متابعة عروض الأسعار: تُنشأ من شاشة الكاشير وتتحول لفاتورة عليها */
+/** عروض الأسعار: من شاشة الكاشير أو لوحة التحكم، وتتحول لفاتورة أو أمر بيع */
 @ApiTags(apiTag('SALES_QUOTES'))
 @Controller('sales/quotes')
 @UseGuards(JwtAuthGuard, TenantScopeGuard, SubscriptionGuard, PermissionsGuard)
@@ -52,14 +59,39 @@ export class SalesQuotesController {
     return this.quotes.findOne(id, tenantId);
   }
 
-  /** إلغاء عرض سعر قائم: لا يتحول لفاتورة بعدها */
+  /** عرض سعر من لوحة التحكم (QT-000001): نفس حساب أسطر الفاتورة وقواعد تسعيرها */
+  @Post()
+  @Permissions(PERMS.SALES_MANAGE)
+  create(
+    @Body() dto: CreateSalesQuoteDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.quotes.create(dto, tenantId, userId);
+  }
+
+  /** تحويل عرض قائم لمسودة فاتورة أو مسودة أمر بيع بأسعاره */
+  @Post(':id/convert')
+  @Permissions(PERMS.SALES_MANAGE)
+  convert(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConvertSalesQuoteDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.quotes.convert(id, dto, tenantId, userId);
+  }
+
+  /** إلغاء عرض سعر قائم (أو إغلاق منتهٍ) بسبب خسارته: لا يتحول لفاتورة بعدها */
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @Permissions(PERMS.SALES_MANAGE)
   cancel(
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelSalesQuoteDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.quotes.cancel(id, tenantId);
+    return this.quotes.cancel(id, tenantId, dto, userId);
   }
 }

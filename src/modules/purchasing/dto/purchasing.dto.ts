@@ -28,6 +28,15 @@ import {
   PAYMENT_CANCEL_REASONS,
   type PaymentCancelReason,
 } from '../../../common/constants/payment-cancel-reasons';
+import {
+  PURCHASE_ORDER_CANCEL_REASONS,
+  PURCHASE_ORDER_CLOSE_REASONS,
+  PURCHASE_RETURN_REASONS,
+  REASON_MESSAGE,
+  type PurchaseOrderCancelReason,
+  type PurchaseOrderCloseReason,
+  type PurchaseReturnReason,
+} from '../../../common/constants/commerce-reasons';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import { PaymentAllocationDto } from '../../../common/dto/payment-settlement.dto';
 import { PurchaseInvoiceStatus } from '../entities/purchase-invoice.entity';
@@ -179,6 +188,14 @@ export class PurchaseLineDto {
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   manufactureDate?: string;
+
+  /**
+   * سطر أمر الشراء الذي يستلمه هذا السطر. يملؤه «استلام على أمر شراء»، ويعيده
+   * الويب كما هو عند تعديل المسودة (بلا هذا الحقل يصير السطر خارج الأمر).
+   */
+  @IsOptional()
+  @IsUUID()
+  purchaseOrderLineId?: string;
 }
 
 export class CreatePurchaseInvoiceDto {
@@ -259,6 +276,175 @@ export class PurchaseInvoiceQueryDto extends PaginationQueryDto {
   to?: string;
 }
 
+// ══════════════════════════ أوامر الشراء ══════════════════════════
+
+export const PURCHASE_ORDER_FILTERS = [
+  'draft',
+  'approved',
+  'overdue',
+  'closed',
+  'cancelled',
+] as const;
+export type PurchaseOrderFilter = (typeof PURCHASE_ORDER_FILTERS)[number];
+
+/** سطر أمر شراء: الصنف والكمية والسعر المتفق عليه (بلا دفعة: تُكتب عند الاستلام) */
+export class PurchaseOrderLineDto {
+  @IsUUID()
+  productId!: string;
+
+  /** وحدة الشراء. إذا تُركت = وحدة الأساس */
+  @IsOptional()
+  @IsUUID()
+  unitId?: string;
+
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
+  quantity!: number;
+
+  /** السعر المتفق عليه مع المورد */
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0, { message: 'السعر لا يقل عن صفر' })
+  unitPrice!: number;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  discount?: number;
+
+  /** إذا تُركت = ضريبة الصنف */
+  @IsOptional()
+  @IsUUID()
+  taxRateId?: string;
+}
+
+export class CreatePurchaseOrderDto {
+  @IsUUID(undefined, { message: 'المورد مطلوب' })
+  supplierId!: string;
+
+  /** المخزن الذي تُستلم فيه البضاعة */
+  @IsUUID(undefined, { message: 'المخزن مطلوب' })
+  warehouseId!: string;
+
+  /** تاريخ الطلب من المورد (يُنسخ على فواتير الاستلام) */
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  orderDate!: string;
+
+  /**
+   * موعد الوصول المتوقع. إذا تُرك = تاريخ الطلب + مدة توريد المورد المعتادة
+   * (إن كانت معروفة). لا يسبق تاريخ الطلب.
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  expectedDate?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  pricesIncludeTax?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
+  @ArrayMaxSize(MAX_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => PurchaseOrderLineDto)
+  lines!: PurchaseOrderLineDto[];
+}
+
+export class UpdatePurchaseOrderDto extends PartialType(
+  CreatePurchaseOrderDto,
+) {}
+
+export class PurchaseOrderQueryDto extends PaginationQueryDto {
+  /** بحث برقم الأمر أو اسم المورد */
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  /** approved = مفتوح ينتظر الاستلام، overdue = مفتوح تجاوز موعد وصوله */
+  @IsOptional()
+  @IsIn(PURCHASE_ORDER_FILTERS)
+  status?: PurchaseOrderFilter;
+
+  @IsOptional()
+  @IsUUID()
+  supplierId?: string;
+
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+}
+
+export class CancelPurchaseOrderDto {
+  /**
+   * لماذا أُلغي: supplier_unavailable، price، better_offer (عرض أفضل)،
+   * not_needed، duplicate، entry_error، other (يحتاج ملاحظة)
+   */
+  @IsIn(PURCHASE_ORDER_CANCEL_REASONS, { message: REASON_MESSAGE })
+  reason!: PurchaseOrderCancelReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export class ClosePurchaseOrderDto {
+  /**
+   * لماذا لن يصل الباقي: supplier_short (المورد لا يملكه)، late_delivery،
+   * quality (رفضناه)، not_needed، other (يحتاج ملاحظة) — أساس نسبة تلبية المورد
+   */
+  @IsIn(PURCHASE_ORDER_CLOSE_REASONS, { message: REASON_MESSAGE })
+  reason!: PurchaseOrderCloseReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export class ReceiveOrderLineDto {
+  @IsUUID()
+  orderLineId!: string;
+
+  /** الكمية المستلمة بوحدة سطر الأمر */
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
+  quantity!: number;
+}
+
+export class ReceivePurchaseOrderDto {
+  /** تاريخ فاتورة المورد (الاستلام). إذا تُرك = اليوم بتوقيت الشركة */
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: DATE_MESSAGE })
+  invoiceDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  supplierReference?: string;
+
+  /**
+   * ما وصل من كل سطر. إذا تُرك = كل المتبقي (بعد ما في مسودات استلام أخرى).
+   * يُنشئ مسودة فاتورة شراء تُراجع أسعارها ثم تُعتمد فتدخل البضاعة.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_LINES)
+  @ValidateNested({ each: true })
+  @Type(() => ReceiveOrderLineDto)
+  lines?: ReceiveOrderLineDto[];
+}
+
 // ══════════════════════════ المرتجعات ══════════════════════════
 
 export class ReturnLineDto {
@@ -278,6 +464,17 @@ export class CreatePurchaseReturnDto {
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   returnDate!: string;
 
+  /**
+   * سبب الإرجاع من قائمة ثابتة: defective (عيب)، wrong_item (صنف غير
+   * المطلوب)، expired (منتهي)، excess_quantity (كمية زائدة)، price_difference
+   * (فرق سعر)، late_delivery (تأخر)، damaged_in_transit (تلف في النقل)، other.
+   * اختياري للتوافق، والشاشة تطلبه.
+   */
+  @IsOptional()
+  @IsIn(PURCHASE_RETURN_REASONS, { message: REASON_MESSAGE })
+  reasonCode?: PurchaseReturnReason;
+
+  /** تفاصيل السبب نصاً */
   @IsOptional()
   @IsString()
   @MaxLength(500)

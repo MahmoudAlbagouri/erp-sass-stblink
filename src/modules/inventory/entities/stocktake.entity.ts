@@ -11,6 +11,7 @@ import {
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
+import { StockAdjustmentReason } from './stock-movement.entity';
 import { Warehouse } from './warehouse.entity';
 
 export enum StocktakeStatus {
@@ -107,7 +108,18 @@ export class StocktakeLine {
   @Column({ type: 'uuid', nullable: true })
   countedById?: string | null;
 
-  /** رصيد النظام لحظة الاعتماد (null قبل الاعتماد) */
+  /**
+   * سبب الفرق بين المعدود ورصيد النظام (StockAdjustmentReason: تالف، منتهي،
+   * فاقد، زيادة وُجدت…). اختياري، ويُنسخ على حركة الجرد عند الاعتماد: منه
+   * يُحلَّل الهالك والفاقد. انظر docs/operations-research.md.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  reason?: StockAdjustmentReason | null;
+
+  /**
+   * رصيد النظام لحظة عدّ الصنف (يُحسب عند الاعتماد: رصيد الاعتماد ناقص ما
+   * تحرّك بعد العدّ)، فالفرق = المعدود − هذا. null قبل الاعتماد.
+   */
   @Column({
     type: 'numeric',
     precision: 14,
@@ -127,6 +139,12 @@ export class StocktakeLine {
   })
   unitCost!: number;
 
-  /** ليس عموداً: رصيد النظام الحالي، يُملأ عند عرض مسودة */
+  /**
+   * ليس عموداً (عرض المسودة): رصيد النظام لحظة عدّ الصنف — الحالي ناقص ما
+   * تحرّك بعد العدّ — وهو ما سيُسوّى عليه عند الاعتماد
+   */
   currentQuantity?: number;
+
+  /** ليس عموداً (عرض المسودة): صافي حركة الصنف بعد عدّه (بيع = سالب) */
+  movedSinceCount?: number;
 }

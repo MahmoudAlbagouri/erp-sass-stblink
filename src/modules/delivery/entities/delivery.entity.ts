@@ -9,6 +9,11 @@
 // التسليم يُسجَّل على الفاتورة بطريقة "courier": العميل غير مدين، والمبلغ على
 // الجهة حتى تسويتها.
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import type {
+  DeliveryCancelReason,
+  DeliveryFailReason,
+  SettlementCancelReason,
+} from '../../../common/constants/commerce-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { SalesInvoice } from '../../sales/entities/sales-invoice.entity';
@@ -85,6 +90,12 @@ export class DeliveryAgent extends TenantOwnedEntity {
   outCount?: number;
   /** ليس عموداً: أوردرات انتهت (سُلّمت أو رجعت) ولم تُسوَّ */
   unsettledCount?: number;
+  /** ليس عموداً: أوردرات لم تُسلَّم وبضاعتها ما زالت معها */
+  pendingReturnCount?: number;
+  /** ليس عموداً: قيمة تلك البضاعة بسعر فواتيرها */
+  pendingReturnValue?: number;
+  /** ليس عموداً: عجز مرحّل عليها من آخر تسوية (يُضاف لمتوقع القادمة) */
+  carriedDue?: number;
 }
 
 /** منطقة توصيل: رسومها على العميل والوقت المتوقع */
@@ -115,7 +126,10 @@ export enum DeliveryOrderStatus {
   OUT = 'out_for_delivery',
   /** سُلّم للعميل (وحُصّل ثمنه إن كان عند الاستلام) */
   DELIVERED = 'delivered',
-  /** لم يُسلَّم (رفض العميل، عنوان خطأ…): مرتجع كامل وعادت البضاعة */
+  /**
+   * لم يُسلَّم (رفض العميل، عنوان خطأ…). البضاعة تبقى مع الجهة (مرتجع في
+   * الطريق) حتى تُستلم في المخزن: عندها مرتجع كامل (returnId) يعيدها.
+   */
   FAILED = 'failed',
   /** أُلغي قبل خروجه: أُلغيت مسودة فاتورته */
   CANCELLED = 'cancelled',
@@ -241,13 +255,31 @@ export class DeliveryOrder extends TenantOwnedEntity {
   @Column({ type: 'varchar', length: 500, nullable: true })
   note?: string | null;
 
-  /** سبب عدم التسليم */
+  /** سبب عدم التسليم (نصاً: ما كتبه المستخدم أو تسمية السبب) */
   @Column({ type: 'varchar', length: 300, nullable: true })
   failReason?: string | null;
 
-  /** مرتجع البيع الذي أعاد بضاعة أوردر لم يُسلَّم */
+  /** سبب عدم التسليم من القائمة الثابتة (DELIVERY_FAIL_REASONS) */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  failReasonCode?: DeliveryFailReason | null;
+
+  /**
+   * مرتجع البيع الذي أعاد بضاعة الأوردر: لأوردر لم يُسلَّم يُنشأ عند استلام
+   * البضاعة في المخزن (null مع failed = البضاعة ما زالت مع الجهة)
+   */
   @Column({ type: 'uuid', nullable: true })
   returnId?: string | null;
+
+  /** متى استُلمت بضاعة الأوردر الراجع في المخزن */
+  @Column({ type: 'timestamptz', nullable: true })
+  returnReceivedAt?: Date | null;
+
+  /** سبب إلغاء الأوردر من القائمة الثابتة (DELIVERY_CANCEL_REASONS) */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  cancelReason?: DeliveryCancelReason | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  cancelNote?: string | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   assignedAt?: Date | null;
@@ -284,10 +316,21 @@ export class DeliveryOrder extends TenantOwnedEntity {
   createdById?: string | null;
 }
 
+export enum DeliverySettlementStatus {
+  POSTED = 'posted',
+  /** أُلغيت: أوردراتها عادت غير مسوّاة وقيدها عُكس */
+  CANCELLED = 'cancelled',
+}
+
+/** ماذا يحدث لعجز التسوية: يُرحَّل على الجهة للتسوية القادمة أو يُشطب */
+export const SHORTAGE_ACTIONS = ['carry', 'write_off'] as const;
+export type ShortageAction = (typeof SHORTAGE_ACTIONS)[number];
+
 /**
  * تسوية جهة توصيل: الطيار يسلّم ما حصّله، أو شركة الشحن تحوّل كشفها. لكل
- * تسوية أوردرات انتهت (سُلّمت أو رجعت): المحصّل منها − رسوم الجهة = المتوقع،
- * والفرق عن المستلم فعلاً عجز أو زيادة.
+ * تسوية أوردرات انتهت (سُلّمت أو رجعت): المحصّل منها − رسوم الجهة + المرحّل
+ * من تسويتها السابقة = المتوقع، والفرق عن المستلم فعلاً عجز أو زيادة. العجز
+ * إما يُرحَّل على الجهة للتسوية القادمة أو يُشطب إلى فروقات التسويات.
  */
 @Entity('delivery_settlements')
 @Index(['tenantId', 'number'], { unique: true })
@@ -318,7 +361,11 @@ export class DeliverySettlement extends TenantOwnedEntity {
   @Column(money)
   feesTotal!: number;
 
-  /** المتوقع استلامه = المحصّل − الرسوم */
+  /** عجز مرحّل من تسوية الجهة السابقة (يُضاف للمتوقع) */
+  @Column(money)
+  previousDue!: number;
+
+  /** المتوقع استلامه = المحصّل − الرسوم + المرحّل السابق */
   @Column(money)
   expectedAmount!: number;
 
@@ -329,6 +376,30 @@ export class DeliverySettlement extends TenantOwnedEntity {
   /** المستلم − المتوقع (سالب = عجز على الجهة) */
   @Column(money)
   difference!: number;
+
+  /** العجز المرحّل على الجهة للتسوية القادمة (0 = شُطب أو لا عجز) */
+  @Column(money)
+  carriedDue!: number;
+
+  @Column({
+    type: 'varchar',
+    length: 20,
+    default: DeliverySettlementStatus.POSTED,
+  })
+  status!: DeliverySettlementStatus;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  cancelledById?: string | null;
+
+  /** سبب الإلغاء من القائمة الثابتة (SETTLEMENT_CANCEL_REASONS) */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  cancelReason?: SettlementCancelReason | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  cancelNote?: string | null;
 
   /** كيف استُلم: نقداً، تحويلاً… */
   @Column({ type: 'varchar', length: 20 })

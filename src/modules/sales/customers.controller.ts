@@ -5,6 +5,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -27,6 +29,7 @@ import { CustomersService } from './customers.service';
 import {
   CreateCustomerDto,
   CustomerQueryDto,
+  ResolveSalesPricesDto,
   StatementQueryDto,
   UpdateCustomerDto,
   UpdateSalesSettingsDto,
@@ -92,6 +95,20 @@ export class CustomersController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.customers.statement(id, tenantId, query);
+  }
+
+  /**
+   * أسعار أسطر مستند بيع في المكتب (فاتورة، أمر، عرض): بقائمة أسعار العميل
+   * أو القائمة المختارة، مع مصدر كل سعر. السعر بأساس سعر الصنف.
+   */
+  @Post('prices/resolve')
+  @HttpCode(HttpStatus.OK)
+  @Permissions(PERMS.SALES_MANAGE)
+  resolvePrices(
+    @Body() dto: ResolveSalesPricesDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.customers.resolvePrices(dto, tenantId);
   }
 
   /** إضافة عميل */

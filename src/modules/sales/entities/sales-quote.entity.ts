@@ -1,5 +1,6 @@
 // src/modules/sales/entities/sales-quote.entity.ts
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import type { QuoteLostReason } from '../../../common/constants/commerce-reasons';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Warehouse } from '../../inventory/entities/warehouse.entity';
@@ -65,7 +66,7 @@ export class SalesQuote extends TenantOwnedEntity {
   @Column({ type: 'uuid' })
   uuid!: string;
 
-  /** QT-POS1-000001 */
+  /** QT-POS1-000001 من الكاشير، وQT-000001 من لوحة التحكم */
   @Column({ type: 'varchar', length: 30 })
   number!: string;
 
@@ -153,6 +154,32 @@ export class SalesQuote extends TenantOwnedEntity {
   @Column({ type: 'timestamptz', nullable: true })
   convertedAt?: Date | null;
 
+  /** أمر البيع الذي تحوّل إليه العرض (بدل فاتورة مباشرة) */
+  @Column({ type: 'uuid', nullable: true })
+  convertedOrderId?: string | null;
+
+  /** قائمة الأسعار التي سُعّر بها (عروض المكتب) */
+  @Column({ type: 'uuid', nullable: true })
+  priceListId?: string | null;
+
+  /**
+   * لماذا خسرنا العرض (QuoteLostReason: السعر، منافس، لم يرد، غير متوفر…) —
+   * عند إلغائه أو إغلاق عرض منتهٍ. منه يُعرف معدّل الفوز وأسباب الخسارة.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  cancelReason?: QuoteLostReason | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  cancelNote?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  cancelledById?: string | null;
+
   /** ليس عموداً: قائم تجاوز صلاحيته بتوقيت الشركة */
   expired?: boolean;
+  /** ليس عموداً: pos (من جهاز كاشير) أو office (من لوحة التحكم) */
+  source?: 'pos' | 'office';
 }

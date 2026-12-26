@@ -363,11 +363,21 @@ describe('Commerce reports (e2e)', () => {
       ]),
     );
 
-    // (ب) لم يخرج منه شيء أبداً؛ (أ) بيع اليوم
-    const stagnant = await report('inventory/stagnant?days=1');
+    // (ب) لم يخرج منه شيء أبداً؛ (أ) آخر خروج له بتاريخ فاتورته (قبل 45
+    // يوماً) لا بيوم تسجيلها — حركة المخزون بتاريخ المستند
+    const stagnant = await report('inventory/stagnant?days=60');
     expect(stagnant.rows).toEqual([
       expect.objectContaining({ name: 'صنف راكد', lastOut: null, value: 40 }),
     ]);
+    const idle30 = await report('inventory/stagnant?days=30');
+    expect(idle30.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'مياه 330 مل',
+          lastOut: daysAgo(45),
+        }),
+      ]),
+    );
 
     await dataSource.query(
       `UPDATE stock_levels SET "minQuantity" = 200 WHERE "quantity" = 90`,

@@ -49,25 +49,33 @@
 
 | المسألة | المصدر | ملاحظات |
 |---|---|---|
-| **توقّع الطلب** (forecasting) لكل صنف × مخزن × يوم | `stock_movements` بنوع `sale` و`sale_return`، بوقت `occurredAt` | الدفتر لا يُعدَّل، والبيع الأوفلاين يحتفظ بوقته الأصلي |
+| **توقّع الطلب** (forecasting) لكل صنف × مخزن × يوم | `stock_movements` بنوع `sale` و`sale_return`، بوقت `occurredAt` | الدفتر لا يُعدَّل، والبيع الأوفلاين يحتفظ بوقته الأصلي. من 2026-12-26: مستند بتاريخ سابق يأخذ بداية يومه بتوقيت الشركة (`documentMoment`) لا يوم إدخاله |
+| **أسباب مرتجع البيع وحالة البضاعة** (جودة الصنف، تلف التوصيل، أثر السعر) | `sales_returns.reasonCode` (`SALES_RETURN_REASONS`) + `reason`، و`sales_return_lines.condition` (`sellable` / `damaged`)؛ التالف يخرج بتسوية `damage` | أُضيف 2026-12-26، من الويب والكاشير |
 | الطلب بالساعة (للعمالة والمطبخ) | `sales_invoices.issuedAt` + `sales_invoice_lines` | الوقت الفعلي على الجهاز |
 | **أيام النفاد** (الطلب المخفي) | `stock_movements.balanceAfter` ≤ 0 بين حركتين | يوم بلا بيع والرصيد صفر ≠ يوم بلا طلب: يُستبعد من التوقّع |
 | حد إعادة الطلب الحالي | `stock_levels.minQuantity` | يدوي اليوم؛ سيُقترح |
 | التكلفة | `inventory_items.avgCost` / `lastCost`، و`unitCost` على كل حركة وسطر | منسوخة وقت الحدث |
 | تاريخ أسعار الشراء لكل مورد | `purchase_invoice_lines.unitCost` + `purchase_invoices.supplierId`/`invoiceDate` | |
 | **مدة التوريد** | `suppliers.leadTimeDays` (المعتادة) و`purchase_invoices.orderDate` → `invoiceDate` (الفعلية لكل طلب) | أُضيفا 2026-11 |
-| مدة التحويل بين المخازن، والعجز فيه | `stock_transfers.sentAt` → `receivedAt`، و`stock_transfer_lines.quantity` مقابل `receivedQuantity` | |
-| **الهالك والفاقد** | `stock_movements.reason` (`StockAdjustmentReason`) للتسويات؛ فروق الجرد بنوع `stocktake` | السبب أُضيف 2026-11 |
+| **التزام المورد** (نسبة التوريد الكامل fill rate، وفي الموعد OTIF) | `purchase_order_lines.quantity` مقابل `receivedQuantity`؛ `purchase_orders.expectedDate` مقابل `invoiceDate` لفواتير الاستلام (`purchase_invoices.purchaseOrderId`، وكل سطر `purchaseOrderLineId`)؛ السعر المطلوب (`purchase_order_lines.unitPrice`) مقابل سعر الفاتورة؛ سبب الإغلاق ناقصاً (`closeReason` من `PURCHASE_ORDER_CLOSE_REASONS`) والإلغاء (`cancelReason`) | أُضيف 2026-12-26 مع أوامر الشراء. تاريخ الطلب على فاتورة الاستلام = تاريخ الأمر، فمدة التوريد الفعلية تُعرف لكل دفعة |
+| **الطلب المؤكد والمحجوز** (طلب المستقبل المعروف، backorder) | `sales_order_lines.quantity` / `invoicedQuantity` × `factor` للأوامر المؤكدة (`sales_orders.confirmedAt`)؛ المتاح = الرصيد − المحجوز (`stock-reservations.ts`)، وأمر أُكِّد رغم النقص يظهر متاحاً سالباً | أُضيف 2026-12-26. الحجز محسوب لا مخزّن |
+| **مستوى الخدمة للعملاء والمبيعات الضائعة** (fill rate، الالتزام بالموعد) | `sales_orders.expectedDate` (الموعود) مقابل `invoiceDate` لفواتير التسليم (`sales_invoices.salesOrderId`)؛ المتبقي عند الإغلاق ناقصاً مع `closeReason` (`SALES_ORDER_CLOSE_REASONS`: `out_of_stock` = طلب ضائع بسبب النفاد)، والإلغاء `cancelReason` (`SALES_ORDER_CANCEL_REASONS`) | أُضيف 2026-12-26، لأوامر المكتب (الكاشير: الفجوة أدناه) |
+| **جودة المورد** (نسبة المرتجع وسببه) | `purchase_returns.reasonCode` (`PURCHASE_RETURN_REASONS`: عيب، صنف خطأ، انتهاء، كمية زائدة، فرق سعر، تأخر، تلف نقل) + أسطره مقابل أسطر الفاتورة | أُضيف 2026-12-26 |
+| مدة التحويل بين المخازن، والعجز فيه وسببه | `stock_transfers.sentAt` → `receivedAt`، و`stock_transfer_lines.quantity` مقابل `receivedQuantity`، و`shortageReason` (`TRANSFER_SHORTAGE_REASONS`) للسطر الناقص | السبب أُضيف 2026-12-26 |
+| **الهالك والفاقد** | `stock_movements.reason` (`StockAdjustmentReason`) للتسويات **وفروق الجرد** (`stocktake_lines.reason` منسوخ على حركة `stocktake`)؛ الفرق محسوب على رصيد لحظة العدّ (`countedAt`) لا لحظة الاعتماد | السبب أُضيف 2026-11، وللجرد 2026-12-26 |
 | مواقع المخازن | `warehouses.branchId` → `branches.latitude`/`longitude` | |
 | **الصلاحية والتلف** (FEFO، تقدير الفاقد بالانتهاء) | `stock_lots.expiryDate` / `manufactureDate` / `supplierId`، `stock_lot_levels`، `stock_movement_lots` (أي دفعة خرجت في أي حركة) | أُضيفت 2026-11 مع المصانع |
 | يُشترى أم يُصنَّع | `products.procurement` (`buy` / `make`) | للـ MRP |
+| **الطلب حسب الخاصية** (منحنى المقاسات، توزيع كمية الشراء على المقاس واللون) | `products.familyId` + `product_variant_values` (`attributeId` / `valueId`) مع حركات البيع لكل متغير؛ الخصائص على مستوى الشركة (`product_attributes`) فالمنحنى يُجمع عبر العائلات | أُضيف 2026-12-26 مع متغيرات الأصناف. كل متغير صنف كامل، فكل ما سبق في هذا الجدول يعمل له بلا تعديل |
 
 ### التسعير والعروض
 
 | المسألة | المصدر | ملاحظات |
 |---|---|---|
 | **أثر العروض** على الكمية المباعة | `sales_invoice_lines.promotionId` و`promotionSaving` + `pos_promotions` (نوعه ومدته) | أُضيفا 2026-11، من الكاشير وحده |
+| **نسبة الفوز بعروض الأسعار وأسباب الخسارة** (مرونة السعر، المنافسة) | `sales_quotes.status` (`converted` / `cancelled`) + `cancelReason` (`QUOTE_LOST_REASONS`) / `cancelNote` / `cancelledAt` / `cancelledById`، والأسطر بالأسعار المعروضة؛ `source` (`pos` / `office`)، وما تحوّل إليه (`convertedOrderId` أو `convertedInvoiceNumber`) | السبب أُضيف 2026-12-26، وعروض المكتب وتحويلها لأمر بيع بنفس اليوم |
 | تغيير الكاشير للسعر | `sales_invoice_lines.listPrice` (الأصلي) و`priceReason` | |
+| **أثر قوائم الأسعار والشرائح** (مرونة سعر الجملة، أثر الشريحة على حجم الطلب، أي عملاء يشترون بأي قائمة) | `sales_invoices` / `sales_orders` / `sales_quotes`.`priceListId` (القائمة التي سُعِّر بها المستند) + `unitPrice` الفعلي على السطر، و`customers.priceListId`، و`price_list_items` (الشريحة `minQuantity` والسعر) | أُضيف 2026-12-26. سعر القائمة وقت البيع لا يُنسخ على سطر المكتب (الفجوة أدناه) |
 | الخصم الفعلي | `sales_invoice_lines.discount` (عرض + كاشير + خصم فاتورة معاً) | |
 
 ### التحصيل والسداد والسيولة
@@ -86,6 +94,10 @@
 | **مواقع الطلبات** (تخطيط المسارات، تقسيم المناطق) | `delivery_orders.latitude`/`longitude` | أُضيفا 2026-11، اختياريان |
 | أزمنة الدورة | `delivery_orders.assignedAt` / `dispatchedAt` / `deliveredAt` / `failedAt` | والمتوقع في `delivery_zones.estimatedMinutes` |
 | من وصّل وبكم | `delivery_orders.agentId`، `agentFee`، `deliveryFee` | |
+| **أسباب فشل التوصيل** (عنوان، عميل، جهة، منطقة) | `delivery_orders.failReasonCode` (`DELIVERY_FAIL_REASONS`) + `failReason` نصاً | أُضيف 2026-12-26، من اللوحة وشاشة الطيار |
+| **زمن عودة المرتجع** (بضاعة معلّقة مع الجهات) وحالتها | `failedAt` → `returnReceivedAt`، وحالة البضاعة على سطر المرتجع (`condition`) | أُضيف 2026-12-26 |
+| أسباب الإلغاء قبل الخروج | `delivery_orders.cancelReason` (`DELIVERY_CANCEL_REASONS`) / `cancelNote` | أُضيف 2026-12-26 |
+| **موثوقية الجهة المالية** (العجز المتكرر) | `delivery_settlements.difference` و`carriedDue` / `previousDue` (المرحَّل والمصفّى)، والإلغاء `cancelReason` / `cancelledAt` | أُضيف 2026-12-26 |
 
 ### المطبخ والطوابير
 
@@ -173,14 +185,14 @@
 
 | الفجوة | لماذا تهم | لماذا لم تُضف |
 |---|---|---|
-| **المبيعات الضائعة**: عميل طلب صنفاً نافداً | الطلب الحقيقي أكبر مما بيع | تحتاج زراً في شاشة الكاشير ("غير متوفر") — ميزة لا حقل |
-| **أمر الشراء** والكمية المطلوبة مقابل المستلمة | نسبة تلبية المورد (fill rate) | المسودة تُعدَّل إلى الفاتورة فتضيع الكمية الأولى؛ تحتاج كيان أمر شراء |
+| **المبيعات الضائعة في الكاشير**: عميل طلب صنفاً نافداً | الطلب الحقيقي أكبر مما بيع | أوامر المكتب تسجّلها من 2026-12-26 (إغلاق ناقصاً بسبب `out_of_stock`)؛ الكاشير يحتاج زراً ("غير متوفر") — ميزة لا حقل |
 | **وقت كل طبق** داخل المحطة | جدولة دقيقة للمطبخ | المحطة تُسجَّل لكل بون (كافٍ للاختناق)؛ الطبق الواحد يحتاج شاشة مطبخ تضغط لكل سطر |
-| **سلسلة التوريد للتصنيع**: أمر الشراء المفتوح وتاريخ وصوله المتوقع | MRP بتواريخ أدق | مسودات الشراء تُحسب "قادماً" بلا تاريخ وصول — يُبنى مع كيان أمر الشراء |
+| **سلسلة التوريد للتصنيع**: تاريخ وصول القادم | MRP بتواريخ أدق | أوامر الشراء المعتمدة تُحسب "قادماً" من 2026-12-26 ومعها `expectedDate`، لكن الـ MRP يجمع القادم كمية واحدة بلا توزيع زمني — التوزيع على الأيام يُبنى مع الخوارزمية |
 | الجدولة التفصيلية للأوامر على المراكز (أي أمر قبل أي) | جدولة الإنتاج (Job-shop) | البيانات كاملة (الطاقة، الأوقات القياسية والفعلية)؛ الخوارزمية نفسها مرحلة 3 |
 | تكلفة الطلبية، نسبة التخزين، مستوى الخدمة | معادلات المخزون | معاملات: تُبنى مع الخوارزمية (القاعدة) |
 | **قراءات حساسات المزرعة** (رطوبة التربة، عداد البئر) | ري بالطلب لا بالموعد | تحتاج تكامل أجهزة (IoT) — المياه تُسجَّل اليوم يدوياً بكميتها ومدتها |
 | **صور الإصابة** في الفحص الميداني | تشخيص أدق وتدريب نماذج | رفع الملفات لا يعمل بلا إنترنت؛ تُضاف حين يُبنى طابور ملفات |
+| **سعر القائمة على سطر المكتب** (المقترح مقابل ما بيع به فعلاً) | قياس تنازلات البائعين عن سعر القائمة | الرأس يحفظ القائمة، وأسطرها تُستبدل عند تعديلها (تاريخها في سجل التدقيق فقط). نسخه على السطر يحتاج حقلاً في أسطر الفاتورة والأمر والعرض (`listPrice` موجود لفاتورة الكاشير) — يُضاف مع تحليل التسعير |
 
 ## ترتيب البناء
 

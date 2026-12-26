@@ -16,6 +16,8 @@ import {
 } from '../src/modules/catalog/entities/product.entity';
 import { TaxRate } from '../src/modules/catalog/entities/tax-rate.entity';
 import { Unit } from '../src/modules/catalog/entities/unit.entity';
+import { PriceList } from '../src/modules/catalog/entities/price-list.entity';
+import { PriceListsService } from '../src/modules/catalog/price-lists.service';
 import { ProductsService } from '../src/modules/catalog/products.service';
 import { InventoryItem } from '../src/modules/inventory/entities/inventory-item.entity';
 import { StockLevel } from '../src/modules/inventory/entities/stock-level.entity';
@@ -149,9 +151,15 @@ describe('sales module', () => {
       dataSource,
       new StockLotsService(),
     );
+    const priceLists = new PriceListsService(
+      dataSource.getRepository(PriceList),
+      dataSource.getRepository(Product),
+      dataSource,
+    );
     customers = new CustomersService(
       dataSource.getRepository(Customer),
       dataSource,
+      priceLists,
     );
     salesSettings = new SalesSettingsService(
       dataSource.getRepository(SalesSettings),
@@ -174,6 +182,7 @@ describe('sales module', () => {
           dataSource,
         ),
       ),
+      priceLists,
     );
     returns = new SalesReturnsService(
       dataSource.getRepository(SalesReturn),

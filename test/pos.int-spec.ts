@@ -19,6 +19,8 @@ import { ProductCategory } from '../src/modules/catalog/entities/product-categor
 import { Product } from '../src/modules/catalog/entities/product.entity';
 import { TaxRate } from '../src/modules/catalog/entities/tax-rate.entity';
 import { Unit } from '../src/modules/catalog/entities/unit.entity';
+import { PriceList } from '../src/modules/catalog/entities/price-list.entity';
+import { PriceListsService } from '../src/modules/catalog/price-lists.service';
 import { ProductsService } from '../src/modules/catalog/products.service';
 import { InventoryItem } from '../src/modules/inventory/entities/inventory-item.entity';
 import { StockLevel } from '../src/modules/inventory/entities/stock-level.entity';
@@ -57,6 +59,8 @@ import {
 import { SalesSettings } from '../src/modules/sales/entities/sales-settings.entity';
 import { SalesInvoicesService } from '../src/modules/sales/sales-invoices.service';
 import { SalesQuotesService } from '../src/modules/sales/sales-quotes.service';
+import { SalesOrder } from '../src/modules/sales/entities/sales-order.entity';
+import { SalesOrdersService } from '../src/modules/sales/sales-orders.service';
 import { SalesReturnsService } from '../src/modules/sales/sales-returns.service';
 import { SalesReturn } from '../src/modules/sales/entities/sales-return.entity';
 import { SalesSettingsService } from '../src/modules/sales/sales-settings.service';
@@ -243,9 +247,15 @@ describe('pos module', () => {
       dataSource,
       new StockLotsService(),
     );
+    const priceLists = new PriceListsService(
+      dataSource.getRepository(PriceList),
+      dataSource.getRepository(Product),
+      dataSource,
+    );
     customers = new CustomersService(
       dataSource.getRepository(Customer),
       dataSource,
+      priceLists,
     );
     const salesSettings = new SalesSettingsService(
       dataSource.getRepository(SalesSettings),
@@ -268,13 +278,27 @@ describe('pos module', () => {
           dataSource,
         ),
       ),
+      priceLists,
     );
     cashiers = new PosCashiersService(dataSource.getRepository(PosCashier));
     quotes = new SalesQuotesService(
       dataSource.getRepository(SalesQuote),
       invoices,
+      new SalesOrdersService(
+        dataSource.getRepository(SalesOrder),
+        invoices,
+        customers,
+        warehouses,
+        salesSettings,
+        stock,
+        dataSource,
+        priceLists,
+      ),
+      customers,
+      warehouses,
       salesSettings,
       dataSource,
+      priceLists,
     );
     pos = new PosService(
       dataSource.getRepository(PosDevice),

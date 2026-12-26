@@ -90,14 +90,16 @@ describe('Purchasing API (e2e)', () => {
     });
     const created = data<{ id: string; lines: { id: string }[] }>(invoice);
     expect(invoice.status).toBe(201);
+    // الرقم يُعطى عند الاعتماد: المسودة بلا رقم
     expect(data(invoice)).toMatchObject({
-      number: 'PI-000001',
+      number: null,
       status: 'draft',
       total: 172.5,
     });
 
     const posted = await post(`/purchasing/invoices/${created.id}/post`);
     expect(posted.status).toBe(200);
+    expect(data(posted)).toMatchObject({ number: 'PI-000001' });
 
     const stockLevels = data<{ data: { quantity: number; avgCost: number }[] }>(
       await get('/inventory/stock'),
@@ -133,6 +135,161 @@ describe('Purchasing API (e2e)', () => {
       await get('/purchasing/summary'),
     );
     expect(summary.payables).toBe(55.25);
+  });
+
+  it('cancels and returns at the purchase cost: the average is restored and no false variance is posted', async () => {
+    tenant = await createTenantFixture(dataSource, {
+      features: [...FEATURES, 'accounting_module'],
+    });
+    expect((await post('/accounting/activate', {})).status).toBe(201);
+    const { productId, supplierId, warehouseId } = await setup();
+    const buy = async (unitPrice: number, supplierReference: string) => {
+      const created = data<{ id: string; lines: { id: string }[] }>(
+        await post('/purchasing/invoices', {
+          supplierId,
+          warehouseId,
+          invoiceDate: TODAY,
+          supplierReference,
+          lines: [{ productId, quantity: 100, unitPrice }],
+        }),
+      );
+      expect(
+        (await post(`/purchasing/invoices/${created.id}/post`)).status,
+      ).toBe(200);
+      return created;
+    };
+    const stock = async () =>
+      data<{ data: { quantity: number; avgCost: number }[] }>(
+        await get('/inventory/stock'),
+      ).data[0];
+
+    const cheap = await buy(1.5, 'A-1');
+    const dear = await buy(2.5, 'A-2');
+    expect(await stock()).toMatchObject({ quantity: 200, avgCost: 2 });
+
+    // مرتجع 10 من الفاتورة الرخيصة بسببه: يخرج بتكلفتها (1.5) لا بالمتوسط (2)
+    expect(
+      (
+        await post('/purchasing/returns', {
+          invoiceId: cheap.id,
+          returnDate: TODAY,
+          reasonCode: 'not_a_reason',
+          lines: [{ invoiceLineId: cheap.lines[0].id, quantity: 10 }],
+        })
+      ).status,
+    ).toBe(400);
+    const ret = data<{ id: string; number: string | null; reasonCode: string }>(
+      await post('/purchasing/returns', {
+        invoiceId: cheap.id,
+        returnDate: TODAY,
+        reasonCode: 'defective',
+        lines: [{ invoiceLineId: cheap.lines[0].id, quantity: 10 }],
+      }),
+    );
+    // المسودة بلا رقم: الرقم عند الاعتماد
+    expect(ret).toMatchObject({ number: null, reasonCode: 'defective' });
+    const postedReturn = await post(`/purchasing/returns/${ret.id}/post`);
+    expect(postedReturn.status).toBe(200);
+    expect(data<{ number: string }>(postedReturn).number).toMatch(/\d+$/);
+    const [returned] = await dataSource.query<{ unitCost: string }[]>(
+      `SELECT "unitCost" FROM stock_movements WHERE "referenceId" = $1`,
+      [ret.id],
+    );
+    expect(Number(returned.unitCost)).toBe(1.5);
+    // (200×2 − 10×1.5) ÷ 190
+    expect((await stock()).avgCost).toBeCloseTo(385 / 190, 3);
+
+    // إلغاء الفاتورة الغالية: تخرج بتكلفتها (2.5)، والمتوسط يعود 1.5
+    expect(
+      (await post(`/purchasing/invoices/${dear.id}/cancel`)).status,
+    ).toBe(200);
+    const after = await stock();
+    expect(after.quantity).toBe(90);
+    expect(after.avgCost).toBeCloseTo(1.5, 4);
+
+    // القيود: المخزون 90 × 1.5، ولا فروقات مخزون وهمية
+    expect(data<{ failed: number }>(await post('/accounting/sync')).failed).toBe(
+      0,
+    );
+    const accounts = data<{ id: string; systemKey: string | null }[]>(
+      await get('/accounting/accounts'),
+    );
+    const closing = async (key: string) =>
+      data<{ closing: number }>(
+        await get(
+          `/accounting/reports/ledger?accountId=${accounts.find((a) => a.systemKey === key)!.id}&from=2000-01-01&to=2099-12-31`,
+        ),
+      ).closing;
+    expect(await closing('inventory')).toBe(135);
+    expect(await closing('inventory_adjustments')).toBe(0);
+  });
+
+  it('dates the stock movement on the invoice day, numbers at posting, and refuses a duplicate supplier reference', async () => {
+    const { productId, supplierId, warehouseId } = await setup();
+    const body = (supplierReference: string, extra: object = {}) => ({
+      supplierId,
+      warehouseId,
+      invoiceDate: TODAY,
+      supplierReference,
+      lines: [{ productId, quantity: 5, unitPrice: 2 }],
+      ...extra,
+    });
+
+    const first = data<{ id: string; number: string | null }>(
+      await post('/purchasing/invoices', body('INV-9')),
+    );
+    expect(first.number).toBeNull();
+    // نفس مرجع المورد (بمسافات/حالة أحرف مختلفة) مرفوض ولو مسودة
+    const dup = await post('/purchasing/invoices', body(' inv-9 '));
+    expect(dup.status).toBe(409);
+    expect((dup.body as { message: string }).message).toContain('INV-9');
+    // مورد آخر بنفس المرجع: مسموح
+    const other = data<{ id: string }>(
+      await post('/purchasing/suppliers', { name: 'مورد ثانٍ' }),
+    ).id;
+    expect(
+      (
+        await post('/purchasing/invoices', {
+          ...body('INV-9'),
+          supplierId: other,
+        })
+      ).status,
+    ).toBe(201);
+
+    // مسودة ثانية تُعتمد أولاً: تأخذ الرقم الأول (الترقيم عند الاعتماد)
+    const second = data<{ id: string }>(
+      await post('/purchasing/invoices', body('INV-10')),
+    );
+    const postedSecond = data<{ number: string }>(
+      await post(`/purchasing/invoices/${second.id}/post`),
+    );
+    const postedFirst = data<{ number: string }>(
+      await post(`/purchasing/invoices/${first.id}/post`),
+    );
+    expect(postedSecond.number).toBe('PI-000001');
+    expect(postedFirst.number).toBe('PI-000002');
+
+    // فاتورة بتاريخ ماضٍ: حركة المخزون أول يوم الفاتورة بتوقيت الشركة لا الآن
+    const [movement] = await dataSource.query<{ occurredAt: Date }[]>(
+      `SELECT "occurredAt" FROM stock_movements WHERE "referenceId" = $1`,
+      [first.id],
+    );
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Riyadh',
+    }).format(movement.occurredAt);
+    expect(day).toBe(TODAY);
+    expect(movement.occurredAt.getTime()).toBeLessThan(
+      Date.now() - 24 * 60 * 60 * 1000,
+    );
+
+    // الملغاة لا تحجز المرجع
+    const third = data<{ id: string }>(
+      await post('/purchasing/invoices', body('INV-11')),
+    );
+    await post(`/purchasing/invoices/${third.id}/cancel`);
+    expect(
+      (await post('/purchasing/invoices', body('INV-11'))).status,
+    ).toBe(201);
   });
 
   it('rejects invalid input with 400', async () => {

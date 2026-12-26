@@ -82,6 +82,20 @@ export function dayKeyInZone(date: Date, zone: string): string {
   return DateTime.fromJSDate(date, { zone }).toFormat(DAY_FORMAT);
 }
 
+/**
+ * لحظة حركة المخزون لمستند مؤرَّخ بيوم (فاتورة شراء، مرتجع، فاتورة مكتب):
+ * يومه اليوم (أو لاحق) ← الآن؛ مؤرَّخ للخلف ← بداية يومه بتوقيت الشركة. فتقع
+ * الحركة في اليوم الذي يقع فيه قيده، وتتطابق تقارير المخزون والحسابات.
+ */
+export function documentMoment(
+  day: string,
+  zone: string,
+  now: Date = new Date(),
+): Date {
+  if (dayKeyInZone(now, zone) <= day.slice(0, 10)) return now;
+  return startOfDayInZone(day, zone) ?? now;
+}
+
 /** دقيقة اليوم (0–1439) للّحظة بتوقيت المنطقة */
 export function minutesOfDayInZone(date: Date, zone: string): number {
   const local = DateTime.fromJSDate(date, { zone });

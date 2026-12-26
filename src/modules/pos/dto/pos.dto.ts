@@ -539,6 +539,16 @@ export class PosReturnLineOp {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001)
   quantity!: number;
+
+  /**
+   * حالة البضاعة المرتجعة: sellable (تعود للبيع، الافتراضي) أو damaged (تُشطب
+   * تالفاً بعد دخولها). نص حر عمداً: قيمة لا يعرفها السيرفر تُهمل (سليمة)
+   * ولا تُرفض عملية وقعت.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  condition?: string;
 }
 
 export class PosReturnOp {
@@ -578,6 +588,15 @@ export class PosReturnOp {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  /**
+   * سبب المرتجع من قائمة SalesReturnReason (عيب، صنف خطأ، غيّر رأيه…). نص حر
+   * عمداً: قيمة لا يعرفها السيرفر تُهمل ولا تُرفض عملية وقعت.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  reasonCode?: string;
 }
 
 /** إيداع نقد في الدرج أو سحبه خلال الوردية */

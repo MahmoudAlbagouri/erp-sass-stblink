@@ -46,6 +46,10 @@ import {
   SUPPLIER_SETTLEMENT,
 } from '../../common/utils/settlement-allocation.util';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
+import {
+  documentMoment,
+  tenantTimezoneOf,
+} from '../../common/utils/timezone.util';
 
 const REFERENCE_TYPE = 'purchase_return';
 const NUMBER_PREFIX = 'PR-';
@@ -162,17 +166,14 @@ export class PurchaseReturnsService {
       const purchaseReturn = await manager.save(
         manager.create(PurchaseReturn, {
           tenantId,
-          number: await nextDocumentNumber(
-            manager,
-            'purchase_returns',
-            NUMBER_PREFIX,
-            tenantId,
-          ),
+          // الرقم عند الاعتماد: المسودة الملغاة لا تترك فجوة
+          number: null,
           invoiceId: invoice.id,
           supplierId: invoice.supplierId,
           warehouseId: invoice.warehouseId,
           returnDate: dto.returnDate,
           reason: dto.reason ?? null,
+          reasonCode: dto.reasonCode ?? null,
           createdById: userId ?? null,
           subtotal: sumMoney(lines.map((l) => l.subtotal)),
           taxTotal: sumMoney(lines.map((l) => l.taxAmount)),
@@ -237,6 +238,16 @@ export class PurchaseReturnsService {
         );
       }
 
+      const number =
+        purchaseReturn.number ??
+        (await nextDocumentNumber(
+          manager,
+          'purchase_returns',
+          NUMBER_PREFIX,
+          tenantId,
+        ));
+      const zone = await tenantTimezoneOf(manager, tenantId);
+
       await this.stock.apply(
         manager,
         tenantId,
@@ -245,14 +256,22 @@ export class PurchaseReturnsService {
           productId: line.productId,
           type: StockMovementType.PURCHASE_RETURN,
           quantity: -line.baseQuantity,
-          note: `مرتجع شراء ${purchaseReturn.number}`,
+          // تخرج بتكلفة شرائها ويعود متوسط التكلفة لما كان قبلها
+          reverseCost: invoiceLines.get(line.invoiceLineId)?.unitCost,
+          note: `مرتجع شراء ${number}`,
           // من الدفعات التي أدخلتها فاتورة الشراء نفسها
           lotsFrom: {
             referenceType: PURCHASE_INVOICE_REFERENCE,
             referenceId: invoice.id,
           },
         })),
-        { referenceType: REFERENCE_TYPE, referenceId: id, userId },
+        {
+          referenceType: REFERENCE_TYPE,
+          referenceId: id,
+          userId,
+          // حركة المرتجع في يومه (المؤرَّخ للخلف: بداية يومه) كقيده
+          occurredAt: documentMoment(purchaseReturn.returnDate, zone),
+        },
       );
 
       await manager.update(
@@ -269,6 +288,7 @@ export class PurchaseReturnsService {
         PurchaseReturn,
         { id, tenantId },
         {
+          number,
           status: PurchaseReturnStatus.POSTED,
           postedAt: new Date(),
           postedById: userId ?? null,

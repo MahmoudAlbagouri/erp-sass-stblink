@@ -29,6 +29,8 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { DeliveryService } from './delivery.service';
 import {
   AssignDeliveryOrderDto,
+  CancelDeliveryOrderDto,
+  CancelDeliverySettlementDto,
   CreateDeliveryAgentDto,
   CreateDeliveryOrderDto,
   CreateDeliverySettlementDto,
@@ -37,6 +39,7 @@ import {
   DeliveryOrderQueryDto,
   DeliverySettlementQueryDto,
   FailDeliveryOrderDto,
+  ReceiveDeliveryReturnDto,
   UpdateDeliveryAgentDto,
   UpdateDeliveryZoneDto,
 } from './dto/delivery.dto';
@@ -123,7 +126,7 @@ export class DeliveryController {
     return this.delivery.deliver(id, tenantId);
   }
 
-  /** لم يُسلَّم: مرتجع كامل وتعود البضاعة */
+  /** لم يُسلَّم: البضاعة تبقى مع الجهة حتى تُستلم في المخزن (receive-return) */
   @Post('orders/:id/fail')
   @HttpCode(HttpStatus.OK)
   @Permissions(PERMS.DELIVERY_MANAGE)
@@ -136,16 +139,33 @@ export class DeliveryController {
     return this.delivery.fail(id, dto, tenantId, user.id);
   }
 
-  /** إلغاء قبل الخروج */
+  /**
+   * استلام بضاعة أوردر لم يُسلَّم في المخزن: مرتجع كامل يعيدها (أو يخرجها
+   * تالفة) ويُسقط قيمتها عن ذمة الجهة
+   */
+  @Post('orders/:id/receive-return')
+  @HttpCode(HttpStatus.OK)
+  @Permissions(PERMS.DELIVERY_MANAGE)
+  receiveReturn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReceiveDeliveryReturnDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.delivery.receiveReturn(id, dto, tenantId, user.id);
+  }
+
+  /** إلغاء قبل الخروج (بسببه) */
   @Post('orders/:id/cancel')
   @HttpCode(HttpStatus.OK)
   @Permissions(PERMS.DELIVERY_MANAGE)
   cancel(
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDeliveryOrderDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.delivery.cancel(id, tenantId, user.id);
+    return this.delivery.cancel(id, tenantId, user.id, dto);
   }
 
   // ─── الطيارون وشركات الشحن ───────────────────────────────────
@@ -284,7 +304,7 @@ export class DeliveryController {
     return this.delivery.findSettlement(id, tenantId);
   }
 
-  /** تسوية طيار أو شركة شحن: استلام ما حصّلته بعد رسومها */
+  /** تسوية طيار أو شركة شحن: استلام ما حصّلته بعد رسومها (والعجز يُرحَّل أو يُشطب) */
   @Post('settlements')
   @Permissions(PERMS.DELIVERY_SETTLE)
   settle(
@@ -293,5 +313,18 @@ export class DeliveryController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.delivery.settle(dto, tenantId, user.id);
+  }
+
+  /** إلغاء آخر تسوية للجهة (بسببها): أوردراتها تعود غير مسوّاة وقيدها يُعكس */
+  @Post('settlements/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Permissions(PERMS.DELIVERY_SETTLE)
+  cancelSettlement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDeliverySettlementDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.delivery.cancelSettlement(id, dto, tenantId, user.id);
   }
 }

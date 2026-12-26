@@ -139,6 +139,181 @@ describe('Inventory API (e2e)', () => {
     expect(summary.value).toBe(142.5);
   });
 
+  it('records the transfer shortage reason and posts the transfer between branches', async () => {
+    tenant = await createTenantFixture(dataSource, {
+      features: [...FEATURES, 'accounting_module'],
+    });
+    expect((await post('/accounting/activate', {})).status).toBe(201);
+    const productId = await createProduct('زيت 1 لتر');
+    const mainId = await mainWarehouseId();
+    const mainBranch = data<{ id: string }[]>(await get('/branches'))[0].id;
+    const north = data<{ id: string }>(
+      await post('/branches', { name: 'فرع الشمال' }),
+    ).id;
+    const northWarehouse = data<{ id: string }>(
+      await post('/inventory/warehouses', {
+        name: 'مخزن الشمال',
+        branchId: north,
+      }),
+    ).id;
+    await post('/inventory/adjustments', {
+      warehouseId: mainId,
+      type: 'opening',
+      lines: [{ productId, quantity: 100, unitCost: 1.5 }],
+    });
+
+    const transferId = data<{ id: string }>(
+      await post('/inventory/transfers', {
+        fromWarehouseId: mainId,
+        toWarehouseId: northWarehouse,
+        lines: [{ productId, quantity: 40 }],
+      }),
+    ).id;
+    await post(`/inventory/transfers/${transferId}/send`);
+    expect(
+      (
+        await post(`/inventory/transfers/${transferId}/receive`, {
+          lines: [
+            { productId, receivedQuantity: 38, shortageReason: 'nope' },
+          ],
+        })
+      ).status,
+    ).toBe(400);
+    const received = data<{
+      lines: { receivedQuantity: number; shortageReason: string | null }[];
+    }>(
+      await post(`/inventory/transfers/${transferId}/receive`, {
+        lines: [
+          {
+            productId,
+            receivedQuantity: 38,
+            shortageReason: 'damaged_in_transit',
+          },
+        ],
+      }),
+    );
+    expect(received.lines[0]).toMatchObject({
+      receivedQuantity: 38,
+      shortageReason: 'damaged_in_transit',
+    });
+
+    // القيد: 40 خرجت من مخزون الفرع الرئيسي، 38 دخلت مخزون الشمال، والعجز
+    // (2 × 1.5) إلى فروقات المخزون على الفرع المرسِل
+    expect(data<{ failed: number }>(await post('/accounting/sync')).failed).toBe(
+      0,
+    );
+    const accounts = data<{ id: string; systemKey: string | null }[]>(
+      await get('/accounting/accounts'),
+    );
+    const closing = async (key: string, branchId?: string) =>
+      data<{ closing: number }>(
+        await get(
+          `/accounting/reports/ledger?accountId=${accounts.find((a) => a.systemKey === key)!.id}&from=2000-01-01&to=2099-12-31${branchId ? `&branchId=${branchId}` : ''}`,
+        ),
+      ).closing;
+    expect(await closing('inventory')).toBe(147);
+    expect(await closing('inventory', mainBranch)).toBe(90);
+    expect(await closing('inventory', north)).toBe(57);
+    expect(await closing('inventory_adjustments', mainBranch)).toBe(3);
+    const transferEntries = data<{ data: unknown[] }>(
+      await get('/accounting/journals?limit=100&sourceType=stock_transfer'),
+    ).data;
+    expect(transferEntries).toHaveLength(1);
+  });
+
+  it('keeps movements that happened after the count, and records the variance reason', async () => {
+    const water = await createProduct('مياه معدنية');
+    const warehouseId = await mainWarehouseId();
+    await post('/inventory/adjustments', {
+      warehouseId,
+      type: 'opening',
+      lines: [{ productId: water, quantity: 10, unitCost: 1 }],
+    });
+    await dataSource.query(
+      `UPDATE stock_movements SET "occurredAt" = now() - interval '2 hours'`,
+    );
+    const id = data<{ id: string }>(
+      await post('/inventory/stocktakes', { warehouseId, lines: [] }),
+    ).id;
+
+    // عُدّ 7 قبل نصف ساعة (الرصيد وقتها 10: عجز 3)
+    const countedAt = new Date(Date.now() - 30 * 60_000).toISOString();
+    await post(`/inventory/stocktakes/${id}/counts`, {
+      counts: [{ productId: water, countedQuantity: 7, countedAt }],
+    });
+    // بعد العدّ: خرجت قطعتان (بيع/تسوية) قبل الاعتماد
+    expect(
+      (
+        await post('/inventory/adjustments', {
+          warehouseId,
+          type: 'adjustment',
+          reason: 'internal_use',
+          lines: [{ productId: water, quantity: -2 }],
+        })
+      ).status,
+    ).toBe(201);
+
+    // المراجعة: الرصيد وقت العدّ (لا الآن) وما تحرك بعده، والسبب يُحفظ
+    const draft = data<{
+      updatedAt: string;
+      lines: {
+        productId: string;
+        currentQuantity: number;
+        movedSinceCount: number;
+      }[];
+    }>(await get(`/inventory/stocktakes/${id}`));
+    expect(draft.lines[0]).toMatchObject({
+      currentQuantity: 10,
+      movedSinceCount: -2,
+    });
+    expect(
+      (
+        await api()
+          .patch(`/inventory/stocktakes/${id}`)
+          .set(auth(tenant.adminToken))
+          .send({
+            lines: [{ productId: water, countedQuantity: 7, reason: 'nope' }],
+            expectedUpdatedAt: draft.updatedAt,
+          })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await api()
+          .patch(`/inventory/stocktakes/${id}`)
+          .set(auth(tenant.adminToken))
+          .send({
+            lines: [{ productId: water, countedQuantity: 7, reason: 'theft' }],
+            expectedUpdatedAt: draft.updatedAt,
+          })
+      ).status,
+    ).toBe(200);
+
+    // الاعتماد: 7 المعدودة − 2 خرجتا بعد العدّ = 5 (لا 7)، والفرق 3 فقط
+    expect((await post(`/inventory/stocktakes/${id}/post`)).status).toBe(200);
+    const levels = data<{ data: { productId: string; quantity: number }[] }>(
+      await get(`/inventory/stock?warehouseId=${warehouseId}`),
+    ).data;
+    expect(levels.find((l) => l.productId === water)?.quantity).toBe(5);
+    const [movement] = await dataSource.query<
+      { quantity: string; reason: string }[]
+    >(
+      `SELECT "quantity", "reason" FROM stock_movements
+        WHERE "referenceType" = 'stocktake' AND "referenceId" = $1`,
+      [id],
+    );
+    expect(Number(movement.quantity)).toBe(-3);
+    expect(movement.reason).toBe('theft');
+    const posted = data<{
+      lines: { expectedQuantity: number; countedQuantity: number; reason: string }[];
+    }>(await get(`/inventory/stocktakes/${id}`));
+    expect(posted.lines[0]).toMatchObject({
+      expectedQuantity: 10,
+      countedQuantity: 7,
+      reason: 'theft',
+    });
+  });
+
   it('counts a stocktake from several devices, offline-safe', async () => {
     const units = data<{ id: string }[]>(await get('/catalog/units'));
     const water = data<{ id: string }>(
@@ -167,6 +342,10 @@ describe('Inventory API (e2e)', () => {
         { productId: rice, quantity: 4, unitCost: 3 },
       ],
     });
+    // الرصيد كان على الرف قبل العدّ (العدّ أدناه بأوقات ماضية)
+    await dataSource.query(
+      `UPDATE stock_movements SET "occurredAt" = now() - interval '2 hours'`,
+    );
 
     // يبدأ فارغاً ويُعدّ من شاشة العدّ — ولا يُعتمد فارغاً
     const created = await post('/inventory/stocktakes', {

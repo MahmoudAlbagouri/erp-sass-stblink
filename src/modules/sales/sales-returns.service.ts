@@ -22,13 +22,25 @@ import {
   computeReturnShare,
   sumMoney,
 } from '../../common/utils/document-totals.util';
+import { randomUUID } from 'crypto';
+import {
+  SALES_RETURN_REASONS,
+  type ReturnCondition,
+  type SalesReturnReason,
+} from '../../common/constants/commerce-reasons';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
-import { tenantTimezoneOf } from '../../common/utils/timezone.util';
+import {
+  documentMoment,
+  tenantTimezoneOf,
+} from '../../common/utils/timezone.util';
 import {
   assertWarehouseVisible,
   restrictToScopedWarehouses,
 } from '../branches/branch-scope';
-import { StockMovementType } from '../inventory/entities/stock-movement.entity';
+import {
+  StockAdjustmentReason,
+  StockMovementType,
+} from '../inventory/entities/stock-movement.entity';
 import { StockService } from '../inventory/stock.service';
 import {
   CreateSalesReturnDto,
@@ -69,10 +81,12 @@ export interface PosReturnInput {
   deviceId: string;
   shiftId: string;
   /** السطر بترتيبه في الفاتورة (الجهاز لا يعرف معرّفات السيرفر) */
-  lines: { lineIndex: number; quantity: number }[];
+  lines: { lineIndex: number; quantity: number; condition?: string }[];
   refundMethod: SalesPaymentMethod;
   refundAmount: number;
   reason?: string | null;
+  /** من الجهاز نصاً: ما لا يعرفه السيرفر يُهمل (العملية وقعت) */
+  reasonCode?: string | null;
 }
 
 export interface ShiftRefunds {
@@ -92,7 +106,11 @@ interface ReturnLineDraft {
   subtotal: number;
   taxAmount: number;
   total: number;
+  condition: ReturnCondition;
 }
+
+/** فروقات المرتجع التالف تُرحَّل كتسوية مخزون (قيد «تسوية مخزون») */
+const ADJUSTMENT_REFERENCE = 'adjustment';
 
 /**
  * مرتجعات البيع (إشعارات دائنة): إعادة بضاعة من فاتورة صادرة. المرتجع يرث
@@ -176,6 +194,7 @@ export class SalesReturnsService {
       this.persist(manager, invoice, lines, {
         returnDate: dto.returnDate,
         reason: dto.reason,
+        reasonCode: dto.reasonCode,
         userId,
       }),
     );
@@ -190,6 +209,7 @@ export class SalesReturnsService {
     fields: {
       returnDate: string;
       reason?: string | null;
+      reasonCode?: SalesReturnReason | null;
       userId?: string;
       uuid?: string;
       deviceId?: string;
@@ -204,6 +224,7 @@ export class SalesReturnsService {
         warehouseId: invoice.warehouseId,
         returnDate: fields.returnDate,
         reason: fields.reason ?? null,
+        reasonCode: fields.reasonCode ?? null,
         createdById: fields.userId ?? null,
         uuid: fields.uuid ?? null,
         deviceId: fields.deviceId ?? null,
@@ -251,7 +272,12 @@ export class SalesReturnsService {
       input.lines.map((line) => {
         const source = byIndex.get(line.lineIndex);
         if (!source) throw new BadRequestException('سطر ليس ضمن هذه الفاتورة');
-        return { invoiceLineId: source.id, quantity: line.quantity };
+        return {
+          invoiceLineId: source.id,
+          quantity: line.quantity,
+          // قيمة لا يعرفها السيرفر = سليمة (لا تُرفض عملية وقعت)
+          condition: line.condition === 'damaged' ? 'damaged' : 'sellable',
+        };
       }),
       await moneyDecimalsOf(this.dataSource.manager, tenantId),
     );
@@ -262,6 +288,7 @@ export class SalesReturnsService {
         // يوم المرتجع بتوقيت الشركة، لا بساعة السيرفر
         returnDate: dateOnly(input.issuedAt, zone),
         reason: input.reason,
+        reasonCode: knownReturnReason(input.reasonCode),
         userId,
         uuid: input.uuid,
         deviceId: input.deviceId,
@@ -298,7 +325,12 @@ export class SalesReturnsService {
     fields: {
       returnDate: string;
       reason?: string | null;
+      reasonCode?: SalesReturnReason | null;
+      /** حالة البضاعة كلها (أوردر عاد تالفاً) — الافتراضي سليمة */
+      condition?: ReturnCondition;
       refund?: IssueSalesReturnDto['refund'];
+      /** لحظة المرتجع الفعلية (الافتراضي الآن) */
+      issuedAt?: Date;
     },
     tenantId: string,
     userId?: string,
@@ -312,6 +344,7 @@ export class SalesReturnsService {
           quantity: new Decimal(line.quantity)
             .minus(line.returnedQuantity)
             .toNumber(),
+          condition: fields.condition,
         }))
         .filter((line) => line.quantity > 0),
       await moneyDecimalsOf(manager, tenantId),
@@ -323,6 +356,7 @@ export class SalesReturnsService {
     const returnId = await this.persist(manager, invoice, lines, {
       returnDate: fields.returnDate,
       reason: fields.reason,
+      reasonCode: fields.reasonCode,
       userId,
     });
     await this.issueWithin(
@@ -333,7 +367,7 @@ export class SalesReturnsService {
         : {},
       tenantId,
       userId,
-      { snapRefund: true },
+      { snapRefund: true, issuedAt: fields.issuedAt },
     );
     return returnId;
   }
@@ -453,6 +487,10 @@ export class SalesReturnsService {
       }
 
       const issuedAt = options.issuedAt ?? new Date();
+      const zone = await tenantTimezoneOf(manager, tenantId);
+      // حركة المرتجع في يومه: مرتجع مكتب مؤرَّخ للخلف ← بداية يومه، كقيده
+      const occurredAt =
+        options.issuedAt ?? documentMoment(salesReturn.returnDate, zone);
       const ownCost = await this.ownCosts(
         manager,
         tenantId,
@@ -481,7 +519,7 @@ export class SalesReturnsService {
           referenceType: REFERENCE_TYPE,
           referenceId: id,
           userId,
-          occurredAt: issuedAt,
+          occurredAt,
         },
       );
 
@@ -520,16 +558,44 @@ export class SalesReturnsService {
         tenantId,
       );
 
+      // ─── التالف: دخل بتكلفته ودفعاته، ثم يُشطب بتسوية «تالف» ───
+      const damaged = lines.filter(
+        (line) =>
+          line.condition === 'damaged' &&
+          invoiceLines.get(line.invoiceLineId)!.isStocked,
+      );
+      if (damaged.length) {
+        await this.stock.apply(
+          manager,
+          tenantId,
+          damaged.map((line) => ({
+            warehouseId: salesReturn.warehouseId,
+            productId: line.productId,
+            type: StockMovementType.ADJUSTMENT,
+            quantity: -line.baseQuantity,
+            reason: StockAdjustmentReason.DAMAGE,
+            note: `مرتجع تالف ${number}`,
+            // من الدفعات التي عاد إليها المرتجع نفسه
+            lotsFrom: { referenceType: REFERENCE_TYPE, referenceId: id },
+          })),
+          {
+            referenceType: ADJUSTMENT_REFERENCE,
+            referenceId: randomUUID(),
+            userId,
+            occurredAt,
+            // دخل للتو: صافيه على الرصيد صفر، فلا يُرفض لرصيد سالب سابق
+            allowNegative: true,
+          },
+        );
+      }
+
       if (dto.refund && refund > 0) {
         await recordPayment(manager, tenantId, {
           customerId: invoice.customerId,
           invoiceId: invoice.id,
           salesReturnId: id,
           direction: PaymentDirection.OUT,
-          paymentDate: dateOnly(
-            issuedAt,
-            await tenantTimezoneOf(manager, tenantId),
-          ),
+          paymentDate: dateOnly(issuedAt, zone),
           amount: refund,
           method: dto.refund.method,
           reference: dto.refund.reference,
@@ -633,7 +699,11 @@ export class SalesReturnsService {
 /** أسطر المرتجع من أسطر الفاتورة: السعر والضريبة بنسبة الكمية المُرجعة */
 function buildLines(
   invoice: SalesInvoice,
-  inputs: { invoiceLineId: string; quantity: number }[],
+  inputs: {
+    invoiceLineId: string;
+    quantity: number;
+    condition?: ReturnCondition;
+  }[],
   decimals: number,
 ): ReturnLineDraft[] {
   assertReturnable(invoice);
@@ -662,8 +732,18 @@ function buildLines(
         .toDecimalPlaces(4)
         .toNumber(),
       ...computeReturnShare(source, input.quantity, decimals),
+      condition: input.condition ?? 'sellable',
     };
   });
+}
+
+/** سبب من الجهاز نصاً: المعروف يُحفظ، وغيره يُهمل */
+function knownReturnReason(
+  code: string | null | undefined,
+): SalesReturnReason | null {
+  return SALES_RETURN_REASONS.includes(code as SalesReturnReason)
+    ? (code as SalesReturnReason)
+    : null;
 }
 
 function assertReturnable(invoice: SalesInvoice): void {

@@ -20,8 +20,13 @@ import {
   reallocateParty,
 } from '../../common/utils/settlement-allocation.util';
 import {
+  PriceListsService,
+  ResolvedPrices,
+} from '../catalog/price-lists.service';
+import {
   CreateCustomerDto,
   CustomerQueryDto,
+  ResolveSalesPricesDto,
   StatementQueryDto,
   UpdateCustomerDto,
 } from './dto/sales.dto';
@@ -91,6 +96,7 @@ export class CustomersService {
     @InjectRepository(Customer)
     private readonly customers: Repository<Customer>,
     private readonly dataSource: DataSource,
+    private readonly priceLists: PriceListsService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -142,6 +148,8 @@ export class CustomersService {
   async findOne(id: string, tenantId: string): Promise<Customer> {
     const { entities, raw } = await this.customers
       .createQueryBuilder('customer')
+      .leftJoin('customer.priceList', 'priceList')
+      .addSelect(['priceList.id', 'priceList.name'])
       .addSelect(CUSTOMER_BALANCE_SQL, 'balance')
       .where('customer.id = :id AND customer.tenantId = :tenantId', {
         id,
@@ -153,6 +161,28 @@ export class CustomersService {
     if (!customer) throw new NotFoundException('العميل غير موجود');
     customer.balance = Number(raw[0].balance);
     return customer;
+  }
+
+  /**
+   * ما على العميل داخل معاملة المستدعي — بعد قفل العميل (`lockParty`) يكون
+   * رقماً لا يتغير حتى نهاية المعاملة: أساس فحص حد الائتمان عند الإصدار.
+   */
+  async balanceWithin(
+    manager: EntityManager,
+    id: string,
+    tenantId: string,
+  ): Promise<number> {
+    const row = await manager
+      .getRepository(Customer)
+      .createQueryBuilder('customer')
+      .withDeleted()
+      .select(CUSTOMER_BALANCE_SQL, 'balance')
+      .where('customer.id = :id AND customer.tenantId = :tenantId', {
+        id,
+        tenantId,
+      })
+      .getRawOne<{ balance: string }>();
+    return Number(row?.balance ?? 0);
   }
 
   /**
@@ -348,9 +378,30 @@ export class CustomersService {
     };
   }
 
+  /**
+   * أسعار أسطر مستند بيع: القائمة المرسلة (null = سعر الصنف)، وإن لم تُرسل
+   * فقائمة العميل.
+   */
+  async resolvePrices(
+    dto: ResolveSalesPricesDto,
+    tenantId: string,
+  ): Promise<ResolvedPrices> {
+    let priceListId = dto.priceListId;
+    if (priceListId === undefined && dto.customerId) {
+      const customer = await this.customers.findOne({
+        where: { id: dto.customerId, tenantId },
+        select: ['id', 'priceListId'],
+      });
+      if (!customer) throw new NotFoundException('العميل غير موجود');
+      priceListId = customer.priceListId ?? null;
+    }
+    return this.priceLists.resolve(tenantId, priceListId, dto.lines, dto.date);
+  }
+
   // ══════════════════════════ الكتابة ══════════════════════════
 
   async create(dto: CreateCustomerDto, tenantId: string): Promise<Customer> {
+    await this.priceLists.assertBelongs(tenantId, dto.priceListId);
     const id = await this.dataSource.transaction(async (manager) => {
       const customer = await manager.save(
         manager.create(Customer, {
@@ -377,6 +428,9 @@ export class CustomersService {
     tenantId: string,
   ): Promise<Customer> {
     const before = await this.findOne(id, tenantId);
+    if (dto.priceListId && dto.priceListId !== before.priceListId) {
+      await this.priceLists.assertBelongs(tenantId, dto.priceListId);
+    }
     await this.dataSource.transaction(async (manager) => {
       await manager.update(Customer, { id, tenantId }, dto);
       // الرصيد الافتتاحي أول ما تسدّده الدفعات على الحساب: تغيّره يعيد التوزيع

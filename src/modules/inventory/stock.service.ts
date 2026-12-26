@@ -32,6 +32,11 @@ import {
 import { Warehouse } from './entities/warehouse.entity';
 import { WarehousesService } from './warehouses.service';
 import { StockLotsService } from './stock-lots.service';
+import {
+  reservationKey,
+  reservedByLevel,
+  reservedQuantities,
+} from './stock-reservations';
 import { StockLotSource } from './entities/stock-lot.entity';
 import type {
   LotAllocation,
@@ -57,10 +62,24 @@ export interface StockEntry {
   /** بديل عن quantity: اجعل الرصيد يساوي هذه القيمة (الجرد) */
   targetQuantity?: number;
   /**
+   * مع targetQuantity: لحظة عدّ الكمية. الهدف = المعدود + صافي حركات الصنف في
+   * المخزن بعدها (بيع أو شراء أو تحويل وقع بعد العدّ وقبل الاعتماد)، فلا يعود
+   * على الورق ما بيع بعد العدّ ولا يُمحى ما دخل. بيع وقع قبل العدّ ورُفع بعده
+   * (كاشير بلا إنترنت) وقته قبل العدّ، فيُعتبر خارجاً وقتها — وهذا صحيح.
+   */
+  targetAsOf?: Date;
+  /**
    * تكلفة الوحدة لبضاعة داخلة بتكلفة جديدة (شراء / رصيد افتتاحي) — تدخل في
    * المتوسط المرجّح. بدونها تُسجَّل الحركة بالمتوسط الحالي ولا يتغيّر.
    */
   unitCost?: number;
+  /**
+   * لكمية خارجة تعكس دخولاً سابقاً (إلغاء فاتورة شراء أو مرتجعها): تخرج
+   * بتكلفة دخولها ويعود متوسط التكلفة لما كان قبلها، بدل أن تخرج بالمتوسط
+   * فيبقى مشوّهاً ويظهر فرق وهمي في تسويات المخزون. إن لم يبقَ رصيد بعدها (أو
+   * صارت قيمة الباقي سالبة) تخرج بالمتوسط كالمعتاد.
+   */
+  reverseCost?: number;
   note?: string;
   /** سبب التسوية اليدوية (يُحفظ على الحركة لتحليل الهالك) */
   reason?: StockAdjustmentReason;
@@ -110,6 +129,10 @@ export interface StockRow {
   sku: string;
   unit: string | null;
   quantity: number;
+  /** محجوز لأوامر بيع مؤكدة لم تصدر فواتيرها */
+  reservedQuantity: number;
+  /** المتاح = الرصيد − المحجوز (قد يكون سالباً: وعدنا بأكثر مما عندنا) */
+  availableQuantity: number;
   minQuantity: number | null;
   avgCost: number;
   value: number;
@@ -135,6 +158,10 @@ export interface StockLookupRow {
   unit: string | null;
   allowsFractions: boolean;
   quantity: number;
+  /** محجوز لأوامر بيع مؤكدة لم تُسلَّم */
+  reservedQuantity: number;
+  /** المتاح للبيع = الرصيد − المحجوز */
+  availableQuantity: number;
   avgCost: number;
   /** يتتبع دفعاته: الداخل يحتاج رقم دفعة */
   trackLots: boolean;
@@ -214,6 +241,20 @@ export class StockService {
       );
     }
     return results;
+  }
+
+  /**
+   * يقفل أصنافاً بنفس قفل الحركات وترتيبها: من يقرأ الرصيد ليقرر عليه (تأكيد
+   * أمر بيع يحجز) لا يتداخل مع حركة على نفس الصنف.
+   */
+  async lockProducts(
+    manager: EntityManager,
+    tenantId: string,
+    productIds: string[],
+  ): Promise<void> {
+    for (const productId of [...new Set(productIds)].sort()) {
+      await this.lockItem(manager, tenantId, productId);
+    }
   }
 
   /** تعديل الكمية "في الطريق" لصنف (إرسال تحويل +، استلامه أو إلغاؤه −) */
@@ -359,8 +400,19 @@ export class StockService {
       .getManyAndCount();
 
     const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
+    const reserved = await reservedByLevel(
+      this.dataSource.manager,
+      tenantId,
+      rows,
+    );
     return paginated(
-      rows.map((row) => toStockRow(row, decimals)),
+      rows.map((row) =>
+        toStockRow(
+          row,
+          decimals,
+          reserved.get(reservationKey(row.warehouseId, row.productId)) ?? 0,
+        ),
+      ),
       total,
       page,
       limit,
@@ -487,25 +539,43 @@ export class StockService {
     if (products.length === 0) return [];
 
     const productIds = products.map((p) => p.id);
-    const [levels, items] = await Promise.all([
+    const [levels, items, reserved] = await Promise.all([
       this.levels.find({
         where: { tenantId, warehouseId, productId: In(productIds) },
       }),
       this.items.find({ where: { tenantId, productId: In(productIds) } }),
+      reservedQuantities(
+        this.dataSource.manager,
+        tenantId,
+        warehouseId,
+        productIds,
+        {},
+      ),
     ]);
     const quantityOf = new Map(levels.map((l) => [l.productId, l.quantity]));
     const costOf = new Map(items.map((i) => [i.productId, i.avgCost]));
 
-    return products.map((product) => ({
-      productId: product.id,
-      name: product.name,
-      sku: product.sku,
-      unit: product.baseUnit?.name ?? null,
-      allowsFractions: product.baseUnit?.allowsFractions ?? false,
-      quantity: quantityOf.get(product.id) ?? 0,
-      avgCost: costOf.get(product.id) ?? 0,
-      trackLots: product.trackLots,
-    }));
+    return products.map((product) => {
+      const quantity = quantityOf.get(product.id) ?? 0;
+      const reservedQuantity = (reserved.get(product.id) ?? new Decimal(0))
+        .toDecimalPlaces(4)
+        .toNumber();
+      return {
+        productId: product.id,
+        name: product.name,
+        sku: product.sku,
+        unit: product.baseUnit?.name ?? null,
+        allowsFractions: product.baseUnit?.allowsFractions ?? false,
+        quantity,
+        reservedQuantity,
+        availableQuantity: new Decimal(quantity)
+          .minus(reservedQuantity)
+          .toDecimalPlaces(4)
+          .toNumber(),
+        avgCost: costOf.get(product.id) ?? 0,
+        trackLots: product.trackLots,
+      };
+    });
   }
 
   /** أرصدة أصناف محددة في مخزن (الغائب = صفر) */
@@ -538,10 +608,25 @@ export class StockService {
       entry.productId,
     );
 
-    const delta =
-      entry.targetQuantity !== undefined
-        ? new Decimal(entry.targetQuantity).minus(current)
-        : new Decimal(entry.quantity ?? 0);
+    let target: Decimal | null = null;
+    if (entry.targetQuantity !== undefined) {
+      target = new Decimal(entry.targetQuantity);
+      if (entry.targetAsOf) {
+        target = target.plus(
+          await this.netMovementsSince(
+            manager,
+            tenantId,
+            entry.warehouseId,
+            entry.productId,
+            entry.targetAsOf,
+            context,
+          ),
+        );
+      }
+    }
+    const delta = target
+      ? target.minus(current)
+      : new Decimal(entry.quantity ?? 0);
 
     let avgCost = new Decimal(item.avgCost);
 
@@ -588,6 +673,26 @@ export class StockService {
       );
     }
 
+    // عكس دخول سابق بتكلفته: المتوسط = (قيمة الموجود − قيمة الخارج) ÷ الباقي
+    let outgoingCost: Decimal | null = null;
+    if (entry.reverseCost !== undefined && delta.lt(0)) {
+      const onHand = (await this.totalQuantity(manager, tenantId, product.id))
+        .plus(item.inTransitQuantity)
+        .toDecimalPlaces(SCALE);
+      const cost = new Decimal(entry.reverseCost);
+      const remaining = onHand.plus(delta);
+      const remainingValue = onHand.mul(avgCost).plus(delta.mul(cost));
+      if (remaining.gt(0) && remainingValue.gte(0)) {
+        avgCost = remainingValue.div(remaining).toDecimalPlaces(SCALE);
+        outgoingCost = cost;
+        await manager.query(
+          `UPDATE inventory_items SET "avgCost" = $3, "updatedAt" = now()
+            WHERE "tenantId" = $1 AND "productId" = $2`,
+          [tenantId, product.id, avgCost.toFixed(SCALE)],
+        );
+      }
+    }
+
     const balance = current.plus(delta);
     const overdrawn =
       delta.lt(0) && balance.lt(0) && !warehouse.allowNegativeStock;
@@ -605,7 +710,7 @@ export class StockService {
       [tenantId, warehouse.id, product.id, balance.toFixed(SCALE)],
     );
 
-    const unitCost = (incomingCost ?? avgCost).toNumber();
+    const unitCost = (incomingCost ?? outgoingCost ?? avgCost).toNumber();
     const movement = await manager.save(
       manager.create(StockMovement, {
         tenantId,
@@ -688,6 +793,35 @@ export class StockService {
     return new Decimal(rows[0]?.quantity ?? 0);
   }
 
+  /**
+   * صافي حركات صنف في مخزن بعد لحظة (بوقت حدوثها) — ما عدا حركات المستند
+   * الجاري نفسه. للجرد: ما بيع أو دخل بعد عدّ الصنف.
+   */
+  private async netMovementsSince(
+    manager: EntityManager,
+    tenantId: string,
+    warehouseId: string,
+    productId: string,
+    since: Date,
+    context: StockContext,
+  ): Promise<Decimal> {
+    const [row] = await manager.query<{ total: string }[]>(
+      `SELECT COALESCE(SUM("quantity"), 0) AS "total" FROM stock_movements
+        WHERE "tenantId" = $1 AND "warehouseId" = $2 AND "productId" = $3
+          AND "occurredAt" > $4
+          AND ("referenceType" IS DISTINCT FROM $5 OR "referenceId" IS DISTINCT FROM $6)`,
+      [
+        tenantId,
+        warehouseId,
+        productId,
+        since,
+        context.referenceType ?? null,
+        context.referenceId ?? null,
+      ],
+    );
+    return new Decimal(row.total);
+  }
+
   private async totalQuantity(
     manager: EntityManager,
     tenantId: string,
@@ -728,7 +862,11 @@ export function assertNoDuplicateProducts(productIds: string[]): void {
   }
 }
 
-function toStockRow(level: StockLevel, decimals: number): StockRow {
+function toStockRow(
+  level: StockLevel,
+  decimals: number,
+  reservedQuantity: number,
+): StockRow {
   const avgCost = level.item?.avgCost ?? 0;
   const { quantity } = level;
   const minQuantity = level.minQuantity ?? null;
@@ -745,6 +883,11 @@ function toStockRow(level: StockLevel, decimals: number): StockRow {
     sku: level.product?.sku ?? '',
     unit: level.product?.baseUnit?.name ?? null,
     quantity,
+    reservedQuantity,
+    availableQuantity: new Decimal(quantity)
+      .minus(reservedQuantity)
+      .toDecimalPlaces(4)
+      .toNumber(),
     minQuantity,
     avgCost,
     value: roundMoney(

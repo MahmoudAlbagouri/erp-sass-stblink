@@ -317,9 +317,33 @@ describe('POS screen settings (e2e)', () => {
     expect(list.data.map((q) => q.number)).toEqual([number]);
     const { id } = list.data[0];
 
-    const cancelled = await post(`/sales/quotes/${id}/cancel`);
+    // سبب الخسارة من القائمة، و"أخرى" تحتاج ملاحظة
+    expect(
+      (await post(`/sales/quotes/${id}/cancel`, { reason: 'nope' })).status,
+    ).toBe(400);
+    expect(
+      (await post(`/sales/quotes/${id}/cancel`, { reason: 'other' })).status,
+    ).toBe(400);
+    const cancelled = await post(`/sales/quotes/${id}/cancel`, {
+      reason: 'competitor',
+      note: 'سعر المنافس أقل 5%',
+    });
     expect(cancelled.status).toBe(200);
-    expect(data<{ status: string }>(cancelled).status).toBe('cancelled');
+    expect(
+      data<{
+        status: string;
+        cancelReason: string;
+        cancelNote: string;
+        cancelledAt: string | null;
+        cancelledById: string | null;
+      }>(cancelled),
+    ).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'competitor',
+      cancelNote: 'سعر المنافس أقل 5%',
+      cancelledAt: expect.any(String),
+      cancelledById: expect.any(String),
+    });
     expect(
       data<{ data: unknown[] }>(await get('/sales/quotes?status=open')).data,
     ).toHaveLength(0);
