@@ -30,6 +30,7 @@ import {
   WarehouseType,
 } from '../src/modules/inventory/entities/warehouse.entity';
 import { StockService } from '../src/modules/inventory/stock.service';
+import { SerialMovesService } from '../src/modules/inventory/serial-moves.service';
 import { StocktakesService } from '../src/modules/inventory/stocktakes.service';
 import { TransfersService } from '../src/modules/inventory/transfers.service';
 import { WarehousesService } from '../src/modules/inventory/warehouses.service';
@@ -119,12 +120,14 @@ describe('inventory module', () => {
       warehouses,
       dataSource,
       { emit: jest.fn() } as unknown as DomainEvents,
+      new SerialMovesService(),
     );
     stocktakes = new StocktakesService(
       dataSource.getRepository(Stocktake),
       stock,
       warehouses,
       dataSource,
+      new SerialMovesService(),
     );
   });
 
@@ -599,16 +602,17 @@ describe('inventory module', () => {
       expect((await itemOf(water)).avgCost).toBe(2);
     });
 
-    it('uses the quantity at posting time, not at draft time', async () => {
-      const draft = await newStocktake(8, 5);
-      await adjust(main, water, -3); // حركة بعد إنشاء المسودة: الرصيد 7
+    it('keeps movements made after the count (system quantity at count time)', async () => {
+      const draft = await newStocktake(8, 5); // عُدّ 8 والرصيد وقتها 10
+      await adjust(main, water, -3); // خرجت 3 بعد العدّ: الرصيد 7
 
       const posted = await stocktakes.post(draft.id, tenantA);
 
+      // الفرق يُحسب على رصيد لحظة العدّ، وما خرج بعده لا يعود
       expect(
         posted.lines?.find((l) => l.productId === water.id)?.expectedQuantity,
-      ).toBe(7);
-      expect(await quantityIn(main, water)).toBe(8);
+      ).toBe(10);
+      expect(await quantityIn(main, water)).toBe(5);
     });
 
     it('enforces the stocktake lifecycle', async () => {

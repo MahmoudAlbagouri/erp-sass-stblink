@@ -112,6 +112,10 @@ export interface PosProduct {
   isWeighted: boolean;
   /** سعر مفتوح: الشاشة تطلب السعر عند إضافته */
   openPrice: boolean;
+  /** يُكتب رقم تسلسلي لكل وحدة عند البيع (اختياري على الكاشير، لا يُرفض به بيع) */
+  tracksSerials: boolean;
+  /** مدة الضمان بالأشهر (تُطبع على الإيصال). null = بلا ضمان */
+  warrantyMonths: number | null;
   /** false = يُزال من الجهاز (حُذف أو أُوقف) */
   available: boolean;
   barcodes: { barcode: string; unitId: string | null }[];
@@ -222,6 +226,10 @@ export interface PosInvoiceLookup {
     subtotal: number;
     taxAmount: number;
     total: number;
+    /** الصنف يتتبع أرقامه التسلسلية: الشاشة تطلب أرقام ما يرجع */
+    tracksSerials: boolean;
+    /** ما زال عند العميل من أرقام السطر — يختار الكاشير منها ما رجع */
+    returnableSerials: string[];
   }[];
 }
 
@@ -1317,6 +1325,8 @@ export class PosService {
         subtotal: line.subtotal,
         taxAmount: line.taxAmount,
         total: line.total,
+        tracksSerials: line.tracksSerials ?? false,
+        returnableSerials: line.returnableSerials ?? [],
       })),
     };
   }
@@ -1590,6 +1600,8 @@ function toPosProduct(product: Product, decimals: number): PosProduct {
     allowDiscount: product.allowDiscount,
     isWeighted: product.isWeighted,
     openPrice: product.openPrice,
+    tracksSerials: product.tracksSerials ?? false,
+    warrantyMonths: product.warrantyMonths ?? null,
     available: !product.deletedAt && product.isActive,
     barcodes: (product.barcodes ?? []).map((b) => ({
       barcode: b.barcode,

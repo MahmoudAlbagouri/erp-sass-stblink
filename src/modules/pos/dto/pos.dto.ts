@@ -312,6 +312,16 @@ export class PosSaleLineOp {
   @IsString()
   @MaxLength(200)
   priceReason?: string;
+
+  /**
+   * الأرقام التسلسلية المبيعة (لصنف يتتبعها؛ تُهمل لغيره). بلا قيود طول: رقم
+   * لم يُستلم أو بيع قبل ذلك يُسجَّل للمراجعة ولا يُرفض به مستند وقع
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 /**
@@ -549,6 +559,18 @@ export class PosReturnLineOp {
   @IsString()
   @MaxLength(20)
   condition?: string;
+
+  /**
+   * الأرقام التسلسلية المرتجعة (لصنف يتتبعها؛ تُهمل لغيره) — يختارها الكاشير
+   * من returnableSerials في بحث الفاتورة. بلا قيود طول: رقم غير معروف أو ليس
+   * من هذه الفاتورة يُسجَّل للمراجعة ولا يُرفض به مستند وقع. غيابها والكمية
+   * كل ما بقي عند العميل من السطر = أرقامه كلها تعود تلقائياً
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class PosReturnOp {

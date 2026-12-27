@@ -238,13 +238,15 @@ const SUPPLIER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
         returnOp &&
         (returnOp.payload as { reasonCode?: string }).reasonCode
       ) {
+        // الأول (التالف) — والتطبيق قد يرفع بعده مرتجعاً جزئياً بأرقام
         const [ret] = await dataSource.query<
           { id: string; reasonCode: string | null }[]
         >(
-          `SELECT id, "reasonCode" FROM sales_returns WHERE "tenantId" = $1`,
+          `SELECT id, "reasonCode" FROM sales_returns
+            WHERE "tenantId" = $1 AND "reasonCode" = 'defective'`,
           [tenant.tenantId],
         );
-        expect(ret.reasonCode).toBe('defective');
+        expect(ret?.reasonCode).toBe('defective');
         const lines = await dataSource.query<{ condition: string }[]>(
           `SELECT "condition" FROM sales_return_lines WHERE "returnId" = $1`,
           [ret.id],
@@ -256,6 +258,24 @@ const SUPPLIER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
           [tenant.tenantId],
         );
         expect(damage?.reason).toBe('damage');
+      }
+
+      // مرتجع بأرقام القطع (IMEI): قُبل، والرقم على صنف لا يتتبع أرقامه يُمحى
+      const withSerials = dump.operations.find(
+        (op) =>
+          op.type === 'return' &&
+          (op.payload as { lines: { serials?: string[] }[] }).lines.some(
+            (l) => l.serials?.length,
+          ),
+      );
+      if (withSerials) {
+        const lines = await dataSource.query<{ serials: string[] | null }[]>(
+          `SELECT l."serials" FROM sales_return_lines l
+             JOIN sales_returns r ON r."id" = l."returnId"
+            WHERE r."uuid" = $1`,
+          [(withSerials.payload as { uuid: string }).uuid],
+        );
+        expect(lines).toEqual([{ serials: null }]);
       }
 
       // القبض من العميل والسداد للمورد على الدرج: برقم الجهاز وعلى الوردية

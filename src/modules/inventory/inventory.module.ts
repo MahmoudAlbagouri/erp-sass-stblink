@@ -30,6 +30,11 @@ import { TransfersService } from './transfers.service';
 import { WarehousesQuotaResolver } from './warehouses-quota.resolver';
 import { WarehousesController } from './warehouses.controller';
 import { WarehousesService } from './warehouses.service';
+import { StockCostAdjustment } from './entities/stock-cost-adjustment.entity';
+import { ProductSerial, SerialEvent } from './entities/product-serial.entity';
+import { SerialsController } from './serials.controller';
+import { SerialMovesService } from './serial-moves.service';
+import { SerialsService } from './serials.service';
 
 /**
  * موديول المخزون: المخازن، الأرصدة، دفتر الحركات، التحويلات، الجرد،
@@ -52,6 +57,9 @@ import { WarehousesService } from './warehouses.service';
       StockLot,
       StockLotLevel,
       StockMovementLot,
+      StockCostAdjustment,
+      ProductSerial,
+      SerialEvent,
     ]),
     CatalogModule, // ProductsService
     SubscriptionsModule, // SubscriptionGuard
@@ -62,6 +70,7 @@ import { WarehousesService } from './warehouses.service';
     TransfersController,
     StocktakesController,
     LotsController,
+    SerialsController,
   ],
   providers: [
     WarehousesService,
@@ -72,7 +81,15 @@ import { WarehousesService } from './warehouses.service';
     WarehousesQuotaResolver,
     StockLotsService,
     LotsService,
+    SerialsService,
+    SerialMovesService,
   ],
-  exports: [WarehousesService, StockService, StockLotsService, LotsService],
+  exports: [
+    WarehousesService,
+    StockService,
+    StockLotsService,
+    LotsService,
+    SerialsService,
+  ],
 })
 export class InventoryModule {}

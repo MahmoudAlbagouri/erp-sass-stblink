@@ -259,6 +259,11 @@ export interface DomainEventMap {
   };
 
   // ─── المخزون ونقاط البيع ──────────────────────────
+  /** أوردر توصيل خرج أو سُلّم أو لم يُسلَّم (رسالة العميل تُقرَّر من هنا) */
+  'delivery.status_changed': TenantEvent & {
+    orderId: string;
+    status: 'out_for_delivery' | 'delivered' | 'failed';
+  };
   'stock.transfer_sent': TenantEvent & {
     transferId: string;
     number: string;

@@ -758,6 +758,8 @@ function templateOf(product: Product): Omit<CreateProductDto, 'name'> {
     openPrice: product.openPrice,
     trackLots: product.trackLots,
     shelfLifeDays: product.shelfLifeDays ?? null,
+    tracksSerials: product.tracksSerials,
+    warrantyMonths: product.warrantyMonths ?? null,
     procurement: product.procurement,
     description: product.description ?? undefined,
     imageFileId: product.imageFileId ?? null,

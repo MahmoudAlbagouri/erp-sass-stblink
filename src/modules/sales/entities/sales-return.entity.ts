@@ -199,4 +199,11 @@ export class SalesReturnLine {
 
   @Column(money)
   total!: number;
+
+  /**
+   * الأرقام التسلسلية للوحدات (لصنف يتتبعها؛ تُهمل لغيره) — منسوخة كما
+   * كُتبت، وحالتها في product_serials
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  serials?: string[] | null;
 }

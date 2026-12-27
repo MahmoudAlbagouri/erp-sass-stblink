@@ -292,6 +292,16 @@ export class SalesLineDto {
   @IsOptional()
   @IsUUID()
   salesOrderLineId?: string;
+
+  /**
+   * الأرقام التسلسلية المبيعة (لصنف يتتبعها؛ تُهمل لغيره). بلا قيود طول: رقم
+   * لم يُستلم أو بيع قبل ذلك يُسجَّل للمراجعة ولا يُرفض به مستند وقع
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class CreateSalesInvoiceDto {
@@ -706,6 +716,18 @@ export class SalesReturnLineDto {
   @IsOptional()
   @IsIn(RETURN_CONDITIONS, { message: 'حالة البضاعة: سليمة أو تالفة' })
   condition?: ReturnCondition;
+
+  /**
+   * الأرقام التسلسلية المرتجعة (لصنف يتتبعها؛ تُهمل لغيره) — من
+   * returnableSerials على سطر الفاتورة. بلا قيود طول: رقم غير معروف أو ليس من
+   * هذه الفاتورة يُسجَّل للمراجعة ولا يُرفض به مستند وقع. غيابها والكمية كل ما
+   * بقي عند العميل من السطر = أرقامه كلها تعود تلقائياً عند الإصدار
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class CreateSalesReturnDto {

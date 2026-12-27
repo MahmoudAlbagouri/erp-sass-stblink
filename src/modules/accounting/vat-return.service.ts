@@ -245,6 +245,52 @@ export class VatReturnService {
       );
     }
 
+    // ─── التكاليف الإضافية للمشتريات (شحن، تخليص…): باعتمادها، وإلغاؤها تعديل ───
+    // ضريبة صريحة بلا نسبة (ضريبة استيراد دُفعت في الجمارك) تُعرض بنسبة الدولة
+    const vatRate = getCountry(tenant?.country).vatRate;
+    const landed = await manager.query<
+      {
+        rate: string;
+        recoverable: boolean;
+        cancelled: boolean;
+        amount: string;
+        tax: string;
+      }[]
+    >(
+      `SELECT c."taxRate" AS "rate", l."taxRecoverable" AS "recoverable",
+              FALSE AS "cancelled",
+              SUM(c."amount") AS "amount", SUM(c."taxAmount") AS "tax"
+         FROM landed_cost_charges c
+         JOIN landed_costs l ON l."id" = c."landedCostId"
+        WHERE l."tenantId" = $1 AND l."postedAt" IS NOT NULL
+          AND l."status" IN ('posted', 'cancelled')
+          AND l."date" >= $2 AND l."date" <= $3
+        GROUP BY 1, 2
+       UNION ALL
+       SELECT c."taxRate", l."taxRecoverable", TRUE,
+              SUM(c."amount"), SUM(c."taxAmount")
+         FROM landed_cost_charges c
+         JOIN landed_costs l ON l."id" = c."landedCostId"
+        WHERE l."tenantId" = $1 AND l."postedAt" IS NOT NULL
+          AND l."status" = 'cancelled'
+          AND (l."cancelledAt" AT TIME ZONE $4)::date BETWEEN $2 AND $3
+        GROUP BY 1, 2`,
+      [...params, timezone],
+    );
+    for (const row of landed) {
+      const taxed = Number(row.rate) > 0 || Number(row.tax) > 0;
+      const rate = Number(row.rate) > 0 ? row.rate : taxed ? vatRate : 0;
+      add(
+        purchases,
+        taxed ? 'S' : 'O',
+        rate,
+        row.recoverable,
+        row.cancelled
+          ? { adjustment: row.amount, tax: row.tax, negative: true }
+          : { amount: row.amount, tax: row.tax },
+      );
+    }
+
     const countryRate = getCountry(tenant?.country).vatRate;
     const salesSection = this.section(sales, 'sales', countryRate, decimals);
     const purchasesSection = this.section(

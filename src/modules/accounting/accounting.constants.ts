@@ -127,6 +127,8 @@ export enum JournalSource {
   YEAR_CLOSING = 'year_closing',
   PRODUCTION = 'production',
   FARM = 'farm',
+  /** تكاليف إضافية للمشتريات (شحن، جمارك…) وُزّعت على أصناف */
+  LANDED_COST = 'landed_cost',
 }
 
 export const JOURNAL_SOURCE_LABEL: Record<JournalSource, string> = {
@@ -157,6 +159,7 @@ export const JOURNAL_SOURCE_LABEL: Record<JournalSource, string> = {
   [JournalSource.YEAR_CLOSING]: 'إقفال السنة المالية',
   [JournalSource.PRODUCTION]: 'إنتاج (أمر تصنيع)',
   [JournalSource.FARM]: 'مزرعة (مدخلات وحصاد)',
+  [JournalSource.LANDED_COST]: 'تكاليف إضافية للشراء',
 };
 
 /** الطرف في سطر القيد (الدفتر المساعد) */

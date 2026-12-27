@@ -35,6 +35,7 @@ import {
   CreateDeliveryOrderDto,
   CreateDeliverySettlementDto,
   CreateDeliveryZoneDto,
+  DeliverDeliveryOrderDto,
   DeliveryAgentQueryDto,
   DeliveryOrderQueryDto,
   DeliverySettlementQueryDto,
@@ -121,9 +122,15 @@ export class DeliveryController {
   @Permissions(PERMS.DELIVERY_MANAGE)
   deliver(
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeliverDeliveryOrderDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.delivery.deliver(id, tenantId);
+    return this.delivery.deliver(id, tenantId, undefined, {
+      via: 'office',
+      code: dto.code,
+      userId: user.id,
+    });
   }
 
   /** لم يُسلَّم: البضاعة تبقى مع الجهة حتى تُستلم في المخزن (receive-return) */

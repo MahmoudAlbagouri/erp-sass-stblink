@@ -41,6 +41,8 @@ import { PriceListsService } from '../catalog/price-lists.service';
 import { ProductsService } from '../catalog/products.service';
 import { StockMovementType } from '../inventory/entities/stock-movement.entity';
 import { StockEntry, StockService } from '../inventory/stock.service';
+import { SerialsService } from '../inventory/serials.service';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import { assertReservationsRespected } from '../inventory/stock-reservations';
 import { RecipeConsumptionService } from '../manufacturing/recipe-consumption.service';
 import { WarehousesService } from '../inventory/warehouses.service';
@@ -114,7 +116,11 @@ export type ComputedLine = Pick<
   Partial<
     Pick<
       SalesInvoiceLine,
-      'promotionId' | 'promotionSaving' | 'modifiers' | 'salesOrderLineId'
+      | 'promotionId'
+      | 'promotionSaving'
+      | 'modifiers'
+      | 'salesOrderLineId'
+      | 'serials'
     >
   >;
 
@@ -156,6 +162,8 @@ export interface PosSaleInput {
       priceDelta: number;
       quantity?: number;
     }[];
+    /** الأرقام التسلسلية المبيعة (لصنف يتتبعها) */
+    serials?: string[];
   }[];
   payments: TenderDto[];
   /** سياق طلب المطعم (اختياري) */
@@ -280,6 +288,7 @@ export class SalesInvoicesService {
     private readonly dataSource: DataSource,
     private readonly recipes: RecipeConsumptionService,
     private readonly priceLists: PriceListsService,
+    private readonly serials: SerialsService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -361,6 +370,7 @@ export class SalesInvoicesService {
     assertWarehouseVisible(invoice.warehouseId, 'فاتورة البيع غير موجودة');
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    await this.markSerialLines(invoice, tenantId);
     if (invoice.salesOrderId) {
       const [order] = await this.dataSource.query<{ number: string | null }[]>(
         `SELECT "number" FROM sales_orders WHERE "id" = $1 AND "tenantId" = $2`,
@@ -383,6 +393,37 @@ export class SalesInvoicesService {
     return invoice;
   }
 
+  /**
+   * أسطر أصناف تتبع أرقامها التسلسلية (لإظهار حقل الأرقام عند التعديل
+   * والمرتجع)، وما زال عند العميل من أرقام كل سطر (ما يُختار منه في المرتجع)
+   */
+  private async markSerialLines(
+    invoice: SalesInvoice,
+    tenantId: string,
+  ): Promise<void> {
+    const ids = [...new Set((invoice.lines ?? []).map((l) => l.productId))];
+    if (!ids.length) return;
+    const rows = await this.dataSource.query<{ id: string }[]>(
+      `SELECT "id" FROM products
+        WHERE "tenantId" = $1 AND "id" = ANY($2::uuid[]) AND "tracksSerials" = true`,
+      [tenantId, ids],
+    );
+    const tracked = new Set(rows.map((r) => r.id));
+    const lines = invoice.lines ?? [];
+    for (const line of lines) line.tracksSerials = tracked.has(line.productId);
+    const withCustomer = await this.serials.withCustomer(
+      this.dataSource.manager,
+      tenantId,
+      invoice.id,
+      lines.filter((line) => line.tracksSerials),
+    );
+    for (const line of lines) {
+      if (line.tracksSerials) {
+        line.returnableSerials = withCustomer.get(line.id) ?? [];
+      }
+    }
+  }
+
   /** فاتورة برقمها المطبوع (لمرتجع الكاشير: العميل يحمل الإيصال) */
   async findByNumber(number: string, tenantId: string): Promise<SalesInvoice> {
     const invoice = await this.invoices.findOne({
@@ -395,6 +436,7 @@ export class SalesInvoicesService {
     }
 
     invoice.lines?.sort((a, b) => a.sortOrder - b.sortOrder);
+    await this.markSerialLines(invoice, tenantId);
     return invoice;
   }
 
@@ -1111,6 +1153,7 @@ export class SalesInvoicesService {
           ? roundMoney(Math.max(input.promotionSaving ?? 0, 0), decimals)
           : null,
         modifiers: modifiers.length ? modifiers : null,
+        serials: serialsOf(product, input.serials),
         discount: input.discount,
         taxRate: input.taxRate,
         // بيع بلا ضريبة لمنشأة غير مسجّلة: خارج النطاق. وما حُسبت عليه ضريبة
@@ -1378,6 +1421,25 @@ export class SalesInvoicesService {
       },
     );
 
+    // ─── الأرقام التسلسلية: تُسجَّل مباعة ويبدأ ضمانها (لا يُرفض بها بيع) ───
+    await this.serials.sell(
+      manager,
+      tenantId,
+      stocked.map((line) => ({
+        productId: line.productId,
+        serials: line.serials,
+      })),
+      {
+        referenceType: SALES_INVOICE_REFERENCE,
+        referenceId: id,
+        referenceNumber: number,
+        warehouseId: invoice.warehouseId,
+        customerId: invoice.customerId,
+        occurredAt: issuedAt,
+        userId,
+      },
+    );
+
     // ─── المقبوض عند الإصدار (بتاريخ يوم الإصدار بتوقيت الشركة) ───
     const paymentDate = tenders.length
       ? dateOnly(issuedAt, await tenantTimezoneOf(manager, tenantId))
@@ -1493,6 +1555,7 @@ export class SalesInvoicesService {
         total: amounts.total,
         baseQuantity: amounts.baseQuantity,
         salesOrderLineId: input.salesOrderLineId ?? null,
+        serials: serialsOf(product, input.serials),
       };
     });
   }
@@ -1650,4 +1713,14 @@ function orderContextOf(order: PosSaleInput['order']): Partial<SalesInvoice> {
     orderOpenedAt: opened && !Number.isNaN(opened.getTime()) ? opened : null,
     waiterName: order.waiterName?.trim().slice(0, 150) || null,
   };
+}
+
+/** أرقام السطر المُنظّفة لصنف يتتبعها (null لغيره أو بلا أرقام) */
+function serialsOf(
+  product: { tracksSerials?: boolean },
+  serials?: string[] | null,
+): string[] | null {
+  if (!product.tracksSerials) return null;
+  const list = normalizeSerials(serials);
+  return list.length ? list : null;
 }

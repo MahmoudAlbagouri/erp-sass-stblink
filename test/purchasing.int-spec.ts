@@ -1,6 +1,8 @@
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DomainEvents } from '../src/common/events/domain-events';
 import { StockLotsService } from '../src/modules/inventory/stock-lots.service';
+import { SerialsService } from '../src/modules/inventory/serials.service';
+import { ProductSerial } from '../src/modules/inventory/entities/product-serial.entity';
 import { DataSource } from 'typeorm';
 import { CatalogSettingsService } from '../src/modules/catalog/catalog-settings.service';
 import { ProductBarcode } from '../src/modules/catalog/entities/product-barcode.entity';
@@ -134,6 +136,11 @@ describe('purchasing module', () => {
       dataSource.getRepository(Supplier),
       dataSource,
     );
+    const serials = new SerialsService(
+      dataSource.getRepository(ProductSerial),
+      warehouses,
+      dataSource,
+    );
     invoices = new PurchaseInvoicesService(
       dataSource.getRepository(PurchaseInvoice),
       suppliers,
@@ -142,12 +149,14 @@ describe('purchasing module', () => {
       settings,
       stock,
       dataSource,
+      serials,
     );
     returns = new PurchaseReturnsService(
       dataSource.getRepository(PurchaseReturn),
       invoices,
       stock,
       dataSource,
+      serials,
     );
     payments = new SupplierPaymentsService(
       dataSource.getRepository(SupplierPayment),
@@ -246,8 +255,9 @@ describe('purchasing module', () => {
         { productId: rice.id, quantity: 2, unitPrice: 30, discount: 10 },
       ]);
 
+      // الرقم يُعطى عند الاعتماد: المسودة بلا رقم
       expect(draft).toMatchObject({
-        number: 'PI-000001',
+        number: null,
         status: PurchaseInvoiceStatus.DRAFT,
         subtotal: 250,
         discountTotal: 10,
@@ -263,6 +273,7 @@ describe('purchasing module', () => {
       const posted = await postedInvoice();
 
       expect(posted).toMatchObject({
+        number: 'PI-000001',
         status: PurchaseInvoiceStatus.POSTED,
         total: 230,
         remaining: 230,
@@ -629,7 +640,7 @@ describe('purchasing module', () => {
       const draft = await newReturn(invoice, 4);
 
       expect(draft).toMatchObject({
-        number: 'PR-000001',
+        number: null,
         status: PurchaseReturnStatus.DRAFT,
         subtotal: 80,
         taxTotal: 12,
@@ -640,7 +651,10 @@ describe('purchasing module', () => {
       const posted = await returns.post(draft.id, tenantA);
       const after = await invoices.findOne(invoice.id, tenantA);
 
-      expect(posted.status).toBe(PurchaseReturnStatus.POSTED);
+      expect(posted).toMatchObject({
+        number: 'PR-000001',
+        status: PurchaseReturnStatus.POSTED,
+      });
       expect(await quantityOf(water)).toBe(6);
       expect(await balanceOf()).toBe(138);
       expect(after).toMatchObject({ returnedAmount: 92, remaining: 138 });

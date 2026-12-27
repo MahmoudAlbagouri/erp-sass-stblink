@@ -208,6 +208,14 @@ export class CreateDeliveryOrderDto {
   @MaxLength(80)
   trackingNumber?: string | null;
 
+  /**
+   * موعد التسليم المتفق عليه مع العميل (اختياري) — به يُقاس التسليم في الموعد
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsDateString({}, { message: 'موعد التسليم غير صالح' })
+  promisedAt?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(500)
@@ -322,6 +330,15 @@ export class DriverOperationDto {
   @IsNotEmpty({ message: 'سبب عدم التسليم مطلوب' })
   @MaxLength(300)
   reason?: string;
+
+  /**
+   * كود التسليم الذي أدخله الطيار (لـ deliver). نص حر عمداً: الكود الخطأ من
+   * جوال بلا إنترنت لا يرفض التسليم — يُعلَّم "كود غير مطابق" للمراجعة
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  code?: string;
 }
 
 export class DriverSyncDto {
@@ -430,6 +447,175 @@ export class CancelDeliverySettlementDto {
 }
 
 export class DeliverySettlementQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsUUID()
+  agentId?: string;
+}
+
+// ══════════════════════════ كود التسليم والتتبع ══════════════════════════
+
+/** تأكيد التسليم (من اللوحة أو شاشة الطيار) */
+export class DeliverDeliveryOrderDto {
+  /**
+   * كود التسليم الذي أعطاه العميل (4 أرقام). من اللوحة اختياري؛ من شاشة الطيار
+   * متصلاً إلزامي إن فرضته الإعدادات
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  code?: string;
+}
+
+/** فحص كود التسليم من شاشة الطيار قبل تسجيل التسليم */
+export class VerifyDeliveryCodeDto {
+  @IsString()
+  @IsNotEmpty({ message: 'اكتب كود التسليم' })
+  @MaxLength(10)
+  code!: string;
+}
+
+// ══════════════════════════ إعدادات التوصيل ══════════════════════════
+
+/** قوالب واتساب لكل حدث: اسم القالب كما اعتُمد في Meta (فارغ = لا رسالة) */
+export class WhatsAppTemplatesDto {
+  /** عند خروج الأوردر: الاسم، الشركة، رقم الأوردر، كود التسليم، رابط التتبع */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(100)
+  dispatched?: string | null;
+
+  /** عند التسليم: الاسم، الشركة، رقم الأوردر */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(100)
+  delivered?: string | null;
+
+  /** عند عدم التسليم: الاسم، الشركة، رقم الأوردر، رابط التتبع */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(100)
+  failed?: string | null;
+}
+
+export class UpdateDeliverySettingsDto {
+  /** التسليم بكود العميل إلزامي على شاشة الطيار */
+  @IsOptional()
+  @IsBoolean()
+  requireDeliveryCode?: boolean;
+
+  /** إرسال واتساب تلقائي للعميل عند تغيّر حالة الأوردر */
+  @IsOptional()
+  @IsBoolean()
+  whatsappEnabled?: boolean;
+
+  /** Phone number ID من لوحة Meta (WhatsApp Business Cloud API) */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(40)
+  whatsappPhoneNumberId?: string | null;
+
+  /**
+   * مفتاح الوصول الدائم (System User Access Token). يُحفظ مشفّراً ولا يعود في
+   * أي رد؛ null يمسحه، وغيابه يبقيه كما هو
+   */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(1000)
+  whatsappToken?: string | null;
+
+  /** لغة القوالب في Meta (ar، en، ar_EG…) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  whatsappLanguage?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => WhatsAppTemplatesDto)
+  whatsappTemplates?: WhatsAppTemplatesDto;
+}
+
+/** رسالة واتساب تجريبية بقالب حدث */
+export class TestWhatsAppDto {
+  @IsString()
+  @IsNotEmpty({ message: 'رقم الجوال مطلوب' })
+  @MaxLength(30)
+  phone!: string;
+
+  /** القالب المجرَّب (الافتراضي قالب الخروج) */
+  @IsOptional()
+  @IsIn(['dispatched', 'delivered', 'failed'])
+  event?: 'dispatched' | 'delivered' | 'failed';
+}
+
+// ══════════════════════════ كشف شركة الشحن ══════════════════════════
+
+export const STATEMENT_MAX_ROWS = 5000;
+
+/** سطر من كشف شركة الشحن بعد اختيار أعمدته */
+export class StatementRowDto {
+  /** رقم البوليصة أو رقم الأوردر أو رقم الفاتورة كما في الكشف */
+  @IsString()
+  @IsNotEmpty({ message: 'المرجع مطلوب في كل سطر' })
+  @MaxLength(80)
+  reference!: string;
+
+  /** الحالة كما كتبتها الشركة (تم التسليم، مرتجع، Delivered، RTO…) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  status?: string;
+
+  /** ما حصّلته الشركة من العميل في هذا الأوردر */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber(MONEY)
+  collected?: number | null;
+
+  /** رسوم الشركة على هذا الأوردر (شحن + تحصيل) */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber(MONEY)
+  @Min(0)
+  fee?: number | null;
+}
+
+export class ReconcileStatementDto {
+  /** شركة الشحن صاحبة الكشف */
+  @IsUUID(undefined, { message: 'اختر شركة الشحن' })
+  agentId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  fileName?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'الكشف بلا أسطر' })
+  @ArrayMaxSize(STATEMENT_MAX_ROWS)
+  @ValidateNested({ each: true })
+  @Type(() => StatementRowDto)
+  rows!: StatementRowDto[];
+}
+
+export class ApplyStatementDto extends ReconcileStatementDto {
+  /** تسجيل التسليم / عدم التسليم حسب الكشف لأوردرات في الطريق */
+  @IsOptional()
+  @IsBoolean()
+  applyStatuses?: boolean;
+
+  /** تكلفة الجهة على كل أوردر = رسومه في الكشف */
+  @IsOptional()
+  @IsBoolean()
+  applyFees?: boolean;
+}
+
+export class StatementImportQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   agentId?: string;

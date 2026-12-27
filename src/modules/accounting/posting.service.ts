@@ -43,6 +43,11 @@ import {
   PurchaseInvoiceLine,
 } from '../purchasing/entities/purchase-invoice.entity';
 import { PurchaseReturn } from '../purchasing/entities/purchase-return.entity';
+import {
+  LandedCost,
+  LandedCostAllocation,
+  LandedCostCharge,
+} from '../purchasing/entities/landed-cost.entity';
 import { SupplierPayment } from '../purchasing/entities/supplier-payment.entity';
 import { PaymentMethodEnum } from '../../common/enums/salary.enums';
 import { Salary } from '../salaries/entities/salary.entity';
@@ -156,6 +161,7 @@ export class PostingService {
       this.customerPayments(),
       this.purchaseInvoices(),
       this.purchaseReturns(),
+      this.landedCosts(),
       this.supplierPayments(),
       this.stockAdjustments(),
       this.stocktakes(),
@@ -662,6 +668,89 @@ export class PostingService {
           date: ret.returnDate,
           description: `مرتجع شراء ${ret.number} على الفاتورة ${ret.invoice?.number ?? ''}`,
           lines: e.lines(SystemAccount.INVENTORY_ADJUSTMENTS),
+        };
+      },
+    };
+  }
+
+  /**
+   * تكاليف إضافية للمشتريات: ما رفع قيمة المخزون للمخزون، ونصيب ما بيع قبلها
+   * لتكلفة المبيعات (منسوخان على أسطر التوزيع وقت الاعتماد)، والضريبة
+   * المستردة لحسابها؛ مقابل مورد الخدمة (على الحساب) أو حساب طريقة الدفع.
+   * الإلغاء بعد الاعتماد بما عُكس فعلاً وقته.
+   */
+  private landedCosts(): SourceHandler {
+    const type = JournalSource.LANDED_COST;
+    return {
+      type,
+      candidates: async (ctx) => [
+        ...(await this.pick(ctx, LandedCost, 'l', type, 'post', (qb) =>
+          qb
+            .andWhere(`l.status IN ('posted', 'cancelled')`)
+            .andWhere('l.postedAt >= :activatedAt')
+            .orderBy('l.postedAt', 'ASC'),
+        )),
+        ...(await this.pick(ctx, LandedCost, 'l', type, 'cancel', (qb) =>
+          qb
+            .andWhere(`l.status = 'cancelled'`)
+            .andWhere('l.postedAt IS NOT NULL')
+            .andWhere('l.cancelledAt >= :activatedAt')
+            .orderBy('l.cancelledAt', 'ASC'),
+        )),
+      ],
+      build: async (manager, ctx, { id, event }) => {
+        const lc = await manager.findOneOrFail(LandedCost, {
+          where: { id, tenantId: ctx.tenantId },
+          withDeleted: true,
+        });
+        const [charges, allocations] = await Promise.all([
+          manager.find(LandedCostCharge, { where: { landedCostId: id } }),
+          manager.find(LandedCostAllocation, { where: { landedCostId: id } }),
+        ]);
+        const cancel = event === 'cancel';
+        const sign = cancel ? -1 : 1;
+        const e = new EntryLines(ctx);
+        const branches = new Set<string | null>();
+        for (const a of allocations) {
+          const branchId = this.branchOf(ctx, a.warehouseId);
+          branches.add(branchId);
+          e.add(
+            SystemAccount.INVENTORY,
+            cancel ? a.reversedCapitalized : a.capitalized,
+            { branchId },
+          );
+          e.add(SystemAccount.COGS, cancel ? a.reversedExpensed : a.expensed, {
+            branchId,
+          });
+        }
+        // فواتير من فرع واحد: الطرف الآخر على فرعها، وإلا بلا فرع
+        const branchId = branches.size === 1 ? [...branches][0] : null;
+        for (const c of charges) {
+          const tax = new Decimal(c.taxAmount).mul(sign);
+          const gross = new Decimal(c.amount).mul(sign).plus(tax);
+          if (lc.taxRecoverable) {
+            e.add(SystemAccount.VAT_INPUT, tax, { branchId });
+          }
+          if (c.supplierId) {
+            e.add(SystemAccount.PAYABLES, gross.neg(), {
+              branchId,
+              party: { type: PartyType.SUPPLIER, id: c.supplierId },
+            });
+          } else {
+            e.addId(
+              this.paymentAccount(ctx, c.paymentMethod ?? 'cash'),
+              gross.neg(),
+              { branchId },
+            );
+          }
+        }
+        return {
+          ...base(ctx, type, id, event, lc.number),
+          date: cancel
+            ? dateOnly(lc.cancelledAt ?? lc.updatedAt, ctx.timezone)
+            : lc.date,
+          description: `${cancel ? 'إلغاء ' : ''}تكاليف إضافية للشراء ${lc.number ?? ''}`,
+          lines: e.lines(SystemAccount.COGS),
         };
       },
     };

@@ -269,6 +269,10 @@ export class ProductsService {
     });
     this.assertPricing(fields.salePrice, fields.minSalePrice);
     assertLotSettings(fields.type ?? ProductType.STOCKED, fields.trackLots);
+    assertSerialSettings(
+      fields.type ?? ProductType.STOCKED,
+      fields.tracksSerials,
+    );
     await this.assertUnitsValid(units, fields.baseUnitId, tenantId);
     this.assertBarcodeUnits(barcodes, units, fields.baseUnitId);
     return taxRateId ?? (await this.settings.getDefaultTaxRate(tenantId)).id;
@@ -381,6 +385,10 @@ export class ProductsService {
     assertLotSettings(
       fields.type ?? product.type,
       fields.trackLots ?? product.trackLots,
+    );
+    assertSerialSettings(
+      fields.type ?? product.type,
+      fields.tracksSerials ?? product.tracksSerials,
     );
     this.assertPricing(
       fields.salePrice ?? product.salePrice,
@@ -669,6 +677,18 @@ export function ean13CheckDigit(digits12: string): number {
     0,
   );
   return (10 - (sum % 10)) % 10;
+}
+
+/** الأرقام التسلسلية للأصناف المخزنية وحدها (وحدة فعلية تُعدّ) */
+function assertSerialSettings(
+  type: ProductType,
+  tracksSerials?: boolean,
+): void {
+  if (tracksSerials && type !== ProductType.STOCKED) {
+    throw new BadRequestException(
+      'الأرقام التسلسلية للأصناف المخزنية فقط (لا للخدمة ولا للصنف المركّب)',
+    );
+  }
 }
 
 /** الدفعات للأصناف المخزنية وحدها: الخدمة والمركّب لا رصيد لهما */

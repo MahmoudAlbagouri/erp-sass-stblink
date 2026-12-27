@@ -66,6 +66,10 @@
 | مواقع المخازن | `warehouses.branchId` → `branches.latitude`/`longitude` | |
 | **الصلاحية والتلف** (FEFO، تقدير الفاقد بالانتهاء) | `stock_lots.expiryDate` / `manufactureDate` / `supplierId`، `stock_lot_levels`، `stock_movement_lots` (أي دفعة خرجت في أي حركة) | أُضيفت 2026-11 مع المصانع |
 | يُشترى أم يُصنَّع | `products.procurement` (`buy` / `make`) | للـ MRP |
+| **التكلفة الكاملة للبضاعة المستوردة** (Landed cost: أي مورد/طريق شحن أرخص فعلاً، نسبة الشحن والجمارك من قيمة البضاعة لكل صنف ومورد) | `landed_cost_charges` (نوع البند `LANDED_CHARGE_TYPES`: شحن دولي، جمارك، تخليص، تأمين، موانئ، نقل داخلي — ومورد الخدمة) و`landed_cost_allocations` (نصيب كل سطر شراء، المرسمل مقابل المصروف)، و`purchase_invoice_lines.landedUnitCost`، و`stock_cost_adjustments` (المتوسط قبل وبعد لكل إعادة تقييم)؛ الإلغاء بسبب `LANDED_COST_CANCEL_REASONS` | أُضيف 2026-12-26. المصروف = نصيب ما بِيع قبل وصول الفاتورة: مقياس تأخر فواتير الشحن |
+| **عمر الوحدة وتتبعها** (المدة من الاستلام للبيع لكل رقم، معدل المرتجع والضمان لكل مورد وصنف، مخالفات البيع) | `product_serials` (`receivedAt` / `soldAt`، المورد، تكلفة الوحدة، `warrantyEndsAt`) و`serial_events` (كل حدث بمستنده ووقته ومخزنه، و`issue` من قائمة ثابتة `SERIAL_ISSUES`) | أُضيف 2026-12-26 مع الأرقام التسلسلية. مطالبات الضمان نفسها لم تُبنَ بعد |
+| **فاقد الوحدات ومكانه** (أين تُفقد الأجهزة: في الطريق أم في المخزن، أي خط تحويل وأي مخزن، والمدة من آخر حركة للفقد) | `serial_events`: `transfer_missing` (بالتحويل ومخزنه المرسِل) و`stocktake_missing` (بالجرد ومخزنه) ووقت كل منهما، و`stocktake_found` بمخالفته (`was_missing` = فُقد ثم وُجد)، و`stock_transfer_lines.serials` / `receivedSerials` (المرسَل مقابل المستلم لكل سطر) | أُضيف 2026-12-26: التحويلات والجرد ينقلان الأرقام. السبب على سطر التحويل (`shortageReason`) والجرد (`reason`) يصف الكمية لا الرقم |
+| **مرتجع الوحدة وعيبها** (أي وحدة رجعت ومن أي مورد ودفعة، بعد كم يوم من البيع، وكم منها تالف — معدل العيب لكل مورد وصنف) | `serial_events`: `customer_returned` (بمستند المرتجع ووقته ومخالفته `not_on_invoice`) و`written_off` للتالف، مع `product_serials` (المورد وفاتورة الشراء وتكلفة الوحدة و`soldAt`)، وسبب المرتجع `reasonCode` وحالة السطر `condition` على `sales_return_lines` (بأرقامه `serials`) | أُضيف 2026-12-26 مع مرتجع الكاشير بالأرقام. مرتجع جزئي ملتبس بلا أرقام لا يُنسب لوحدة (يحسمه الجرد) |
 | **الطلب حسب الخاصية** (منحنى المقاسات، توزيع كمية الشراء على المقاس واللون) | `products.familyId` + `product_variant_values` (`attributeId` / `valueId`) مع حركات البيع لكل متغير؛ الخصائص على مستوى الشركة (`product_attributes`) فالمنحنى يُجمع عبر العائلات | أُضيف 2026-12-26 مع متغيرات الأصناف. كل متغير صنف كامل، فكل ما سبق في هذا الجدول يعمل له بلا تعديل |
 
 ### التسعير والعروض
@@ -98,6 +102,10 @@
 | **زمن عودة المرتجع** (بضاعة معلّقة مع الجهات) وحالتها | `failedAt` → `returnReceivedAt`، وحالة البضاعة على سطر المرتجع (`condition`) | أُضيف 2026-12-26 |
 | أسباب الإلغاء قبل الخروج | `delivery_orders.cancelReason` (`DELIVERY_CANCEL_REASONS`) / `cancelNote` | أُضيف 2026-12-26 |
 | **موثوقية الجهة المالية** (العجز المتكرر) | `delivery_settlements.difference` و`carriedDue` / `previousDue` (المرحَّل والمصفّى)، والإلغاء `cancelReason` / `cancelledAt` | أُضيف 2026-12-26 |
+| **الالتزام بالموعد** (المخطط مقابل الفعلي لكل جهة ومنطقة) | `delivery_orders.promisedAt` (الموعد المتفق عليه) و`expectedMinutes` (وقت المنطقة **منسوخاً** وقت الإنشاء) مقابل `deliveredAt` | أُضيفا 2026-12-26. تغيير وقت المنطقة لا يعيد كتابة وعد قديم |
+| **جودة إثبات التسليم** (تسليمات بلا كود أو بكود خطأ: مؤشر احتيال أو خلل عملية) | `delivery_orders.proof` (`code` / `code_mismatch` / `no_code` / `office` / `statement`) و`deliveredById` و`codeAttempts` | أُضيف 2026-12-26 |
+| **فروق كشوف شركات الشحن** (المحصّل حسب الشركة مقابل المتوقع، الرسوم الفعلية) | `delivery_statement_imports` (الصفوف بنتيجة كل سطر، `collectedTotal` مقابل `expectedCollected`، `feesTotal`) | أُضيف 2026-12-26 |
+| **وصول رسائل العميل** (أثر الإشعار على نسبة التسليم من أول مرة) | `delivery_notifications` (الحدث، الحالة، سبب الفشل، الوقت) | أُضيف 2026-12-26 |
 
 ### المطبخ والطوابير
 

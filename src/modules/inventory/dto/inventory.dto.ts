@@ -211,6 +211,16 @@ export class TransferLineDto {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
   quantity!: number;
+
+  /**
+   * الأرقام التسلسلية المرسلة (لصنف يتتبعها؛ تُهمل لغيره). اختيارية وبلا قيد
+   * على عددها: ما يخالف (غير مسجّل، في مخزن آخر…) يُسجَّل للمراجعة ولا يُرفض
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class CreateTransferDto {
@@ -251,6 +261,17 @@ export class ReceiveLineDto {
   @IsOptional()
   @IsIn(TRANSFER_SHORTAGE_REASONS, { message: REASON_MESSAGE })
   shortageReason?: TransferShortageReason;
+
+  /**
+   * الأرقام التسلسلية التي استُلمت فعلاً (لصنف يتتبعها). المرسَل الذي ليس
+   * فيها يصير "مفقوداً". غيابها: الكمية كاملة = كل المرسَل وصل، وناقصة =
+   * يدخل كله المستلِم للمراجعة (unconfirmed). لا يُرفض بها الاستلام
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class ReceiveTransferDto {
@@ -291,6 +312,17 @@ export class StocktakeLineDto {
   @IsOptional()
   @IsEnum(StockAdjustmentReason, { message: 'سبب الفرق غير معروف' })
   reason?: StockAdjustmentReason | null;
+
+  /**
+   * الأرقام التسلسلية التي عُدّت (لصنف يتتبعها؛ تُهمل لغيره). غيابها يُبقي
+   * المسجّل من قبل. عند الاعتماد: ما وُجد يدخل المخزن، والمسجّل هنا ولم
+   * يُعدّ يصير "مفقوداً". لا يُرفض بها الجرد
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class CreateStocktakeDto {
@@ -334,6 +366,16 @@ export class StocktakeCountDto {
   /** متى عُدّ على الجهاز: الأحدث يكسب إن عدّ الصنف جهازان */
   @IsDateString()
   countedAt!: string;
+
+  /**
+   * الأرقام التسلسلية التي عُدّت لهذا الصنف (لصنف يتتبعها). غيابها (جهاز
+   * قديم) يُبقي المسجّل من قبل؛ تُكتب مع الكمية إن كان العدّ هو الأحدث
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serials?: string[];
 }
 
 export class StocktakeCountsDto {

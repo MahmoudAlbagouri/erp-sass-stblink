@@ -1,3 +1,5 @@
+import { SerialsService } from '../src/modules/inventory/serials.service';
+import { ProductSerial } from '../src/modules/inventory/entities/product-serial.entity';
 import { CustomerPaymentsService } from '../src/modules/sales/customer-payments.service';
 import { SupplierPaymentsService } from '../src/modules/purchasing/supplier-payments.service';
 import { SupplierPayment } from '../src/modules/purchasing/entities/supplier-payment.entity';
@@ -260,6 +262,11 @@ describe('pos module', () => {
     const salesSettings = new SalesSettingsService(
       dataSource.getRepository(SalesSettings),
     );
+    const serialsService = new SerialsService(
+      dataSource.getRepository(ProductSerial),
+      warehouses,
+      dataSource,
+    );
     invoices = new SalesInvoicesService(
       dataSource.getRepository(SalesInvoice),
       customers,
@@ -279,6 +286,7 @@ describe('pos module', () => {
         ),
       ),
       priceLists,
+      serialsService,
     );
     cashiers = new PosCashiersService(dataSource.getRepository(PosCashier));
     quotes = new SalesQuotesService(
@@ -315,6 +323,7 @@ describe('pos module', () => {
         invoices,
         stock,
         dataSource,
+        serialsService,
       ),
       cashiers,
       new PosExtrasService(

@@ -42,6 +42,9 @@ import {
   StockMovementType,
 } from '../inventory/entities/stock-movement.entity';
 import { StockService } from '../inventory/stock.service';
+import { trackedProducts } from '../inventory/serial-store';
+import { ReturnSerialLine, SerialsService } from '../inventory/serials.service';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import {
   CreateSalesReturnDto,
   IssueSalesReturnDto,
@@ -81,7 +84,12 @@ export interface PosReturnInput {
   deviceId: string;
   shiftId: string;
   /** السطر بترتيبه في الفاتورة (الجهاز لا يعرف معرّفات السيرفر) */
-  lines: { lineIndex: number; quantity: number; condition?: string }[];
+  lines: {
+    lineIndex: number;
+    quantity: number;
+    condition?: string;
+    serials?: string[];
+  }[];
   refundMethod: SalesPaymentMethod;
   refundAmount: number;
   reason?: string | null;
@@ -107,6 +115,7 @@ interface ReturnLineDraft {
   taxAmount: number;
   total: number;
   condition: ReturnCondition;
+  serials: string[] | null;
 }
 
 /** فروقات المرتجع التالف تُرحَّل كتسوية مخزون (قيد «تسوية مخزون») */
@@ -125,6 +134,7 @@ export class SalesReturnsService {
     private readonly invoices: SalesInvoicesService,
     private readonly stock: StockService,
     private readonly dataSource: DataSource,
+    private readonly serials: SerialsService,
   ) {}
 
   async findAll(
@@ -277,6 +287,7 @@ export class SalesReturnsService {
           quantity: line.quantity,
           // قيمة لا يعرفها السيرفر = سليمة (لا تُرفض عملية وقعت)
           condition: line.condition === 'damaged' ? 'damaged' : 'sellable',
+          serials: line.serials,
         };
       }),
       await moneyDecimalsOf(this.dataSource.manager, tenantId),
@@ -345,6 +356,8 @@ export class SalesReturnsService {
             .minus(line.returnedQuantity)
             .toNumber(),
           condition: fields.condition,
+          // مرتجع كامل: أرقام الوحدات المبيعة تعود معه
+          serials: line.serials ?? undefined,
         }))
         .filter((line) => line.quantity > 0),
       await moneyDecimalsOf(manager, tenantId),
@@ -522,6 +535,24 @@ export class SalesReturnsService {
           occurredAt,
         },
       );
+      // الأرقام التسلسلية تعود للمخزن ويسقط ضمانها، والتالف يُشطب (لا يُرفض
+      // بها مرتجع)
+      await this.serials.customerReturn(
+        manager,
+        tenantId,
+        await this.returnSerials(manager, tenantId, invoice.id, lines, [
+          ...invoiceLines.values(),
+        ]),
+        {
+          referenceType: REFERENCE_TYPE,
+          referenceId: id,
+          referenceNumber: salesReturn.number,
+          warehouseId: salesReturn.warehouseId,
+          occurredAt,
+          userId,
+          invoiceId: invoice.id,
+        },
+      );
 
       // ─── المبالغ: صافي الفاتورة ينقص، وما دُفع زائداً يُردّ ───
       const returnedAmount = sumMoney([
@@ -636,6 +667,57 @@ export class SalesReturnsService {
     }
   }
 
+  /**
+   * أرقام أسطر المرتجع عند إصداره: المكتوبة لصنف يتتبعها (وتُمحى عن غيره).
+   * سطر بلا أرقام يأخذ ما بقي عند العميل منه إن كان المرتجع كله — لا لبس في
+   * أي وحدة رجعت؛ وإلا يبقى بلا أرقام (يحسمه الجرد). ما تقرر يُحفظ على السطر.
+   */
+  private async returnSerials(
+    manager: EntityManager,
+    tenantId: string,
+    invoiceId: string,
+    lines: SalesReturnLine[],
+    invoiceLines: SalesInvoiceLine[],
+  ): Promise<ReturnSerialLine[]> {
+    const tracked = await trackedProducts(
+      manager,
+      tenantId,
+      lines.map((line) => line.productId),
+    );
+    const bare = new Set(
+      lines
+        .filter((line) => tracked.has(line.productId) && !line.serials?.length)
+        .map((line) => line.invoiceLineId),
+    );
+    const withCustomer = await this.serials.withCustomer(
+      manager,
+      tenantId,
+      invoiceId,
+      invoiceLines.filter((line) => bare.has(line.id)),
+    );
+    const result: ReturnSerialLine[] = [];
+    for (const line of lines) {
+      let serials = tracked.has(line.productId) ? (line.serials ?? null) : null;
+      let inferred = false;
+      if (tracked.has(line.productId) && !serials?.length) {
+        const left = withCustomer.get(line.invoiceLineId) ?? [];
+        inferred =
+          left.length > 0 && new Decimal(line.baseQuantity).eq(left.length);
+        serials = inferred ? left : null;
+      }
+      if (JSON.stringify(serials) !== JSON.stringify(line.serials ?? null)) {
+        await manager.update(SalesReturnLine, { id: line.id }, { serials });
+      }
+      result.push({
+        productId: line.productId,
+        serials,
+        inferred,
+        damaged: line.condition === 'damaged',
+      });
+    }
+    return result;
+  }
+
   async cancel(id: string, tenantId: string): Promise<SalesReturn> {
     await this.dataSource.transaction(async (manager) => {
       assertDraft(await this.lock(manager, id, tenantId), 'إلغاء');
@@ -703,6 +785,7 @@ function buildLines(
     invoiceLineId: string;
     quantity: number;
     condition?: ReturnCondition;
+    serials?: string[];
   }[],
   decimals: number,
 ): ReturnLineDraft[] {
@@ -733,6 +816,9 @@ function buildLines(
         .toNumber(),
       ...computeReturnShare(source, input.quantity, decimals),
       condition: input.condition ?? 'sellable',
+      serials: normalizeSerials(input.serials).length
+        ? normalizeSerials(input.serials)
+        : null,
     };
   });
 }

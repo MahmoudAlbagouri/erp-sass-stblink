@@ -44,3 +44,23 @@ export function normalizePhone(
 
   return `+${country.dialCode}${national}`;
 }
+
+/**
+ * رقم لخدمات المراسلة (واتساب): دولي بأرقام فقط بلا + ("966501234567").
+ * رقم دولة الشركة يُوحَّد بقواعدها؛ رقم مكتوب دولياً لدولة أخرى (+20…، 00971…)
+ * يُقبل كما هو إن كان طوله ضمن الترقيم الدولي (8–15 رقماً). null لغير ذلك.
+ */
+export function messagingPhone(
+  raw: string | null | undefined,
+  country: CountryConfig,
+): string | null {
+  if (!raw) return null;
+  const local = normalizePhone(raw, country);
+  if (local) return local.slice(1);
+  const text = raw
+    .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)))
+    .trim();
+  if (!text.startsWith('+') && !text.startsWith('00')) return null;
+  const digits = text.replace(/\D/g, '').replace(/^00/, '');
+  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+}

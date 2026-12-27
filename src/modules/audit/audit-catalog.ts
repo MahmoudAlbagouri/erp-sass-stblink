@@ -58,6 +58,7 @@ export const AUDIT_ENTITIES: Record<string, AuditEntityDef> = {
   delivery_settlements: def('delivery_settlement', 'تسوية توصيل'),
   pos_cash_movements: def('pos_cash_movement', 'حركة درج'),
   stock_lots: def('stock_lot', 'تشغيلة'),
+  product_serials: def('product_serial', 'رقم تسلسلي'),
   crops: def('crop', 'محصول'),
   crop_varieties: def('crop_variety', 'صنف محصول'),
   farm_units: def('farm_unit', 'وحدة زراعية'),
@@ -75,6 +76,8 @@ export const AUDIT_ENTITIES: Record<string, AuditEntityDef> = {
   purchase_invoices: def('purchase_invoice', 'فاتورة شراء'),
   purchase_returns: def('purchase_return', 'مرتجع شراء'),
   supplier_payments: def('supplier_payment', 'سداد مورد'),
+  landed_costs: def('landed_cost', 'تكاليف إضافية للشراء'),
+  landed_cost_charges: def('landed_cost_charge', 'بند تكلفة إضافية'),
   customers: def('customer', 'عميل'),
   sales_invoices: def('sales_invoice', 'فاتورة بيع'),
   sales_returns: def('sales_return', 'مرتجع بيع'),
@@ -124,6 +127,10 @@ export const AUDIT_IGNORED_TABLES = new Set([
   'stock_movement_lots',
   'accounting_posting_errors',
   'accounting_skipped_sources',
+  'landed_cost_invoices',
+  'landed_cost_allocations',
+  'stock_cost_adjustments',
+  'serial_events',
 ]);
 
 /** المسار (أول جزء) ← نوع كيانه الرئيسي */

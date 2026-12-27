@@ -30,6 +30,8 @@ import { ProductsService } from '../catalog/products.service';
 import { StockMovementType } from '../inventory/entities/stock-movement.entity';
 import { StockLotSource } from '../inventory/entities/stock-lot.entity';
 import { StockService } from '../inventory/stock.service';
+import { SerialsService } from '../inventory/serials.service';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import { WarehousesService } from '../inventory/warehouses.service';
 import {
   CreatePurchaseInvoiceDto,
@@ -78,6 +80,7 @@ export type PurchaseComputedLine = Pick<
   | 'expiryDate'
   | 'manufactureDate'
   | 'purchaseOrderLineId'
+  | 'serials'
 >;
 type ComputedLine = PurchaseComputedLine;
 
@@ -104,6 +107,7 @@ export class PurchaseInvoicesService {
     private readonly settings: CatalogSettingsService,
     private readonly stock: StockService,
     private readonly dataSource: DataSource,
+    private readonly serials: SerialsService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -455,6 +459,27 @@ export class PurchaseInvoicesService {
         },
       );
 
+      // الأرقام التسلسلية: لصنف يتتبعها عددها = الكمية، ورقم في المخزن يُرفض
+      await this.serials.receive(
+        manager,
+        tenantId,
+        lines.map((line) => ({
+          productId: line.productId,
+          serials: line.serials,
+          baseQuantity: line.baseQuantity,
+          unitCost: line.unitCost,
+        })),
+        {
+          referenceType: PURCHASE_INVOICE_REFERENCE,
+          referenceId: id,
+          referenceNumber: number,
+          warehouseId: invoice.warehouseId,
+          supplierId: invoice.supplierId,
+          userId,
+          occurredAt: documentMoment(invoice.invoiceDate, zone),
+        },
+      );
+
       // استلام على أمر شراء: المستلَم يزيد على أسطره (ولا يتجاوز المطلوب)
       await applyOrderReceipt(
         manager,
@@ -521,6 +546,19 @@ export class PurchaseInvoicesService {
             'لا يمكن إلغاء فاتورة عليها سداد أو مرتجع — ألغِ السداد أولاً أو سجّل مرتجع شراء',
           );
         }
+        // تكاليف إضافية معتمدة رفعت تكلفة بضاعتها: تُلغى قبلها
+        const [landed] = await manager.query<{ number: string }[]>(
+          `SELECT l."number" FROM landed_cost_invoices li
+             JOIN landed_costs l ON l."id" = li."landedCostId"
+            WHERE li."invoiceId" = $1 AND l."status" = 'posted'
+            LIMIT 1`,
+          [id],
+        );
+        if (landed) {
+          throw new BadRequestException(
+            `عليها تكاليف إضافية معتمدة (${landed.number}) — ألغِها أولاً`,
+          );
+        }
         const lines = await manager.find(PurchaseInvoiceLine, {
           where: { invoiceId: id },
         });
@@ -546,6 +584,14 @@ export class PurchaseInvoicesService {
             userId,
           },
         );
+        // أرقامها التسلسلية التي ما زالت في المخزن تُشطب
+        await this.serials.purchaseCancelled(manager, tenantId, {
+          referenceType: PURCHASE_INVOICE_REFERENCE,
+          referenceId: id,
+          referenceNumber: invoice.number,
+          warehouseId: invoice.warehouseId,
+          userId,
+        });
         // ما استُلم بها على أمر شراء يعود منتظراً
         await applyOrderReceipt(
           manager,
@@ -680,6 +726,16 @@ export class PurchaseInvoicesService {
         ? taxRates.get(input.taxRateId)!
         : (product.taxRate?.rate ?? 0);
 
+      // الأرقام التسلسلية لصنف يتتبعها فقط (وتكتمل عند الاعتماد)
+      const serials = product.tracksSerials
+        ? normalizeSerials(input.serials)
+        : [];
+      if (serials.length > input.quantity * factor) {
+        throw new BadRequestException(
+          `الأرقام التسلسلية للصنف "${product.name}" (${serials.length}) أكثر من الكمية`,
+        );
+      }
+
       return {
         sortOrder: index,
         productId: product.id,
@@ -695,6 +751,7 @@ export class PurchaseInvoicesService {
         expiryDate: input.expiryDate ?? null,
         manufactureDate: input.manufactureDate ?? null,
         purchaseOrderLineId: input.purchaseOrderLineId ?? null,
+        serials: serials.length ? serials : null,
         ...computeLine({
           quantity: input.quantity,
           unitPrice: input.unitPrice,

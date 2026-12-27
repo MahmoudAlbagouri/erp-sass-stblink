@@ -14,6 +14,7 @@ import {
   resolvePagination,
 } from '../../common/dto/pagination.dto';
 import { getCountry } from '../../common/constants/countries';
+import { DomainEvents } from '../../common/events/domain-events';
 import {
   DELIVERY_CANCEL_REASON_LABELS,
   DELIVERY_FAIL_REASON_LABELS,
@@ -47,6 +48,13 @@ import { SalesInvoicesService } from '../sales/sales-invoices.service';
 import { SalesReturnsService } from '../sales/sales-returns.service';
 import { dateOnly } from '../sales/utils/payment-recorder';
 import {
+  MAX_CODE_ATTEMPTS,
+  newDeliveryCode,
+  newTrackingToken,
+  normalizeCode,
+} from './delivery-codes';
+import { DeliverySettingsService } from './delivery-settings.service';
+import {
   AssignDeliveryOrderDto,
   CancelDeliveryOrderDto,
   CancelDeliverySettlementDto,
@@ -76,6 +84,7 @@ import {
   DeliveryOrder,
   DeliveryOrderStatus,
   DeliveryPaymentMode,
+  DeliveryProof,
   DeliverySettlement,
   DeliverySettlementStatus,
   DeliveryZone,
@@ -163,6 +172,8 @@ export interface DriverBoard {
     pendingReturnCount: number;
   };
   company: string;
+  /** كود التسليم إلزامي: الشاشة تطلبه قبل "تم التسليم" */
+  codeRequired: boolean;
   /**
    * دولة الشركة وعملتها وتوقيتها: الطيار بلا جلسة مستخدم (لا توكن يحملها)،
    * فتعرض شاشته المبالغ بعملة الشركة منها — وتحفظها لتفتح بها بلا إنترنت
@@ -177,6 +188,15 @@ export interface DriverOperationResult {
   /** duplicate = الأوردر في الحالة المطلوبة من قبل (رفع مكرر) */
   status: 'ok' | 'duplicate' | 'error';
   message?: string;
+}
+
+/** من أين جاء تأكيد التسليم (يحدد طريقة إثباته) */
+export interface DeliverOptions {
+  via: 'office' | 'driver' | 'driver_offline' | 'statement';
+  /** كود التسليم كما أُدخل */
+  code?: string | null;
+  /** موظف اللوحة الذي أكّده */
+  userId?: string;
 }
 
 /** الحالة التي تجعل عملية الطيار منفّذة من قبل */
@@ -243,6 +263,8 @@ export class DeliveryService {
     private readonly returns: SalesReturnsService,
     private readonly products: ProductsService,
     private readonly catalogSettings: CatalogSettingsService,
+    private readonly settings: DeliverySettingsService,
+    private readonly events: DomainEvents,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -538,7 +560,10 @@ export class DeliveryService {
     query: DeliveryOrderQueryDto,
   ): Promise<Paginated<DeliveryOrder>> {
     const { page, limit, skip } = resolvePagination(query);
-    const qb = this.orderQuery(tenantId);
+    const qb = this.orderQuery(tenantId).addSelect([
+      'o.deliveryCode',
+      'o.trackingToken',
+    ]);
 
     if (query.status) {
       const statuses = query.status
@@ -599,6 +624,8 @@ export class DeliveryService {
 
   async findOrder(id: string, tenantId: string): Promise<DeliveryOrder> {
     const order = await this.orderQuery(tenantId)
+      // للوحة وحدها: كود التسليم ورابط التتبع (لا يصلان شاشة الطيار)
+      .addSelect(['o.deliveryCode', 'o.trackingToken'])
       .leftJoinAndSelect('invoice.lines', 'line')
       .andWhere('o.id = :id', { id })
       .orderBy('line.sortOrder', 'ASC')
@@ -629,8 +656,9 @@ export class DeliveryService {
          COUNT(*) FILTER (WHERE o."status" = 'failed' AND o."failedAt" >= $2) AS "failed",
          COUNT(*) FILTER (WHERE o."status" = 'cancelled' AND o."cancelledAt" >= $2) AS "cancelled",
          COUNT(*) FILTER (WHERE o."status" = 'out_for_delivery'
-                            AND z."estimatedMinutes" IS NOT NULL
-                            AND o."dispatchedAt" + make_interval(mins => z."estimatedMinutes") < now()) AS "late",
+                            AND COALESCE(o."expectedMinutes", z."estimatedMinutes") IS NOT NULL
+                            AND o."dispatchedAt" + make_interval(
+                                  mins => COALESCE(o."expectedMinutes", z."estimatedMinutes")) < now()) AS "late",
          COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'delivered'
                             AND o."settlementId" IS NULL), 0) AS "held",
          COALESCE(SUM(o."codAmount") FILTER (WHERE o."status" = 'out_for_delivery'), 0) AS "outCod",
@@ -738,6 +766,10 @@ export class DeliveryService {
                 (await suggestedAgentFee(manager, agent, codAmount, tenantId)))
               : 0,
             trackingNumber: dto.trackingNumber?.trim() || null,
+            trackingToken: newTrackingToken(),
+            deliveryCode: newDeliveryCode(),
+            promisedAt: dto.promisedAt ? new Date(dto.promisedAt) : null,
+            expectedMinutes: zone?.estimatedMinutes ?? null,
             note: dto.note ?? null,
             assignedAt: agent ? now : null,
             createdById: userId ?? null,
@@ -866,28 +898,125 @@ export class DeliveryService {
         },
       );
     });
+    this.emitStatus(tenantId, id, DeliveryOrderStatus.OUT, userId);
     return this.findOrder(id, tenantId);
   }
 
-  /** سُلّم للعميل: المبلغ (للتحصيل عند الاستلام) أصبح مع الجهة */
+  /**
+   * سُلّم للعميل: المبلغ (للتحصيل عند الاستلام) أصبح مع الجهة. يُسجَّل معه
+   * كيف ثبت التسليم (proof):
+   * - office: موظف من اللوحة: بلا كود "سجّله المكتب" باسمه، والكود الخاطئ
+   *   يُرفض ليصحّحه (لا يُسجَّل تسليم بكود لم يطابق).
+   * - driver: شاشة الطيار متصلة — الكود الإلزامي يُطلب، والخطأ يُرفض.
+   * - driver_offline: عملية من طابور الجوال — وقعت فعلاً فلا تُرفض بكود؛
+   *   الخطأ يُعلَّم code_mismatch للمراجعة.
+   * - statement: من كشف شركة الشحن.
+   */
   async deliver(
     id: string,
     tenantId: string,
     at?: Date,
+    options: DeliverOptions = { via: 'office' },
   ): Promise<DeliveryOrder> {
+    const code = normalizeCode(options.code);
+    const required =
+      options.via === 'driver' && (await this.settings.requiresCode(tenantId));
     await this.dataSource.transaction(async (manager) => {
       const order = await this.lockOrder(manager, id, tenantId);
       assertOrderStatus(order, [DeliveryOrderStatus.OUT], 'تأكيد تسليم');
+      const expected = await this.codeOf(manager, id, tenantId);
+      // أوردر قديم بلا كود: لا شيء يُطابَق
+      const matches = !!code && (!expected || code === expected);
+      let proof: DeliveryProof;
+      switch (options.via) {
+        case 'statement':
+          proof = DeliveryProof.STATEMENT;
+          break;
+        case 'driver_offline':
+          proof = matches
+            ? DeliveryProof.CODE
+            : code
+              ? DeliveryProof.CODE_MISMATCH
+              : DeliveryProof.NO_CODE;
+          break;
+        case 'driver':
+          if (code && !matches) {
+            throw new BadRequestException('كود التسليم غير صحيح');
+          }
+          if (!code && required && expected) {
+            throw new BadRequestException('اطلب كود التسليم من العميل');
+          }
+          proof = matches ? DeliveryProof.CODE : DeliveryProof.NO_CODE;
+          break;
+        default:
+          if (code && !matches) {
+            throw new BadRequestException('كود التسليم غير صحيح');
+          }
+          proof = matches ? DeliveryProof.CODE : DeliveryProof.OFFICE;
+      }
       await manager.update(
         DeliveryOrder,
         { id, tenantId },
         {
           status: DeliveryOrderStatus.DELIVERED,
           deliveredAt: eventTime(at, order.dispatchedAt),
+          proof,
+          deliveredById:
+            options.via === 'office' ? (options.userId ?? null) : null,
         },
       );
     });
+    this.emitStatus(
+      tenantId,
+      id,
+      DeliveryOrderStatus.DELIVERED,
+      options.userId,
+    );
     return this.findOrder(id, tenantId);
+  }
+
+  /**
+   * شاشة الطيار متصلة: يفحص الكود قبل تسجيل التسليم (كل خطأ يُحتسب، وبعد 5
+   * يُقفل الإدخال — لا تخمين لكود من 4 أرقام). الصحيح لا يسجّل التسليم
+   * وحده: الشاشة ترفع عملية التسليم بالكود بعدها.
+   */
+  async verifyDeliveryCode(
+    agent: DeliveryAgent,
+    orderId: string,
+    rawCode: string,
+  ): Promise<{ valid: boolean; attemptsLeft: number; locked: boolean }> {
+    const { tenantId } = agent;
+    const code = normalizeCode(rawCode);
+    return this.dataSource.transaction(async (manager) => {
+      const order = await this.lockOrder(manager, orderId, tenantId);
+      if (order.agentId !== agent.id) {
+        throw new NotFoundException(ORDER_NOT_FOUND);
+      }
+      assertOrderStatus(order, [DeliveryOrderStatus.OUT], 'تأكيد تسليم');
+      const expected = await this.codeOf(manager, orderId, tenantId);
+      if (!expected) return { valid: true, attemptsLeft: 0, locked: false };
+      if (order.codeAttempts >= MAX_CODE_ATTEMPTS) {
+        return { valid: false, attemptsLeft: 0, locked: true };
+      }
+      if (code === expected) {
+        return {
+          valid: true,
+          attemptsLeft: MAX_CODE_ATTEMPTS - order.codeAttempts,
+          locked: false,
+        };
+      }
+      const attempts = order.codeAttempts + 1;
+      await manager.update(
+        DeliveryOrder,
+        { id: orderId, tenantId },
+        { codeAttempts: attempts },
+      );
+      return {
+        valid: false,
+        attemptsLeft: MAX_CODE_ATTEMPTS - attempts,
+        locked: attempts >= MAX_CODE_ATTEMPTS,
+      };
+    });
   }
 
   /**
@@ -900,7 +1029,7 @@ export class DeliveryService {
     id: string,
     dto: FailDeliveryOrderDto,
     tenantId: string,
-    _userId?: string,
+    userId?: string,
     at?: Date,
   ): Promise<DeliveryOrder> {
     const reasonCode = knownFailReason(dto.reasonCode);
@@ -923,6 +1052,7 @@ export class DeliveryService {
         },
       );
     });
+    this.emitStatus(tenantId, id, DeliveryOrderStatus.FAILED, userId);
     return this.findOrder(id, tenantId);
   }
 
@@ -1401,6 +1531,9 @@ export class DeliveryService {
                 (await suggestedAgentFee(manager, agent, codAmount, tenantId)))
               : 0,
             trackingNumber: delivery.trackingNumber?.trim() || null,
+            trackingToken: newTrackingToken(),
+            deliveryCode: newDeliveryCode(),
+            expectedMinutes: zone?.estimatedMinutes ?? null,
             note: delivery.note ?? null,
             assignedAt: agent ? at : null,
             dispatchedAt: dispatched ? at : null,
@@ -1410,6 +1543,9 @@ export class DeliveryService {
           }),
         );
       });
+      if (dispatched) {
+        this.emitStatus(tenantId, order.id, DeliveryOrderStatus.OUT);
+      }
       return { order, duplicate: false };
     } catch (error) {
       // رفعان متزامنان لنفس الفاتورة: الفهرس الفريد على invoiceId حسمها
@@ -1513,6 +1649,7 @@ export class DeliveryService {
     // نفس قاعدة الكاشير: الدولة تحدد العملة والتوقيت إن لم يُضبطا
     const country = getCountry(company?.country);
     const stats = (await this.agentStats(tenantId, agent.id)).get(agent.id);
+    const codeRequired = await this.settings.requiresCode(tenantId);
     return {
       agent: {
         id: agent.id,
@@ -1522,6 +1659,7 @@ export class DeliveryService {
         pendingReturnCount: stats?.pendingReturns ?? 0,
       },
       company: company?.name ?? '',
+      codeRequired,
       tenant: {
         country: country.code,
         currency: company?.currency ?? country.currency,
@@ -1602,7 +1740,10 @@ export class DeliveryService {
           await this.dispatch(order.id, tenantId, undefined, at);
           break;
         case 'deliver':
-          await this.deliver(order.id, tenantId, at);
+          await this.deliver(order.id, tenantId, at, {
+            via: 'driver_offline',
+            code: op.code,
+          });
           break;
         case 'fail':
           await this.fail(
@@ -1673,6 +1814,38 @@ export class DeliveryService {
     if (!order) throw new NotFoundException(ORDER_NOT_FOUND);
     assertWarehouseVisible(order.warehouseId, ORDER_NOT_FOUND);
     return order;
+  }
+
+  /** كود تسليم الأوردر (عمود لا يُقرأ افتراضياً) */
+  private async codeOf(
+    manager: EntityManager,
+    id: string,
+    tenantId: string,
+  ): Promise<string | null> {
+    const row = await manager
+      .createQueryBuilder(DeliveryOrder, 'o')
+      .select(['o.id', 'o.deliveryCode'])
+      .where('o.id = :id AND o.tenantId = :tenantId', { id, tenantId })
+      .getOne();
+    return row?.deliveryCode ?? null;
+  }
+
+  /** بعد الـ commit: رسالة العميل وغيرها تُقرَّر عند من يستمع */
+  private emitStatus(
+    tenantId: string,
+    orderId: string,
+    status:
+      | DeliveryOrderStatus.OUT
+      | DeliveryOrderStatus.DELIVERED
+      | DeliveryOrderStatus.FAILED,
+    actorUserId?: string,
+  ): void {
+    this.events.emit('delivery.status_changed', {
+      tenantId,
+      actorUserId: actorUserId ?? null,
+      orderId,
+      status,
+    });
   }
 
   private async activeAgent(

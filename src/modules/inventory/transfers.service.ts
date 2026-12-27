@@ -13,6 +13,7 @@ import {
   resolvePagination,
 } from '../../common/dto/pagination.dto';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import {
   CreateTransferDto,
   ReceiveTransferDto,
@@ -26,6 +27,8 @@ import {
   StockTransferLine,
   StockTransferStatus,
 } from './entities/stock-transfer.entity';
+import { SerialMovesService } from './serial-moves.service';
+import { serialProductIds } from './serial-store';
 import { assertNoDuplicateProducts, StockService } from './stock.service';
 import { WarehousesService } from './warehouses.service';
 import {
@@ -52,6 +55,7 @@ export class TransfersService {
     private readonly warehouses: WarehousesService,
     private readonly dataSource: DataSource,
     private readonly events: DomainEvents,
+    private readonly serialMoves: SerialMovesService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -250,6 +254,12 @@ export class TransfersService {
           sentById: userId ?? null,
         },
       );
+      await this.serialMoves.transferSent(
+        manager,
+        tenantId,
+        lines,
+        this.serialContext(transfer, userId),
+      );
     });
 
     const sent = await this.findOne(id, tenantId);
@@ -285,6 +295,12 @@ export class TransfersService {
       );
       const shortageReasons = new Map(
         (dto.lines ?? []).map((l) => [l.productId, l.shortageReason ?? null]),
+      );
+      // ما استُلم من الأرقام لكل صنف ذُكر بأرقامه (غير المذكور = لم تُحدَّد)
+      const receivedSerials = new Map(
+        (dto.lines ?? [])
+          .filter((l) => l.serials !== undefined)
+          .map((l) => [l.productId, normalizeSerials(l.serials)]),
       );
       for (const productId of overrides.keys()) {
         if (!lines.some((line) => line.productId === productId)) {
@@ -324,11 +340,16 @@ export class TransfersService {
       );
 
       for (const { line, quantity } of received) {
+        const short = quantity < line.quantity;
         await manager.update(
           StockTransferLine,
           { id: line.id },
           {
             receivedQuantity: quantity,
+            // بلا تحديد: كامل = كل المرسَل وصل، وناقص = لا نعرف ما وصل
+            receivedSerials:
+              receivedSerials.get(line.productId) ??
+              (line.serials?.length && !short ? line.serials : null),
             // السبب للعجز وحده: سطر استُلم كاملاً لا سبب له
             shortageReason:
               quantity < line.quantity
@@ -353,6 +374,18 @@ export class TransfersService {
           receivedAt: new Date(),
           receivedById: userId ?? null,
         },
+      );
+      await this.serialMoves.transferReceived(
+        manager,
+        tenantId,
+        received.map(({ line, quantity }) => ({
+          productId: line.productId,
+          serials: line.serials,
+          quantity: line.quantity,
+          receivedQuantity: quantity,
+          receivedSerials: receivedSerials.get(line.productId),
+        })),
+        this.serialContext(transfer, userId),
       );
     });
 
@@ -401,6 +434,12 @@ export class TransfersService {
             -line.quantity,
           );
         }
+        await this.serialMoves.transferCancelled(
+          manager,
+          tenantId,
+          lines,
+          this.serialContext(transfer, userId),
+        );
       } else {
         assertStatus(transfer, StockTransferStatus.DRAFT, 'إلغاء');
       }
@@ -459,6 +498,18 @@ export class TransfersService {
     return transfer;
   }
 
+  /** صاحب أحداث الأرقام: التحويل برقمه ومخزنيه */
+  private serialContext(transfer: StockTransfer, userId?: string) {
+    return {
+      referenceType: REFERENCE_TYPE,
+      referenceId: transfer.id,
+      referenceNumber: transfer.number,
+      fromWarehouseId: transfer.fromWarehouseId,
+      toWarehouseId: transfer.toWarehouseId,
+      userId: userId ?? null,
+    };
+  }
+
   private linesOf(
     manager: EntityManager,
     transferId: string,
@@ -472,6 +523,7 @@ export class TransfersService {
     tenantId: string,
     lines: TransferLineDto[],
   ): Promise<void> {
+    const tracked = await serialProductIds(manager, tenantId, lines);
     await manager.delete(StockTransferLine, { transferId, tenantId });
     await manager.save(
       lines.map((line) =>
@@ -480,10 +532,19 @@ export class TransfersService {
           tenantId,
           productId: line.productId,
           quantity: line.quantity,
+          serials: tracked.has(line.productId)
+            ? serialsOrNull(line.serials)
+            : null,
         }),
       ),
     );
   }
+}
+
+/** الأرقام المكتوبة منظّفة، أو null إن لم يُكتب شيء */
+function serialsOrNull(list?: string[] | null): string[] | null {
+  const serials = normalizeSerials(list);
+  return serials.length ? serials : null;
 }
 
 const STATUS_LABEL: Record<StockTransferStatus, string> = {

@@ -5,7 +5,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { Workbook, type CellValue } from 'exceljs';
+import {
+  type Cell,
+  readSpreadsheet,
+} from '../../common/utils/spreadsheet.util';
 import {
   BiometricDevice,
   DeviceProtocol,
@@ -32,7 +35,6 @@ const MAX_ROWS = 20_000;
 const PREVIEW_ROWS = 8;
 const MAX_ERRORS = 20;
 
-type Cell = string | number | Date | null;
 
 export interface ImportPreview {
   headerRow: number;
@@ -318,114 +320,11 @@ function rawIdFor(
 
 // ═════════════════════════════ قراءة الملف ═════════════════════════════
 
-async function readRows(file?: Express.Multer.File): Promise<Cell[][]> {
-  if (!file?.buffer?.length) throw new BadRequestException('الملف مطلوب');
-  if (file.size > IMPORT_MAX_BYTES) {
-    throw new BadRequestException('حجم الملف أكبر من 5 ميجا');
-  }
-  const head = file.buffer.subarray(0, 4);
-  // ملف Excel القديم (.xls): مكتبتنا لا تقرؤه
-  if (head.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))) {
-    throw new BadRequestException(
-      'صيغة xls القديمة غير مدعومة: افتح الملف واحفظه بصيغة xlsx أو csv',
-    );
-  }
-
-  const rows = head.subarray(0, 2).equals(Buffer.from('PK'))
-    ? await readXlsx(file.buffer)
-    : readCsv(file.buffer);
-  if (rows.length === 0) throw new BadRequestException('الملف فارغ');
-  if (rows.length > MAX_ROWS) {
-    throw new BadRequestException(
-      `الملف أكبر من ${MAX_ROWS} صف: قسّمه على أكثر من ملف`,
-    );
-  }
-  return rows;
-}
-
-async function readXlsx(buffer: Buffer): Promise<Cell[][]> {
-  const workbook = new Workbook();
-  try {
-    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
-  } catch {
-    throw new BadRequestException('تعذّرت قراءة ملف Excel');
-  }
-  const sheet = workbook.worksheets.find((ws) => ws.actualRowCount > 0);
-  if (!sheet) return [];
-  const rows: Cell[][] = [];
-  sheet.eachRow({ includeEmpty: false }, (row) => {
-    const cells: Cell[] = [];
-    for (let col = 1; col <= row.cellCount; col++) {
-      cells.push(fromExcel(row.getCell(col).value));
-    }
-    rows.push(cells);
+function readRows(file?: Express.Multer.File): Promise<Cell[][]> {
+  return readSpreadsheet(file, {
+    maxBytes: IMPORT_MAX_BYTES,
+    maxRows: MAX_ROWS,
   });
-  return rows;
-}
-
-function fromExcel(value: CellValue): Cell {
-  if (value === null || value === undefined) return null;
-  if (value instanceof Date || typeof value === 'number') return value;
-  if (typeof value === 'string') return value.trim();
-  if (typeof value === 'boolean') return String(value);
-  if (typeof value === 'object') {
-    if ('result' in value) return fromExcel(value.result);
-    if ('richText' in value) {
-      return value.richText
-        .map((part) => part.text)
-        .join('')
-        .trim();
-    }
-    if ('text' in value) return String(value.text).trim();
-  }
-  return null;
-}
-
-/** CSV بفاصلة أو فاصلة منقوطة أو tab، مع النصوص بين علامتي تنصيص */
-function readCsv(buffer: Buffer): Cell[][] {
-  const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
-  const delimiter = [',', ';', '\t'].reduce((best, candidate) =>
-    firstLine.split(candidate).length > firstLine.split(best).length
-      ? candidate
-      : best,
-  );
-
-  const rows: Cell[][] = [];
-  let row: Cell[] = [];
-  let field = '';
-  let quoted = false;
-  const pushField = () => {
-    row.push(field.trim() === '' ? null : field.trim());
-    field = '';
-  };
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (quoted) {
-      if (char === '"' && text[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (char === '"') {
-        quoted = false;
-      } else {
-        field += char;
-      }
-    } else if (char === '"') {
-      quoted = true;
-    } else if (char === delimiter) {
-      pushField();
-    } else if (char === '\n' || char === '\r') {
-      if (char === '\r' && text[i + 1] === '\n') i++;
-      pushField();
-      if (row.some((cell) => cell !== null)) rows.push(row);
-      row = [];
-    } else {
-      field += char;
-    }
-  }
-  pushField();
-  if (row.some((cell) => cell !== null)) rows.push(row);
-  return rows;
 }
 
 // ═════════════════════════════ تخمين الأعمدة ═════════════════════════════

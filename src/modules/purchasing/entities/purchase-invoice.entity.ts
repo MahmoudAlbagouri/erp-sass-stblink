@@ -267,6 +267,20 @@ export class PurchaseInvoiceLine {
   @Column({ ...quantity, default: 0 })
   returnedQuantity!: number;
 
+  /**
+   * تكاليف إضافية معتمدة على وحدة الأساس (شحن، جمارك…). تكلفة الوحدة
+   * الكاملة = unitCost + landedUnitCost: بها تخرج في مرتجع الشراء
+   */
+  @Column({ ...quantity, default: 0 })
+  landedUnitCost!: number;
+
+  /**
+   * الأرقام التسلسلية للوحدات المستلمة (لصنف يتتبعها: عددها = الكمية بوحدة
+   * الأساس عند الاعتماد)
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  serials?: string[] | null;
+
   // ─── الدفعة (لصنف يتتبع دفعاته؛ تُهمل لغيره) ───
   /** رقم الدفعة كما على العبوة. فارغ = رقم الفاتورة عند الاعتماد */
   @Column({ type: 'varchar', length: 60, nullable: true })

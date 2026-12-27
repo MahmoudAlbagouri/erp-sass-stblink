@@ -14,6 +14,7 @@ import {
   resolvePagination,
 } from '../../common/dto/pagination.dto';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import { ProductType } from '../catalog/entities/product.entity';
 import {
   CreateStocktakeDto,
@@ -23,12 +24,15 @@ import {
   StocktakeQueryDto,
   UpdateStocktakeDto,
 } from './dto/inventory.dto';
+import { SerialStatus } from './entities/product-serial.entity';
 import { StockMovementType } from './entities/stock-movement.entity';
 import {
   Stocktake,
   StocktakeLine,
   StocktakeStatus,
 } from './entities/stocktake.entity';
+import { SerialMovesService } from './serial-moves.service';
+import { serialProductIds } from './serial-store';
 import { assertNoDuplicateProducts, StockService } from './stock.service';
 import { WarehousesService } from './warehouses.service';
 import {
@@ -52,6 +56,7 @@ export interface StocktakeCounts {
     productId: string;
     countedQuantity: number;
     countedAt: Date | null;
+    serials: string[] | null;
   }[];
 }
 
@@ -75,8 +80,19 @@ export interface StocktakeCatalogProduct {
   unit: string;
   allowsFractions: boolean;
   isActive: boolean;
+  /** يتتبع الأرقام التسلسلية: شاشة العدّ تعدّ أرقامه */
+  tracksSerials: boolean;
   /** factor: كم وحدة أساس يعدّها الباركود (باركود الكرتونة = 24) */
   barcodes: { code: string; factor: number }[];
+}
+
+/**
+ * رقم تسلسلي يُعرف صنفه بمسحه في شاشة العدّ: ما زال لدينا (في أي مخزن، أو في
+ * الطريق، أو مفقود) — المبيع لا يُحمَّل (يكبر بلا حد)
+ */
+export interface StocktakeCatalogSerial {
+  serial: string;
+  productId: string;
 }
 
 /**
@@ -91,6 +107,7 @@ export class StocktakesService {
     private readonly stock: StockService,
     private readonly warehouses: WarehousesService,
     private readonly dataSource: DataSource,
+    private readonly serialMoves: SerialMovesService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -264,6 +281,7 @@ export class StocktakesService {
         productId: line.productId,
         countedQuantity: line.countedQuantity,
         countedAt: line.countedAt ?? null,
+        serials: line.serials ?? null,
       })),
     };
   }
@@ -302,6 +320,7 @@ export class StocktakesService {
           .filter((count) => count.countedQuantity !== null)
           .map((count) => count.productId),
       );
+      const tracked = await serialProductIds(manager, tenantId, dto.counts);
 
       const now = new Date();
       for (const count of dto.counts) {
@@ -338,6 +357,14 @@ export class StocktakesService {
           countedQuantity: count.countedQuantity,
           countedAt,
           countedById: userId ?? null,
+          // جهاز قديم بلا أرقام: يبقى المسجّل من قبل
+          ...(count.serials !== undefined
+            ? {
+                serials: tracked.has(productId)
+                  ? serialsOrNull(count.serials)
+                  : null,
+              }
+            : {}),
         };
         if (line) {
           await manager.update(StocktakeLine, { id: line.id }, values);
@@ -379,14 +406,17 @@ export class StocktakesService {
   async catalog(
     id: string,
     tenantId: string,
-  ): Promise<{ products: StocktakeCatalogProduct[] }> {
+  ): Promise<{
+    products: StocktakeCatalogProduct[];
+    serials: StocktakeCatalogSerial[];
+  }> {
     const stocktake = await this.stocktakes.findOne({
       where: { id, tenantId },
     });
     if (!stocktake) throw new NotFoundException(NOT_FOUND);
     assertWarehouseVisible(stocktake.warehouseId, NOT_FOUND);
 
-    const [products, barcodes] = await Promise.all([
+    const [products, barcodes, serials] = await Promise.all([
       this.dataSource.query<
         {
           id: string;
@@ -395,9 +425,10 @@ export class StocktakesService {
           unit: string;
           allowsFractions: boolean;
           isActive: boolean;
+          tracksSerials: boolean;
         }[]
       >(
-        `SELECT p."id", p."name", p."sku", p."isActive",
+        `SELECT p."id", p."name", p."sku", p."isActive", p."tracksSerials",
                 u."name" AS "unit", u."allowsFractions"
            FROM products p
            JOIN units u ON u."id" = p."baseUnitId"
@@ -415,6 +446,22 @@ export class StocktakesService {
           WHERE b."tenantId" = $1`,
         [tenantId],
       ),
+      this.dataSource.query<StocktakeCatalogSerial[]>(
+        `SELECT s."serial", s."productId"
+           FROM product_serials s
+           JOIN products p ON p."id" = s."productId" AND p."tracksSerials"
+          WHERE s."tenantId" = $1 AND s."deletedAt" IS NULL
+            AND s."status" = ANY($2::varchar[])`,
+        [
+          tenantId,
+          [
+            SerialStatus.IN_STOCK,
+            SerialStatus.IN_TRANSIT,
+            SerialStatus.MISSING,
+            SerialStatus.WRITTEN_OFF,
+          ],
+        ],
+      ),
     ]);
 
     const barcodesOf = new Map<string, StocktakeCatalogProduct['barcodes']>();
@@ -429,6 +476,7 @@ export class StocktakesService {
         ...product,
         barcodes: barcodesOf.get(product.id) ?? [],
       })),
+      serials,
     };
   }
 
@@ -470,6 +518,14 @@ export class StocktakesService {
         })),
         { referenceType: REFERENCE_TYPE, referenceId: id, userId },
       );
+      // الأرقام بعد الكميات: ما وُجد يدخل المخزن، وما لم يُعدّ يصير مفقوداً
+      await this.serialMoves.stocktakePosted(manager, tenantId, lines, {
+        referenceType: REFERENCE_TYPE,
+        referenceId: id,
+        referenceNumber: stocktake.number,
+        warehouseId: stocktake.warehouseId,
+        userId: userId ?? null,
+      });
 
       for (const [index, line] of lines.entries()) {
         // رصيد النظام لحظة العدّ = المعدود − الفرق المسجّل
@@ -594,12 +650,22 @@ export class StocktakesService {
       ),
     );
     const now = new Date();
+    const tracked = await serialProductIds(manager, tenantId, lines);
     await manager.delete(StocktakeLine, { stocktakeId, tenantId });
     await manager.save(
       lines.map((line) => {
         const before = previous.get(line.productId);
+        // غياب الأرقام (شاشة قديمة) يُبقي المسجّل
+        const serials =
+          line.serials === undefined
+            ? (before?.serials ?? null)
+            : tracked.has(line.productId)
+              ? serialsOrNull(line.serials)
+              : null;
         const unchanged =
-          before && Number(before.countedQuantity) === line.countedQuantity;
+          before &&
+          Number(before.countedQuantity) === line.countedQuantity &&
+          sameSerials(before.serials, serials);
         return manager.create(StocktakeLine, {
           stocktakeId,
           tenantId,
@@ -612,10 +678,23 @@ export class StocktakesService {
           // غياب السبب (شاشة قديمة) يُبقي المسجّل؛ null يزيله
           reason:
             line.reason !== undefined ? line.reason : (before?.reason ?? null),
+          serials,
         });
       }),
     );
   }
+}
+
+/** الأرقام المكتوبة منظّفة، أو null إن لم يُكتب شيء */
+function serialsOrNull(list?: string[] | null): string[] | null {
+  const serials = normalizeSerials(list);
+  return serials.length ? serials : null;
+}
+
+function sameSerials(a?: string[] | null, b?: string[] | null): boolean {
+  const left = [...(a ?? [])].sort();
+  const right = [...(b ?? [])].sort();
+  return left.length === right.length && left.every((s, i) => s === right[i]);
 }
 
 /** وقت من الجهاز: ساعته قد تكون متقدمة، فلا يتجاوز الآن */

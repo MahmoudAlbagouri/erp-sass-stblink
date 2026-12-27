@@ -130,6 +130,17 @@ export class Product extends TenantOwnedEntity {
   @Column({ type: 'int', nullable: true })
   shelfLifeDays?: number | null;
 
+  /**
+   * لكل وحدة رقم تسلسلي (IMEI، رقم المحرك): يُكتب عند الشراء (إلزامي)
+   * ويُختار عند البيع، فيُعرف لمن بيعت كل وحدة ومتى ينتهي ضمانها
+   */
+  @Column({ default: false })
+  tracksSerials!: boolean;
+
+  /** مدة ضمان البائع بالأشهر من يوم البيع. null = بلا ضمان */
+  @Column({ type: 'int', nullable: true })
+  warrantyMonths?: number | null;
+
   /** يُشترى أم يُصنَّع حين ينقص (تخطيط الاحتياجات) */
   @Column({
     type: 'varchar',

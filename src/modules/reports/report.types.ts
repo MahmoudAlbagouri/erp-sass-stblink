@@ -4,7 +4,7 @@
 // السيرفر Excel من نفس النتيجة.
 import type { ReportContext } from './report-context';
 
-export type ReportArea = 'sales' | 'purchasing' | 'inventory';
+export type ReportArea = 'sales' | 'purchasing' | 'inventory' | 'delivery';
 
 /** نوع القيمة: به تُنسَّق (المبالغ بخانات العملة، الكميات، النسب، التواريخ) */
 export type ReportColumnType =

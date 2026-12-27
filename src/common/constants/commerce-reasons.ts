@@ -268,3 +268,52 @@ export const RETURN_CONDITIONS = ['sellable', 'damaged'] as const;
 export type ReturnCondition = (typeof RETURN_CONDITIONS)[number];
 
 export const REASON_MESSAGE = 'السبب غير معروف — اختر من القائمة';
+
+// ══════════════════════ التكاليف الإضافية للشراء ══════════════════════
+
+/**
+ * نوع التكلفة الإضافية على بضاعة مشتراة (شحن، جمارك…) — قائمة ثابتة: بها
+ * يُعرف لاحقاً كم يكلّف الاستيراد من كل مورد وطريق، فوق سعر الفاتورة.
+ */
+export const LANDED_CHARGE_TYPES = [
+  'freight',
+  'customs',
+  'clearance',
+  'insurance',
+  'port_fees',
+  'inland_transport',
+  'other',
+] as const;
+export type LandedChargeType = (typeof LANDED_CHARGE_TYPES)[number];
+export const LANDED_CHARGE_TYPE_LABELS: Record<LandedChargeType, string> = {
+  freight: 'شحن دولي',
+  customs: 'رسوم جمركية',
+  clearance: 'تخليص جمركي',
+  insurance: 'تأمين الشحنة',
+  port_fees: 'رسوم موانئ وأرضيات',
+  inland_transport: 'نقل داخلي',
+  other: 'تكلفة أخرى',
+};
+
+/** لماذا أُلغيت تكاليف إضافية معتمدة */
+export const LANDED_COST_CANCEL_REASONS = [
+  'amount_error',
+  'wrong_invoices',
+  'charge_refunded',
+  'duplicate',
+  'entry_error',
+  'other',
+] as const;
+export type LandedCostCancelReason =
+  (typeof LANDED_COST_CANCEL_REASONS)[number];
+export const LANDED_COST_CANCEL_REASON_LABELS: Record<
+  LandedCostCancelReason,
+  string
+> = {
+  amount_error: 'مبلغ خاطئ',
+  wrong_invoices: 'وُزّعت على فواتير خاطئة',
+  charge_refunded: 'استُرد المبلغ',
+  duplicate: 'مسجّلة مرتين',
+  entry_error: 'خطأ إدخال',
+  other: 'سبب آخر',
+};

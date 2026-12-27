@@ -10,6 +10,7 @@ import { PERMS } from '../../common/constants/permissions';
 import { ReportService } from '../../common/reports/report.service';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
+import { DeliveryReportsService } from './delivery-reports.service';
 import { CommerceReportQueryDto } from './dto/reports.dto';
 import { InventoryReportsService } from './inventory-reports.service';
 import { PurchasingReportsService } from './purchasing-reports.service';
@@ -39,6 +40,7 @@ export class CommerceReportsService {
     sales: SalesReportsService,
     purchasing: PurchasingReportsService,
     inventory: InventoryReportsService,
+    delivery: DeliveryReportsService,
   ) {
     const index = (definitions: ReportDefinition[]) =>
       new Map(definitions.map((d) => [d.key, d]));
@@ -46,6 +48,7 @@ export class CommerceReportsService {
       sales: index(sales.definitions()),
       purchasing: index(purchasing.definitions()),
       inventory: index(inventory.definitions()),
+      delivery: index(delivery.definitions()),
     };
   }
 

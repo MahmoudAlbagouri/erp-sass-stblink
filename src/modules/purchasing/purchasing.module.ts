@@ -17,6 +17,14 @@ import {
   PurchaseReturnLine,
 } from './entities/purchase-return.entity';
 import { SupplierPayment } from './entities/supplier-payment.entity';
+import {
+  LandedCost,
+  LandedCostAllocation,
+  LandedCostCharge,
+  LandedCostInvoice,
+} from './entities/landed-cost.entity';
+import { LandedCostsController } from './landed-costs.controller';
+import { LandedCostsService } from './landed-costs.service';
 import { Supplier } from './entities/supplier.entity';
 import { PurchaseInvoicesController } from './purchase-invoices.controller';
 import { PurchaseInvoicesService } from './purchase-invoices.service';
@@ -47,6 +55,10 @@ import { SuppliersService } from './suppliers.service';
       PurchaseReturn,
       PurchaseReturnLine,
       SupplierPayment,
+      LandedCost,
+      LandedCostCharge,
+      LandedCostInvoice,
+      LandedCostAllocation,
     ]),
     CatalogModule, // ProductsService, CatalogSettingsService
     InventoryModule, // StockService, WarehousesService
@@ -58,6 +70,7 @@ import { SuppliersService } from './suppliers.service';
     PurchaseOrdersController,
     PurchaseReturnsController,
     SupplierPaymentsController,
+    LandedCostsController,
   ],
   providers: [
     SuppliersService,
@@ -65,6 +78,7 @@ import { SuppliersService } from './suppliers.service';
     PurchaseOrdersService,
     PurchaseReturnsService,
     SupplierPaymentsService,
+    LandedCostsService,
   ],
   exports: [
     SuppliersService,

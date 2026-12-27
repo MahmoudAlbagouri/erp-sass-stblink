@@ -105,7 +105,10 @@ export class StocktakesController {
     return this.stocktakes.applyCounts(id, dto, tenantId, userId);
   }
 
-  /** شاشة العدّ: الأصناف المخزنية وباركوداتها للبحث على الجهاز بلا إنترنت */
+  /**
+   * شاشة العدّ: الأصناف المخزنية وباركوداتها للبحث على الجهاز بلا إنترنت،
+   * والأرقام التسلسلية التي ما زالت لدينا (مسح الـ IMEI يعرف صنفه ويعدّه)
+   */
   @Get(':id/catalog')
   @Permissions(PERMS.STOCKTAKE_MANAGE)
   catalog(

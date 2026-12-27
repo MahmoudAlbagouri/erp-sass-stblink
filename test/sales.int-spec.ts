@@ -1,3 +1,5 @@
+import { SerialsService } from '../src/modules/inventory/serials.service';
+import { ProductSerial } from '../src/modules/inventory/entities/product-serial.entity';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DomainEvents } from '../src/common/events/domain-events';
 import { Bom } from '../src/modules/manufacturing/entities/bom.entity';
@@ -164,6 +166,11 @@ describe('sales module', () => {
     salesSettings = new SalesSettingsService(
       dataSource.getRepository(SalesSettings),
     );
+    const serialsService = new SerialsService(
+      dataSource.getRepository(ProductSerial),
+      warehouses,
+      dataSource,
+    );
     invoices = new SalesInvoicesService(
       dataSource.getRepository(SalesInvoice),
       customers,
@@ -183,12 +190,14 @@ describe('sales module', () => {
         ),
       ),
       priceLists,
+      serialsService,
     );
     returns = new SalesReturnsService(
       dataSource.getRepository(SalesReturn),
       invoices,
       stock,
       dataSource,
+      serialsService,
     );
     payments = new CustomerPaymentsService(
       dataSource.getRepository(CustomerPayment),

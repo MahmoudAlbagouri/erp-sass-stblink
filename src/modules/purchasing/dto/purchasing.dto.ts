@@ -196,6 +196,14 @@ export class PurchaseLineDto {
   @IsOptional()
   @IsUUID()
   purchaseOrderLineId?: string;
+
+  /** الأرقام التسلسلية للوحدات (لصنف يتتبعها: عددها = الكمية بوحدة الأساس عند الاعتماد) */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  serials?: string[];
 }
 
 export class CreatePurchaseInvoiceDto {
@@ -455,6 +463,14 @@ export class ReturnLineDto {
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001, { message: 'الكمية يجب أن تكون أكبر من صفر' })
   quantity!: number;
+
+  /** الأرقام التسلسلية المرتجعة للمورد (يجب أن تكون في المخزن) */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  serials?: string[];
 }
 
 export class CreatePurchaseReturnDto {

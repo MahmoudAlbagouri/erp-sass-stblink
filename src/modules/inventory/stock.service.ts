@@ -23,6 +23,7 @@ import {
   StockQueryDto,
 } from './dto/inventory.dto';
 import { InventoryItem } from './entities/inventory-item.entity';
+import { StockCostAdjustment } from './entities/stock-cost-adjustment.entity';
 import { StockLevel } from './entities/stock-level.entity';
 import {
   StockAdjustmentReason,
@@ -137,6 +138,8 @@ export interface StockRow {
   avgCost: number;
   value: number;
   status: 'ok' | 'low' | 'negative';
+  /** يتتبع الأرقام التسلسلية (الجرد يعدّ أرقامه) */
+  tracksSerials: boolean;
 }
 
 export interface StockSummary {
@@ -165,11 +168,33 @@ export interface StockLookupRow {
   avgCost: number;
   /** يتتبع دفعاته: الداخل يحتاج رقم دفعة */
   trackLots: boolean;
+  /** يتتبع الأرقام التسلسلية (IMEI) */
+  tracksSerials: boolean;
 }
 
 interface ItemRow {
   avgCost: string;
   inTransitQuantity: string;
+}
+
+/** تكلفة بلا كمية تُحمَّل على صنف (شحن، جمارك…) أو تُعكس */
+export interface CostRevaluation {
+  productId: string;
+  /** المبلغ (سالب = عكس تحميل سابق) */
+  amount: Decimal.Value;
+  /** الكمية المستلمة التي تخصها التكلفة (بوحدة الأساس، موجبة) */
+  quantity: Decimal.Value;
+}
+
+export interface CostRevaluationResult {
+  productId: string;
+  onHand: number;
+  /** ما دخل قيمة المخزون (رفع أو خفض المتوسط) */
+  capitalized: Decimal;
+  /** الباقي: نصيب ما بيع أو نفد — إلى تكلفة المبيعات */
+  expensed: Decimal;
+  avgCostBefore: number;
+  avgCostAfter: number;
 }
 
 @Injectable()
@@ -255,6 +280,88 @@ export class StockService {
     for (const productId of [...new Set(productIds)].sort()) {
       await this.lockItem(manager, tenantId, productId);
     }
+  }
+
+  /**
+   * تكلفة وصلت بعد البضاعة (أو عكسها): ترفع متوسط تكلفة الصنف بقدر ما بقي
+   * منه فقط. من الكمية المستلمة Q والرصيد الآن R (الشركة كلها + في الطريق):
+   * نصيب الباقي = المبلغ × min(R, Q) ÷ Q يدخل القيمة، والباقي نصيب ما بيع
+   * فيُرجع للمستدعي ليُحمَّل على تكلفة المبيعات. لا رصيد = كله تكلفة مبيعات.
+   * العكس لا يُنزل قيمة المخزون تحت الصفر.
+   *
+   * داخل معاملة المستدعي وبنفس قفل الصنف، ويكتب سطراً في
+   * stock_cost_adjustments لكل صنف (لا يُعدَّل).
+   */
+  async revalue(
+    manager: EntityManager,
+    tenantId: string,
+    entries: CostRevaluation[],
+    context: StockContext & { referenceType: string; referenceId: string },
+  ): Promise<CostRevaluationResult[]> {
+    const decimals = await moneyDecimalsOf(manager, tenantId);
+    const results: CostRevaluationResult[] = [];
+    const sorted = [...entries].sort((a, b) =>
+      a.productId.localeCompare(b.productId),
+    );
+    for (const entry of sorted) {
+      const amount = new Decimal(entry.amount);
+      const quantity = new Decimal(entry.quantity);
+      const item = await this.lockItem(manager, tenantId, entry.productId);
+      const before = new Decimal(item.avgCost);
+      const onHand = (
+        await this.totalQuantity(manager, tenantId, entry.productId)
+      )
+        .plus(item.inTransitQuantity)
+        .toDecimalPlaces(SCALE);
+
+      let after = before;
+      let capitalized = new Decimal(0);
+      if (onHand.gt(0) && quantity.gt(0) && !amount.isZero()) {
+        const share = Decimal.min(onHand, quantity).div(quantity);
+        let target = amount.mul(share);
+        const value = onHand.mul(before);
+        if (value.plus(target).lt(0)) target = value.neg();
+        after = value.plus(target).div(onHand).toDecimalPlaces(SCALE);
+        // ما تغيّر في قيمة المخزون فعلاً (بعد تقريب المتوسط): به يتطابق
+        // القيد مع تقييم المخزون
+        capitalized = after
+          .minus(before)
+          .mul(onHand)
+          .toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP);
+        await manager.query(
+          `UPDATE inventory_items SET "avgCost" = $3, "updatedAt" = now()
+            WHERE "tenantId" = $1 AND "productId" = $2`,
+          [tenantId, entry.productId, after.toFixed(SCALE)],
+        );
+      }
+      const expensed = amount.minus(capitalized);
+      await manager.save(
+        manager.create(StockCostAdjustment, {
+          tenantId,
+          productId: entry.productId,
+          referenceType: context.referenceType,
+          referenceId: context.referenceId,
+          quantity: quantity.toNumber(),
+          onHand: onHand.toNumber(),
+          amount: amount.toNumber(),
+          capitalized: capitalized.toNumber(),
+          expensed: expensed.toNumber(),
+          avgCostBefore: before.toNumber(),
+          avgCostAfter: after.toNumber(),
+          occurredAt: context.occurredAt ?? new Date(),
+          createdById: context.userId ?? null,
+        }),
+      );
+      results.push({
+        productId: entry.productId,
+        onHand: onHand.toNumber(),
+        capitalized,
+        expensed,
+        avgCostBefore: before.toNumber(),
+        avgCostAfter: after.toNumber(),
+      });
+    }
+    return results;
   }
 
   /** تعديل الكمية "في الطريق" لصنف (إرسال تحويل +، استلامه أو إلغاؤه −) */
@@ -574,6 +681,7 @@ export class StockService {
           .toNumber(),
         avgCost: costOf.get(product.id) ?? 0,
         trackLots: product.trackLots,
+        tracksSerials: product.tracksSerials,
       };
     });
   }
@@ -895,5 +1003,6 @@ function toStockRow(
       decimals,
     ),
     status,
+    tracksSerials: !!level.product?.tracksSerials,
   };
 }

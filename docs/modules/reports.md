@@ -105,9 +105,17 @@
 ### الملفات
 
 - المجلد: `src/modules/reports/`
-- الخدمات: `commerce-reports.service.ts`، `inventory-reports.service.ts`، `purchasing-reports.service.ts`، `sales-reports.service.ts`
+- الخدمات: `commerce-reports.service.ts`، `delivery-reports.service.ts`، `inventory-reports.service.ts`، `purchasing-reports.service.ts`، `sales-reports.service.ts`
 
-### المسارات (9)
+### المسارات (12)
+
+**تقارير التوصيل** — `delivery-reports.controller.ts` (القسم في Swagger: «تقارير التوصيل»)
+
+| الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
+|---|---|---|---|---|
+| GET | `/reports/delivery` | تقارير التوصيل المتاحة: عنوان كل تقرير ووصفه وفلاتره | عرض أوردرات التوصيل والطيارين والتسويات `view_delivery` | التوصيل والشحن (طيارين وشركات شحن وتسوياتهم) `delivery_module` |
+| GET | `/reports/delivery/:key` | تقرير توصيل بفلاتره: by-agent، fail-reasons، by-zone، by-period، cash-aging | عرض أوردرات التوصيل والطيارين والتسويات `view_delivery` | التوصيل والشحن (طيارين وشركات شحن وتسوياتهم) `delivery_module` |
+| GET | `/reports/delivery/:key/export/excel` | تصدير تقرير توصيل Excel | عرض أوردرات التوصيل والطيارين والتسويات `view_delivery` | تصدير التقارير (Excel / PDF) `reports_export` |
 
 **تقارير المخزون** — `inventory-reports.controller.ts` (القسم في Swagger: «تقارير المخزون»)
 

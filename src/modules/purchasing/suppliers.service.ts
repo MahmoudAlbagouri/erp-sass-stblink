@@ -43,6 +43,9 @@ export const SUPPLIER_BALANCE_SQL = `(
                WHERE r."supplierId" = "supplier"."id" AND r."status" = 'posted'), 0)
   - COALESCE((SELECT SUM(p."amount") FROM supplier_payments p
                WHERE p."supplierId" = "supplier"."id" AND p."status" = 'posted'), 0)
+  + COALESCE((SELECT SUM(c."amount" + c."taxAmount") FROM landed_cost_charges c
+               JOIN landed_costs l ON l."id" = c."landedCostId"
+               WHERE c."supplierId" = "supplier"."id" AND l."status" = 'posted'), 0)
 )`;
 
 /** مورد كما تحتاجه شاشة الكاشير للسداد من الدرج */
@@ -55,7 +58,12 @@ export interface PosSupplierForDevice {
   balance: number;
 }
 
-export type StatementEntryType = 'invoice' | 'return' | 'payment';
+/** landed_cost: تكاليف إضافية على الحساب (شحن، تخليص) لمورد الخدمة */
+export type StatementEntryType =
+  | 'invoice'
+  | 'return'
+  | 'payment'
+  | 'landed_cost';
 
 export interface StatementEntry {
   type: StatementEntryType;
@@ -233,6 +241,13 @@ export class SuppliersService {
                 "reference", -"amount", "createdAt"
            FROM supplier_payments
           WHERE "tenantId" = $1 AND "supplierId" = $2 AND "status" = 'posted'
+         UNION ALL
+         SELECT 'landed_cost', l."id", l."number", to_char(l."date", 'YYYY-MM-DD'),
+                MAX(c."reference"), SUM(c."amount" + c."taxAmount"), l."createdAt"
+           FROM landed_cost_charges c
+           JOIN landed_costs l ON l."id" = c."landedCostId"
+          WHERE l."tenantId" = $1 AND c."supplierId" = $2 AND l."status" = 'posted'
+          GROUP BY l."id"
        ) entries
        ORDER BY "date" ASC, "createdAt" ASC`,
       [tenantId, id],

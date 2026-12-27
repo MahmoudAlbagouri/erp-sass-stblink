@@ -19,6 +19,8 @@ import {
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import { StockMovementType } from '../inventory/entities/stock-movement.entity';
 import { StockService } from '../inventory/stock.service';
+import { SerialsService } from '../inventory/serials.service';
+import { normalizeSerials } from '../../common/utils/serial.util';
 import {
   CreatePurchaseReturnDto,
   PurchaseReturnQueryDto,
@@ -67,6 +69,7 @@ export class PurchaseReturnsService {
     private readonly invoices: PurchaseInvoicesService,
     private readonly stock: StockService,
     private readonly dataSource: DataSource,
+    private readonly serials: SerialsService,
   ) {}
 
   async findAll(
@@ -148,8 +151,10 @@ export class PurchaseReturnsService {
         throw new BadRequestException('سطر ليس ضمن هذه الفاتورة');
       }
       assertWithinRemaining(source, input.quantity);
+      const serials = normalizeSerials(input.serials);
 
       return {
+        serials: serials.length ? serials : null,
         invoiceLineId: source.id,
         productId: source.productId,
         unitId: source.unitId,
@@ -256,8 +261,10 @@ export class PurchaseReturnsService {
           productId: line.productId,
           type: StockMovementType.PURCHASE_RETURN,
           quantity: -line.baseQuantity,
-          // تخرج بتكلفة شرائها ويعود متوسط التكلفة لما كان قبلها
-          reverseCost: invoiceLines.get(line.invoiceLineId)?.unitCost,
+          // تخرج بتكلفة شرائها (مع ما حُمّل عليها من شحن وجمارك) ويعود متوسط
+          // التكلفة لما كان قبلها. نصيبها من التكاليف الإضافية لا يسترده
+          // المورد: يذهب لفروقات المخزون في القيد
+          reverseCost: fullUnitCost(invoiceLines.get(line.invoiceLineId)),
           note: `مرتجع شراء ${number}`,
           // من الدفعات التي أدخلتها فاتورة الشراء نفسها
           lotsFrom: {
@@ -270,6 +277,23 @@ export class PurchaseReturnsService {
           referenceId: id,
           userId,
           // حركة المرتجع في يومه (المؤرَّخ للخلف: بداية يومه) كقيده
+          occurredAt: documentMoment(purchaseReturn.returnDate, zone),
+        },
+      );
+      // الأرقام التسلسلية المرتجعة: يجب أن تكون في المخزن
+      await this.serials.supplierReturn(
+        manager,
+        tenantId,
+        lines.map((line) => ({
+          productId: line.productId,
+          serials: line.serials,
+        })),
+        {
+          referenceType: REFERENCE_TYPE,
+          referenceId: id,
+          referenceNumber: number,
+          warehouseId: purchaseReturn.warehouseId,
+          userId,
           occurredAt: documentMoment(purchaseReturn.returnDate, zone),
         },
       );
@@ -364,4 +388,10 @@ function assertDraft(purchaseReturn: PurchaseReturn, action: string): void {
       `لا يمكن ${action} مرتجع حالته "${STATUS_LABEL[purchaseReturn.status]}"`,
     );
   }
+}
+
+/** تكلفة وحدة الأساس الكاملة على سطر الشراء: السعر + التكاليف الإضافية */
+function fullUnitCost(line?: PurchaseInvoiceLine): number | undefined {
+  if (!line) return undefined;
+  return new Decimal(line.unitCost).plus(line.landedUnitCost ?? 0).toNumber();
 }

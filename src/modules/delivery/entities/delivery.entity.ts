@@ -8,7 +8,17 @@
 // خروجه مع الجهة) فتمرّ بنفس مسار المخزون والترقيم والضريبة. التحصيل عند
 // التسليم يُسجَّل على الفاتورة بطريقة "courier": العميل غير مدين، والمبلغ على
 // الجهة حتى تسويتها.
-import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryColumn,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 import type {
   DeliveryCancelReason,
   DeliveryFailReason,
@@ -17,6 +27,7 @@ import type {
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { SalesInvoice } from '../../sales/entities/sales-invoice.entity';
+import { Tenant } from '../../tenants/entities/tenant.entity';
 
 const money = {
   type: 'numeric' as const,
@@ -142,6 +153,25 @@ export enum DeliveryOrderSource {
   POS = 'pos',
 }
 
+/**
+ * كيف ثبت التسليم — يُسجَّل لحظة التسليم ولا يُسترجع بعده (تحليل نزاعات
+ * "لم أستلم" وجودة الطيارين لاحقاً).
+ */
+export enum DeliveryProof {
+  /** الطيار أدخل كود التسليم الصحيح من العميل */
+  CODE = 'code',
+  /**
+   * كود خطأ سُجّل بلا إنترنت: التسليم وقع على الأرض فلا يُرفض، ويظهر للمراجعة
+   */
+  CODE_MISMATCH = 'code_mismatch',
+  /** بلا كود (الكود غير مطلوب، أو شاشة طيار قديمة) */
+  NO_CODE = 'no_code',
+  /** أكّده موظف من لوحة التوصيل */
+  OFFICE = 'office',
+  /** من كشف شركة الشحن المستورد */
+  STATEMENT = 'statement',
+}
+
 export enum DeliveryPaymentMode {
   /** تحصيل عند الاستلام: الجهة تحصّل وتسلّم المحل عند التسوية */
   COD = 'cod',
@@ -251,6 +281,47 @@ export class DeliveryOrder extends TenantOwnedEntity {
   /** رقم البوليصة لدى شركة الشحن */
   @Column({ type: 'varchar', length: 80, nullable: true })
   trackingNumber?: string | null;
+
+  /**
+   * مفتاح رابط التتبع العام للعميل (128 بت عشوائي). لا يُرسل لشاشة الطيار:
+   * صفحة التتبع تعرض كود التسليم. null لأوردر قديم حتى يُطلب رابطه.
+   */
+  @Index({ unique: true, where: '"trackingToken" IS NOT NULL' })
+  @Column({ type: 'varchar', length: 32, nullable: true, select: false })
+  trackingToken?: string | null;
+
+  /**
+   * كود التسليم (4 أرقام) يعطيه العميل للطيار عند الاستلام. لا يصل شاشة
+   * الطيار أبداً — يراه العميل في رابط التتبع ورسالته، والمكتب في اللوحة.
+   */
+  @Column({ type: 'varchar', length: 6, nullable: true, select: false })
+  deliveryCode?: string | null;
+
+  /** محاولات كود خطأ من الطيار وهو متصل (بعد 5 يُقفل الإدخال) */
+  @Column({ type: 'int', default: 0 })
+  codeAttempts!: number;
+
+  /** كيف ثبت التسليم (DeliveryProof) */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  proof?: DeliveryProof | null;
+
+  /** من أكّد التسليم من اللوحة (التسليم من الطيار: الجهة نفسها) */
+  @Column({ type: 'uuid', nullable: true })
+  deliveredById?: string | null;
+
+  /**
+   * موعد التسليم المتفق عليه مع العميل (اختياري). مع expectedMinutes هو
+   * "المخطط" الذي يُقاس عليه التسليم في الموعد.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  promisedAt?: Date | null;
+
+  /**
+   * الوقت المتوقع للمنطقة منسوخاً عند الإنشاء: تغيير المنطقة لاحقاً لا يغيّر
+   * ما وُعد به هذا الأوردر.
+   */
+  @Column({ type: 'int', nullable: true })
+  expectedMinutes?: number | null;
 
   @Column({ type: 'varchar', length: 500, nullable: true })
   note?: string | null;
@@ -410,4 +481,196 @@ export class DeliverySettlement extends TenantOwnedEntity {
 
   @Column({ type: 'uuid', nullable: true })
   createdById?: string | null;
+}
+
+/** قوالب رسائل واتساب لكل حدث (اسم القالب المعتمد في Meta؛ فارغ = لا رسالة) */
+export interface WhatsAppTemplates {
+  dispatched?: string | null;
+  delivered?: string | null;
+  failed?: string | null;
+}
+
+/**
+ * إعدادات التوصيل للشركة (سجل واحد): إلزام كود التسليم، وربط واتساب
+ * (WhatsApp Business Cloud API من Meta) لإرسال الحالة للعميل تلقائياً.
+ */
+@Entity('delivery_settings')
+export class DeliverySettings {
+  @PrimaryColumn({ type: 'uuid' })
+  tenantId!: string;
+
+  @ManyToOne(() => Tenant, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'tenantId' })
+  tenant?: Tenant;
+
+  /**
+   * التسليم بكود العميل إلزامي على شاشة الطيار: بلا كود صحيح وهو متصل لا
+   * يُسجَّل التسليم. بلا إنترنت يُقبل ويُعلَّم (التسليم وقع فعلاً).
+   */
+  @Column({ default: false })
+  requireDeliveryCode!: boolean;
+
+  /** إرسال واتساب تلقائي مفعّل */
+  @Column({ default: false })
+  whatsappEnabled!: boolean;
+
+  /** Phone number ID من لوحة Meta (ليس رقم الجوال) */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  whatsappPhoneNumberId?: string | null;
+
+  /** مفتاح الوصول (Access Token) مشفّراً — لا يخرج في أي رد */
+  @Column({ type: 'text', nullable: true, select: false })
+  whatsappToken?: string | null;
+
+  /** لغة القوالب كما اعتُمدت في Meta (ar، en…) */
+  @Column({ type: 'varchar', length: 10, default: 'ar' })
+  whatsappLanguage!: string;
+
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  whatsappTemplates!: WhatsAppTemplates;
+
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+export const NOTIFICATION_EVENTS = [
+  'dispatched',
+  'delivered',
+  'failed',
+  'test',
+] as const;
+export type DeliveryNotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
+
+/**
+ * سجل رسائل العميل: ما أُرسل (أو فشل) لكل أوردر وحدث — لا يُرسل الحدث نفسه
+ * مرتين، ويرى المكتب لماذا لم تصل رسالة.
+ */
+@Entity('delivery_notifications')
+@Index(['tenantId', 'orderId'])
+@Index(['orderId', 'event'], {
+  unique: true,
+  where: `"orderId" IS NOT NULL AND "status" = 'sent'`,
+})
+export class DeliveryNotification {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  tenantId!: string;
+
+  @ManyToOne(() => Tenant, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'tenantId' })
+  tenant?: Tenant;
+
+  /** null لرسالة الاختبار من الإعدادات */
+  @Column({ type: 'uuid', nullable: true })
+  orderId?: string | null;
+
+  @ManyToOne(() => DeliveryOrder, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'orderId' })
+  order?: DeliveryOrder | null;
+
+  @Column({ type: 'varchar', length: 20 })
+  event!: DeliveryNotificationEvent;
+
+  @Column({ type: 'varchar', length: 20, default: 'whatsapp' })
+  channel!: string;
+
+  /** الرقم كما أُرسل إليه (دولي بلا +) */
+  @Column({ type: 'varchar', length: 30 })
+  phone!: string;
+
+  /** sent أُرسلت لـ Meta، failed رفضتها أو تعذّر الاتصال */
+  @Column({ type: 'varchar', length: 10 })
+  status!: 'sent' | 'failed';
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  providerMessageId?: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  error?: string | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/** نتيجة سطر من كشف شركة الشحن بعد مطابقته */
+export interface StatementRowResult {
+  /** رقم الصف في الملف (1 = أول صف بيانات) */
+  row: number;
+  reference: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  /** delivered / returned كما فُهمت من الكشف، أو null */
+  statementStatus: 'delivered' | 'returned' | null;
+  collected: number | null;
+  fee: number | null;
+  /** ما طُبّق: deliver / fail / fee / none */
+  actions: string[];
+  /** سبب عدم التطبيق أو الفرق */
+  issue: string | null;
+}
+
+/**
+ * كشف شركة شحن مستورد (Excel/CSV): ما طابقه وما لم يطابقه وما طُبّق منه.
+ * يحفظ الفروق كما كانت يوم الاستيراد — المحصّل في الكشف مقابل المتوقع —
+ * لتقييم شركات الشحن لاحقاً (بحوث العمليات).
+ */
+@Entity('delivery_statement_imports')
+@Index(['tenantId', 'agentId'])
+export class DeliveryStatementImport {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  tenantId!: string;
+
+  @ManyToOne(() => Tenant, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'tenantId' })
+  tenant?: Tenant;
+
+  @Column({ type: 'uuid' })
+  agentId!: string;
+
+  @ManyToOne(() => DeliveryAgent, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'agentId' })
+  agent?: DeliveryAgent;
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  fileName?: string | null;
+
+  @Column({ type: 'int', default: 0 })
+  rowsCount!: number;
+
+  @Column({ type: 'int', default: 0 })
+  matchedCount!: number;
+
+  /** صفوف لم يُعرف أوردرها */
+  @Column({ type: 'int', default: 0 })
+  unmatchedCount!: number;
+
+  /** أوردرات تغيّرت حالتها أو تكلفتها بالكشف */
+  @Column({ type: 'int', default: 0 })
+  appliedCount!: number;
+
+  /** المحصّل حسب الكشف */
+  @Column(money)
+  collectedTotal!: number;
+
+  /** المحصّل المتوقع لنفس الأوردرات حسب النظام */
+  @Column(money)
+  expectedCollected!: number;
+
+  /** رسوم الشركة حسب الكشف */
+  @Column(money)
+  feesTotal!: number;
+
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  rows!: StatementRowResult[];
+
+  @Column({ type: 'uuid', nullable: true })
+  createdById?: string | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
 }

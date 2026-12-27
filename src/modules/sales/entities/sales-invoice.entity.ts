@@ -362,6 +362,19 @@ export class SalesInvoiceLine {
   @Column({ type: 'jsonb', nullable: true })
   modifiers?: SalesLineModifier[] | null;
 
+  /** الأرقام التسلسلية المبيعة (لصنف يتتبعها) — منسوخة كما كُتبت */
+  @Column({ type: 'jsonb', nullable: true })
+  serials?: string[] | null;
+
+  /** الصنف يتتبع أرقامه الآن (غير مخزَّن — مع الفاتورة الواحدة لنموذج التعديل) */
+  tracksSerials?: boolean;
+
+  /**
+   * ما زال عند العميل من أرقام السطر — ما يُختار منه في المرتجع (غير مخزَّن،
+   * مع الفاتورة الواحدة)
+   */
+  returnableSerials?: string[];
+
   @Column(money)
   discount!: number;
 

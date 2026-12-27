@@ -129,6 +129,22 @@ export class CreateProductDto {
   @Max(36500)
   shelfLifeDays?: number | null;
 
+  /**
+   * أرقام تسلسلية لكل وحدة (IMEI، السيريال) — للأصناف المخزنية: إلزامية عند
+   * الشراء، وتُختار عند البيع
+   */
+  @IsOptional()
+  @IsBoolean()
+  tracksSerials?: boolean;
+
+  /** مدة الضمان بالأشهر من يوم البيع. null = بلا ضمان */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt({ message: 'مدة الضمان عدد أشهر صحيح' })
+  @Min(1)
+  @Max(240)
+  warrantyMonths?: number | null;
+
   /** يُشترى (buy) أم يُصنَّع (make) حين ينقص — أساس تخطيط الاحتياجات */
   @IsOptional()
   @IsEnum(ProductProcurement)

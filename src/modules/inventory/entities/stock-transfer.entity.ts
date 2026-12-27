@@ -139,4 +139,18 @@ export class StockTransferLine {
     transformer: decimalTransformer,
   })
   unitCost!: number;
+
+  /**
+   * الأرقام التسلسلية المرسلة (لصنف يتتبعها؛ اختيارية — تحويل بلا أرقام
+   * يحرّك الكمية وحدها). عند الإرسال تصير "في الطريق"
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  serials?: string[] | null;
+
+  /**
+   * ما استُلم فعلاً من الأرقام. المرسَل الذي ليس فيها صار "مفقوداً". null =
+   * لم يُحدَّد ما استُلم (الكمية ناقصة بلا أرقام، أو تحويل بلا أرقام)
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  receivedSerials?: string[] | null;
 }
