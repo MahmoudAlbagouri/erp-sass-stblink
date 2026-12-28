@@ -29,6 +29,7 @@ import { SalesQuotesController } from './sales-quotes.controller';
 import { SalesQuotesService } from './sales-quotes.service';
 import { SalesReturnsController } from './sales-returns.controller';
 import { SalesReturnsService } from './sales-returns.service';
+import { SalesEntryService } from './sales-entry.service';
 import { SalesSettingsService } from './sales-settings.service';
 
 /** استهلاك حد الخطة max_invoices = فواتير البيع الصادرة في الشهر الحالي */
@@ -81,6 +82,7 @@ export class SalesInvoicesQuotaResolver implements QuotaResolver {
   providers: [
     CustomersService,
     SalesSettingsService,
+    SalesEntryService,
     SalesInvoicesService,
     SalesOrdersService,
     SalesQuotesService,

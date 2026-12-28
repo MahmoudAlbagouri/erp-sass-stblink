@@ -170,6 +170,11 @@ export interface StockLookupRow {
   trackLots: boolean;
   /** يتتبع الأرقام التسلسلية (IMEI) */
   tracksSerials: boolean;
+  /**
+   * نص البحث هو باركود هذا الصنف: وحدته وكم وحدة أساس فيها (باركود الكرتونة
+   * يضيف كرتونة). null = وُجد بالاسم أو الكود
+   */
+  scanned: { unitId: string | null; factor: number } | null;
 }
 
 interface ItemRow {
@@ -646,7 +651,7 @@ export class StockService {
     if (products.length === 0) return [];
 
     const productIds = products.map((p) => p.id);
-    const [levels, items, reserved] = await Promise.all([
+    const [levels, items, reserved, scanned] = await Promise.all([
       this.levels.find({
         where: { tenantId, warehouseId, productId: In(productIds) },
       }),
@@ -658,6 +663,7 @@ export class StockService {
         productIds,
         {},
       ),
+      search ? this.products.barcodeUnit(search, tenantId) : null,
     ]);
     const quantityOf = new Map(levels.map((l) => [l.productId, l.quantity]));
     const costOf = new Map(items.map((i) => [i.productId, i.avgCost]));
@@ -682,6 +688,10 @@ export class StockService {
         avgCost: costOf.get(product.id) ?? 0,
         trackLots: product.trackLots,
         tracksSerials: product.tracksSerials,
+        scanned:
+          scanned?.productId === product.id
+            ? { unitId: scanned.unitId, factor: scanned.factor }
+            : null,
       };
     });
   }

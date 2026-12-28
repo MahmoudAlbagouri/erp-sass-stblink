@@ -87,6 +87,11 @@
   يحملان `reservedQuantity` و`availableQuantity`، ونماذج البيع تعرض المتاح.
   `StockService.lockProducts` يقفل أصنافاً بنفس قفل الحركات، فتأكيد أمر لا
   يتسابق مع فاتورة على نفس الصنف.
+- **أصناف كثيرة بطلب واحد** (`POST /inventory/stock/resolve`،
+  `product-entry.service.ts`، حتى 500): بالباركود (ومعه وحدته)، ثم الكود، ثم
+  الاسم كاملاً، أو بالمعرّفات؛ ومعها الوحدات والضريبة والرصيد والمتاح في المخزن.
+  للّصق من Excel، والنسخ، وتعديل المسودات. قراءة فقط. وبحث الأصناف يعيد
+  `scanned` (وحدة الباركود وكم وحدة أساس فيها) حين يكون نص البحث باركوداً.
 
 ### الدفعات وتواريخ الانتهاء (ميزة `lot_tracking`)
 
@@ -233,6 +238,10 @@
 - `/dashboard/inventory/reports` — تقارير المخزون: التقييم، حركة الأصناف، الراكد،
   تحت حد الطلب، والصلاحية (انظر [reports.md](reports.md)).
 - `/dashboard/inventory/movements`، `/transfers`، `/stocktakes`، `/warehouses`.
+  إضافة الأصناف في التحويل والجرد والتسوية والرصيد الافتتاحي واحدة
+  (`StockItemsPicker`): كل مسحة تعدّ واحدة، وباركود الكرتونة يعدّ ما فيها، ولصق
+  من Excel، وEnter والأسهم بين الأسطر. في التسوية سبب النقص (تالف، فاقد...) يجعل
+  المسح واللصق بالسالب، والسبب العام تُكتب إشارته باليد.
   نافذة الجرد للمراجعة والاعتماد (فيها رصيد النظام والفرق، وأرقام الصنف الذي
   يتتبعها)، وزر «شاشة العدّ». نافذة التحويل تكتب الأرقام المرسلة، ونافذة الاستلام
   تعرضها رقائق يُزال منها ما لم يصل.
@@ -252,7 +261,7 @@
 ### الملفات
 
 - المجلد: `src/modules/inventory/`
-- الخدمات: `lots.service.ts`، `serial-moves.service.ts`، `serials.service.ts`، `stock-import.service.ts`، `stock-lots.service.ts`، `stock.service.ts`، `stocktakes.service.ts`، `transfers.service.ts`، `warehouses.service.ts`
+- الخدمات: `lots.service.ts`، `product-entry.service.ts`، `serial-moves.service.ts`، `serials.service.ts`، `stock-import.service.ts`، `stock-lots.service.ts`، `stock.service.ts`، `stocktakes.service.ts`، `transfers.service.ts`، `warehouses.service.ts`
 
 ### جداول قاعدة البيانات
 
@@ -273,7 +282,7 @@
 | `stocktake_lines` | `StocktakeLine` | `stocktake.entity.ts` |
 | `warehouses` | `Warehouse` | `warehouse.entity.ts` |
 
-### المسارات (38)
+### المسارات (39)
 
 **الدفعات وتواريخ الانتهاء** — `lots.controller.ts` (القسم في Swagger: «الدفعات وتواريخ الانتهاء»)
 
@@ -304,6 +313,7 @@
 | GET | `/inventory/stock` | أرصدة الأصناف في المخازن (مع تنبيه الناقص والسالب) | عرض المخزون وحركاته `view_inventory` | موديول المخزون والمخازن `inventory_module` |
 | GET | `/inventory/stock/summary` | ملخص المخزون: عدد الأصناف، قيمته، الناقص، السالب | عرض المخزون وحركاته `view_inventory` | موديول المخزون والمخازن `inventory_module` |
 | GET | `/inventory/stock/lookup` | بحث أصناف لإضافتها في مستند مخزني، مع رصيدها في المخزن المحدد | عرض المخزون وحركاته `view_inventory` | موديول المخزون والمخازن `inventory_module` |
+| POST | `/inventory/stock/resolve` | أصناف كثيرة بباركودها أو كودها أو اسمها أو معرّفها دفعة واحدة، بوحداتها وأسعارها ورصيدها في المخزن: لصق من Excel، ونسخ مستند، وتعديل مسودة. | عرض المخزون وحركاته `view_inventory` | موديول المخزون والمخازن `inventory_module` |
 | PATCH | `/inventory/stock/min-quantity` | تحديد حد إعادة الطلب لصنف في مخزن | تسوية المخزون والرصيد الافتتاحي `adjust_stock` | موديول المخزون والمخازن `inventory_module` |
 | GET | `/inventory/movements` | دفتر حركات المخزون | عرض المخزون وحركاته `view_inventory` | موديول المخزون والمخازن `inventory_module` |
 | POST | `/inventory/adjustments` | تسوية مخزون أو رصيد افتتاحي | تسوية المخزون والرصيد الافتتاحي `adjust_stock` | موديول المخزون والمخازن `inventory_module` |

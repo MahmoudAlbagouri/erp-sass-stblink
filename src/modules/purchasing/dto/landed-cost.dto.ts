@@ -133,7 +133,7 @@ export class CreateLandedCostDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 }
 
 export class UpdateLandedCostDto extends PartialType(CreateLandedCostDto) {}

@@ -27,10 +27,12 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   CreateAdjustmentDto,
   MovementQueryDto,
+  ResolveStockProductsDto,
   SetMinQuantityDto,
   StockQueryDto,
 } from './dto/inventory.dto';
 import { ImportProductsWithStockDto } from './dto/import-stock.dto';
+import { ProductEntryService } from './product-entry.service';
 import { StockImportService } from './stock-import.service';
 import { StockService } from './stock.service';
 
@@ -42,6 +44,7 @@ export class StockController {
   constructor(
     private readonly stock: StockService,
     private readonly stockImport: StockImportService,
+    private readonly productEntry: ProductEntryService,
   ) {}
 
   /**
@@ -94,6 +97,20 @@ export class StockController {
     @Query('search') search?: string,
   ) {
     return this.stock.lookup(tenantId, warehouseId, search);
+  }
+
+  /**
+   * أصناف كثيرة بباركودها أو كودها أو اسمها أو معرّفها دفعة واحدة، بوحداتها
+   * وأسعارها ورصيدها في المخزن: لصق من Excel، ونسخ مستند، وتعديل مسودة.
+   */
+  @Post('stock/resolve')
+  @HttpCode(HttpStatus.OK)
+  @Permissions(PERMS.INVENTORY_VIEW)
+  resolve(
+    @Body() dto: ResolveStockProductsDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.productEntry.resolve(dto, tenantId);
   }
 
   /** تحديد حد إعادة الطلب لصنف في مخزن */

@@ -55,6 +55,7 @@ const DATE_MESSAGE = 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD'
 
 // ══════════════════════════ الموردون ══════════════════════════
 
+/** الحقول النصية الاختيارية: null يمسح القيمة السابقة عند التعديل */
 export class CreateSupplierDto {
   @IsString()
   @IsNotEmpty({ message: 'اسم المورد مطلوب' })
@@ -64,31 +65,31 @@ export class CreateSupplierDto {
   @IsOptional()
   @IsString()
   @MaxLength(120)
-  contactPerson?: string;
+  contactPerson?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(30)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' })
   @MaxLength(150)
-  email?: string;
+  email?: string | null;
 
   @IsOptional()
   @Matches(/^\d{15}$/, { message: 'الرقم الضريبي يتكون من 15 رقماً' })
-  taxNumber?: string;
+  taxNumber?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  commercialRegister?: string;
+  commercialRegister?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(300)
-  address?: string;
+  address?: string | null;
 
   @IsOptional()
   @IsInt()
@@ -111,7 +112,7 @@ export class CreateSupplierDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -305,23 +306,6 @@ export class SupplierReferenceQueryDto {
   excludeId?: string;
 }
 
-/** أصناف تُضاف دفعة واحدة: لصق من Excel، أو أصناف المورد، أو نسخ فاتورة */
-export class ResolvePurchaseProductsDto {
-  /** باركود أو كود صنف أو اسمه كاملاً */
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(MAX_LINES)
-  @IsString({ each: true })
-  @MaxLength(200, { each: true })
-  codes?: string[];
-
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(MAX_LINES)
-  @IsUUID(undefined, { each: true })
-  productIds?: string[];
-}
-
 export class PurchaseInvoiceQueryDto extends PaginationQueryDto {
   /** بحث برقم الفاتورة أو رقم فاتورة المورد */
   @IsOptional()
@@ -416,10 +400,11 @@ export class CreatePurchaseOrderDto {
   @IsBoolean()
   pricesIncludeTax?: boolean;
 
+  /** تُطبع على الأمر. null = بلا ملاحظة */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 
   @IsArray()
   @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })

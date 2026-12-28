@@ -22,8 +22,9 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
 import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ResolveProductsDto } from '../inventory/dto/inventory.dto';
+import { ProductEntryService } from '../inventory/product-entry.service';
 import {
-  ResolvePurchaseProductsDto,
   SupplierItemsQueryDto,
   SupplierReferenceQueryDto,
 } from './dto/purchasing.dto';
@@ -35,7 +36,10 @@ import { PurchaseEntryService } from './purchase-entry.service';
 @UseGuards(JwtAuthGuard, TenantScopeGuard, SubscriptionGuard, PermissionsGuard)
 @RequiresFeature(FEATURES.PURCHASING_MODULE)
 export class PurchaseEntryController {
-  constructor(private readonly entry: PurchaseEntryService) {}
+  constructor(
+    private readonly entry: PurchaseEntryService,
+    private readonly products: ProductEntryService,
+  ) {}
 
   /** ما اشتُري من المورد من قبل: آخر سعر ووحدة وضريبة لكل صنف */
   @Get('suppliers/:id/items')
@@ -64,10 +68,10 @@ export class PurchaseEntryController {
   @HttpCode(HttpStatus.OK)
   @Permissions(PERMS.PURCHASE_MANAGE)
   resolveProducts(
-    @Body() dto: ResolvePurchaseProductsDto,
+    @Body() dto: ResolveProductsDto,
     @CurrentTenantId() tenantId: string,
   ) {
-    return this.entry.resolveProducts(dto, tenantId);
+    return this.products.resolve(dto, tenantId);
   }
 
   /** أصناف الفاتورة المعتمدة التي زادت تكلفتها أو تُباع بخسارة، والسعر المقترح */

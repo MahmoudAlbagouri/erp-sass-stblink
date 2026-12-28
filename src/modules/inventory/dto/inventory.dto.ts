@@ -52,15 +52,17 @@ export class CreateWarehouseDto {
   @MaxLength(20)
   code?: string;
 
+  /** null يمسح القيمة السابقة عند التعديل */
   @IsOptional()
   @IsString()
   @MaxLength(300)
-  address?: string;
+  address?: string | null;
 
+  /** null يمسح القيمة السابقة عند التعديل */
   @IsOptional()
   @IsString()
   @MaxLength(30)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -202,6 +204,32 @@ export class CreateAdjustmentDto {
   lines!: AdjustmentLineDto[];
 }
 
+// ══════════════════════════ إدخال الأصناف ══════════════════════════
+
+/** أصناف تُضاف دفعة واحدة: لصق من Excel، أو نسخ مستند، أو تعديل مسودة */
+export class ResolveProductsDto {
+  /** باركود أو كود صنف أو اسمه كاملاً */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_LINES)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  codes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_LINES)
+  @IsUUID(undefined, { each: true })
+  productIds?: string[];
+}
+
+export class ResolveStockProductsDto extends ResolveProductsDto {
+  /** المخزن: يعود معه رصيد كل صنف والمتاح منه */
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
+}
+
 // ══════════════════════════ التحويلات ══════════════════════════
 
 export class TransferLineDto {
@@ -230,10 +258,11 @@ export class CreateTransferDto {
   @IsUUID()
   toWarehouseId!: string;
 
+  /** null يمسح القيمة السابقة عند التعديل */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 
   @IsArray()
   @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
@@ -329,10 +358,11 @@ export class CreateStocktakeDto {
   @IsUUID()
   warehouseId!: string;
 
+  /** null يمسح القيمة السابقة عند التعديل */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 
   /** قد تبدأ فارغة وتُعدّ من شاشة العدّ؛ الاعتماد يحتاج صنفاً واحداً على الأقل */
   @IsArray()

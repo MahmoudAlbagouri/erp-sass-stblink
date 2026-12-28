@@ -5,12 +5,8 @@ import { DataSource } from 'typeorm';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { vatRegisteredOf } from '../../common/utils/vat.util';
 import { scopedWarehouseIds } from '../branches/branch-scope';
-import { Product, ProductType } from '../catalog/entities/product.entity';
 import { ProductsService } from '../catalog/products.service';
-import {
-  ResolvePurchaseProductsDto,
-  SupplierReferenceQueryDto,
-} from './dto/purchasing.dto';
+import { SupplierReferenceQueryDto } from './dto/purchasing.dto';
 import { PurchaseInvoiceStatus } from './entities/purchase-invoice.entity';
 import {
   PurchaseInvoicesService,
@@ -51,18 +47,6 @@ export interface SupplierItems {
   items: SupplierItem[];
 }
 
-export interface ResolvedProducts {
-  products: (Product & { avgCost: number })[];
-  matches: {
-    code: string;
-    productId: string | null;
-    /** وحدة الباركود (باركود الكرتونة ← الكرتونة)، null = وحدة الأساس */
-    unitId: string | null;
-    /** الاسم لأكثر من صنف: يختار المستخدم */
-    ambiguous: boolean;
-  }[];
-}
-
 export interface PriceReviewItem {
   productId: string;
   name: string;
@@ -84,7 +68,7 @@ export interface PriceReviewItem {
 
 /**
  * ما تحتاجه شاشة إدخال فاتورة الشراء: آخر أسعار المورد، فحص تكرار رقم
- * فاتورته، تعريف أصناف دفعة واحدة، ومراجعة أسعار البيع بعد الاعتماد.
+ * فاتورته، ومراجعة أسعار البيع بعد الاعتماد.
  * قراءة فقط: لا يحفظ شيئاً.
  */
 @Injectable()
@@ -166,85 +150,6 @@ export class PurchaseEntryService {
         query.reference,
         query.excludeId,
       ),
-    };
-  }
-
-  /** الباركود أولاً، ثم كود الصنف، ثم اسمه كاملاً. المخزني الفعّال وحده */
-  async resolveProducts(
-    dto: ResolvePurchaseProductsDto,
-    tenantId: string,
-  ): Promise<ResolvedProducts> {
-    const codes = [
-      ...new Set((dto.codes ?? []).map((c) => c.trim()).filter(Boolean)),
-    ];
-    const found = codes.length
-      ? await this.dataSource.query<
-          {
-            code: string;
-            productId: string;
-            unitId: string | null;
-            priority: number;
-          }[]
-        >(
-          `WITH wanted AS (SELECT unnest($2::text[]) AS code),
-                sellable AS (
-                  SELECT "id", "name", "sku" FROM products
-                   WHERE "tenantId" = $1 AND "deletedAt" IS NULL
-                     AND "isActive" AND "type" = $3
-                )
-           SELECT w.code, p."id" AS "productId", b."unitId", 1 AS priority
-             FROM wanted w
-             JOIN product_barcodes b ON b."barcode" = w.code AND b."tenantId" = $1
-             JOIN sellable p ON p."id" = b."productId"
-           UNION ALL
-           SELECT w.code, p."id", NULL::uuid, 2
-             FROM wanted w JOIN sellable p ON LOWER(p."sku") = LOWER(w.code)
-           UNION ALL
-           SELECT w.code, p."id", NULL::uuid, 3
-             FROM wanted w JOIN sellable p ON LOWER(TRIM(p."name")) = LOWER(w.code)`,
-          [tenantId, codes, ProductType.STOCKED],
-        )
-      : [];
-
-    const matches = codes.map((code) => {
-      const own = found.filter((row) => row.code === code);
-      const best = Math.min(...own.map((row) => row.priority));
-      const top = own.filter((row) => row.priority === best);
-      const single = top.length === 1 ? top[0] : null;
-      return {
-        code,
-        productId: single?.productId ?? null,
-        unitId: single?.unitId ?? null,
-        ambiguous: top.length > 1,
-      };
-    });
-
-    const ids = [
-      ...new Set([
-        ...(dto.productIds ?? []),
-        ...matches.flatMap((m) => (m.productId ? [m.productId] : [])),
-      ]),
-    ];
-    const [products, costs] = await Promise.all([
-      this.products.findByIds(ids, tenantId, undefined, [
-        'baseUnit',
-        'units',
-        'units.unit',
-        'taxRate',
-        'barcodes',
-      ]),
-      this.dataSource.query<{ productId: string; avgCost: number }[]>(
-        `SELECT "productId", "avgCost"::float8 AS "avgCost" FROM inventory_items
-          WHERE "tenantId" = $1 AND "productId" = ANY($2::uuid[])`,
-        [tenantId, ids],
-      ),
-    ]);
-    const costOf = new Map(costs.map((row) => [row.productId, row.avgCost]));
-    return {
-      products: products.map((product) =>
-        Object.assign(product, { avgCost: costOf.get(product.id) ?? 0 }),
-      ),
-      matches,
     };
   }
 

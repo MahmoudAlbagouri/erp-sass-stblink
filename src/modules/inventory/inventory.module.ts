@@ -17,6 +17,7 @@ import {
   StockLotLevel,
   StockMovementLot,
 } from './entities/stock-lot.entity';
+import { ProductEntryService } from './product-entry.service';
 import { LotsController } from './lots.controller';
 import { LotsService } from './lots.service';
 import { StockLotsService } from './stock-lots.service';
@@ -76,6 +77,7 @@ import { SerialsService } from './serials.service';
     WarehousesService,
     StockService,
     StockImportService,
+    ProductEntryService,
     TransfersService,
     StocktakesService,
     WarehousesQuotaResolver,
@@ -87,6 +89,7 @@ import { SerialsService } from './serials.service';
   exports: [
     WarehousesService,
     StockService,
+    ProductEntryService,
     StockLotsService,
     LotsService,
     SerialsService,

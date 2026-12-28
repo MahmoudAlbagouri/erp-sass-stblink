@@ -34,6 +34,7 @@ import {
   UpdateCustomerDto,
   UpdateSalesSettingsDto,
 } from './dto/sales.dto';
+import { SalesEntryService } from './sales-entry.service';
 import { SalesSettingsService } from './sales-settings.service';
 
 @ApiTags(apiTag('CUSTOMERS'))
@@ -44,6 +45,7 @@ export class CustomersController {
   constructor(
     private readonly customers: CustomersService,
     private readonly settings: SalesSettingsService,
+    private readonly entry: SalesEntryService,
   ) {}
 
   // ─── إعدادات الفوترة ────────────────────────────────────────
@@ -84,6 +86,16 @@ export class CustomersController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.customers.findOne(id, tenantId);
+  }
+
+  /** ما بيع للعميل من قبل: آخر سعر ووحدة وكمية لكل صنف (لشاشات الإدخال) */
+  @Get('customers/:id/items')
+  @Permissions(PERMS.SALES_VIEW)
+  customerItems(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.entry.customerItems(id, tenantId);
   }
 
   /** كشف حساب عميل */

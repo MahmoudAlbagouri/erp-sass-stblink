@@ -725,7 +725,16 @@ export class SalesInvoicesService {
           warehouseId,
           pricesIncludeTax,
           invoiceDate: dto.invoiceDate ?? current.invoiceDate,
-          ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate } : {}),
+          ...(dto.dueDate !== undefined
+            ? {
+                dueDate:
+                  dto.dueDate ??
+                  defaultDueDate(
+                    dto.invoiceDate ?? current.invoiceDate,
+                    customer,
+                  ),
+              }
+            : {}),
           ...(dto.note !== undefined ? { note: dto.note } : {}),
           ...(dto.priceListId !== undefined
             ? { priceListId: dto.priceListId }

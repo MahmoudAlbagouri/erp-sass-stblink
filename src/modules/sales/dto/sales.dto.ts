@@ -168,6 +168,7 @@ export class UpdateSalesSettingsDto {
 
 // ══════════════════════════ العملاء ══════════════════════════
 
+/** الحقول النصية الاختيارية: null يمسح القيمة السابقة عند التعديل */
 export class CreateCustomerDto {
   @IsString()
   @IsNotEmpty({ message: 'اسم العميل مطلوب' })
@@ -177,26 +178,26 @@ export class CreateCustomerDto {
   @IsOptional()
   @IsString()
   @MaxLength(30)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' })
   @MaxLength(150)
-  email?: string;
+  email?: string | null;
 
   @IsOptional()
   @Matches(TAX_NUMBER, { message: TAX_NUMBER_MESSAGE })
-  taxNumber?: string;
+  taxNumber?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(20)
-  commercialRegister?: string;
+  commercialRegister?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(300)
-  address?: string;
+  address?: string | null;
 
   @IsOptional()
   @IsInt()
@@ -226,7 +227,7 @@ export class CreateCustomerDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -324,10 +325,10 @@ export class CreateSalesInvoiceDto {
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   invoiceDate!: string;
 
-  /** إذا تُرك يُحسب من مهلة سداد العميل */
+  /** إذا تُرك (أو null) يُحسب من مهلة سداد العميل */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
-  dueDate?: string;
+  dueDate?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -342,10 +343,11 @@ export class CreateSalesInvoiceDto {
   @IsUUID()
   priceListId?: string | null;
 
+  /** null يمسح الملاحظة عند تعديل المسودة */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 
   @IsArray()
   @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
@@ -568,11 +570,11 @@ export class CreateSalesOrderDto {
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   expectedDate?: string | null;
 
-  /** رقم أمر الشراء عند العميل */
+  /** رقم أمر الشراء عند العميل (null يمسحه) */
   @IsOptional()
   @IsString()
   @MaxLength(60)
-  customerReference?: string;
+  customerReference?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -587,10 +589,11 @@ export class CreateSalesOrderDto {
   @IsUUID()
   priceListId?: string | null;
 
+  /** null يمسح الملاحظة عند تعديل المسودة */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
 
   @IsArray()
   @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })

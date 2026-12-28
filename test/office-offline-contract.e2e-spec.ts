@@ -108,7 +108,7 @@ interface QueuedOp {
           .split(BRANCH)
           .join(branchId),
       ) as QueuedOp[];
-      expect(ops.length).toBeGreaterThanOrEqual(9);
+      expect(ops.length).toBeGreaterThanOrEqual(13);
 
       // كما يرفع التطبيق: بالترتيب، وبمفتاح كل عملية، والمؤقت ← الحقيقي
       const ids = new Map<string, string>();
@@ -146,6 +146,29 @@ interface QueuedOp {
       expect(invoices.data).toHaveLength(1);
       expect(invoices.data[0].status).toBe('issued');
       expect(invoices.data[0].number).toEqual(expect.any(String));
+
+      // فاتورة شراء كُتبت وعُدّلت واعتُمدت وسُدّد منها، كلها بلا إنترنت:
+      // إجماليها كما عرضه التطبيق، والتعديل مسح ملاحظتها
+      const purchases = data<{
+        data: {
+          id: string;
+          status: string;
+          supplierReference: string | null;
+          total: number;
+          paidAmount: number;
+          note: string | null;
+        }[];
+      }>(await api().get('/purchasing/invoices').set(bearer()));
+      expect(purchases.data).toHaveLength(1);
+      expect(purchases.data[0]).toMatchObject({
+        status: 'posted',
+        supplierReference: 'INV-77',
+        total: 13,
+        // دفعة الفاتورة (3)، والباقي من دفعة المورد السابقة عليها (الأقدم أولاً)
+        paidAmount: 13,
+        note: null,
+      });
+      expect(invoices.data[0].total).toBe(4.5);
 
       const customers = data<{ data: { name: string }[] }>(
         await api().get('/sales/customers').set(bearer()),

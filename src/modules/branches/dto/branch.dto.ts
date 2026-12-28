@@ -26,12 +26,12 @@ export class CreateBranchDto {
   @IsOptional()
   @IsString()
   @MaxLength(300)
-  address?: string;
+  address?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(30)
-  phone?: string;
+  phone?: string | null;
 
   /** موقع الفرع: تُقاس به بصمة الجوال */
   @IsOptional()

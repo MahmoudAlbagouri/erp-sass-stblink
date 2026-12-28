@@ -141,6 +141,28 @@ export class ProductsService {
     return product;
   }
 
+  /** وحدة الباركود ومعاملها (بلا وحدة = وحدة الأساس). null = ليس باركوداً */
+  async barcodeUnit(
+    barcode: string,
+    tenantId: string,
+  ): Promise<{
+    productId: string;
+    unitId: string | null;
+    factor: number;
+  } | null> {
+    const [match] = await this.dataSource.query<
+      { productId: string; unitId: string | null; factor: number }[]
+    >(
+      `SELECT b."productId", u."unitId", COALESCE(u."factor", 1)::float8 AS "factor"
+         FROM product_barcodes b
+         LEFT JOIN product_units u
+           ON u."productId" = b."productId" AND u."unitId" = b."unitId"
+        WHERE b."tenantId" = $1 AND b."barcode" = $2`,
+      [tenantId, barcode.trim()],
+    );
+    return match ?? null;
+  }
+
   /** ما يحتاجه الكاشير عند قراءة باركود: الصنف + الوحدة + السعر */
   async findByBarcode(
     barcode: string,

@@ -11,9 +11,9 @@ import { FilesCleanupService } from '../src/modules/files/files-cleanup.service'
 import type { FileView } from '../src/modules/files/entities/stored-file.entity';
 import type {
   PriceReviewItem,
-  ResolvedProducts,
   SupplierItems,
 } from '../src/modules/purchasing/purchase-entry.service';
+import type { ResolvedProducts } from '../src/modules/inventory/product-entry.service';
 import { createTenantFixture, TenantFixture } from './utils/fixtures';
 import { truncateAllTables } from './utils/test-database';
 
