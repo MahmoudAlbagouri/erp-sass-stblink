@@ -48,6 +48,15 @@
   كبير في الكاملة: تُسجَّل إجازاته أولاً، والواجهة تنبّه لذلك.
 - كل تسوية تحفظ نوعها (`settlement_type`) والمدة التي حُسبت (`paid_from`،
   `paid_until`). تسويات ما قبل ديسمبر 2026 أُخذ نوعها من سجل حركات الرصيد.
+- **كشف التسوية** (منذ 28 ديسمبر 2026): كل سنة خدمة بأيامها ومبلغها والراتب والبدل
+  اللذين اكتُسبت بهما، وما أُخذ وما صُرف منها، ثم تغيّرات الراتب وبدل الإجازة
+  بتواريخها، والمكافآت **للعلم فقط** (لا تدخل المبلغ، و`null` بلا `view_bonuses`).
+  - قبل التأكيد: `GET /settlements/statement/:employeeId?settlementDate=`. لمؤكدة:
+    `GET /settlements/:id/statement`.
+  - يُحفظ على التسوية وقت التأكيد (`settlements.statement`): تعديل السجلات بعدها لا
+    يغيّره، ويبقى مقروءاً ولو حُذف الموظف وعقده. تسوية أقدم من الحفظ تظهر بفترات
+    راتبها إن حُفظت، وإلا بإجماليها.
+  - الواجهة تعرض النتائج فقط، وتطبعه (`utils/settlement-statement.ts` في الويب).
 - القيمة تُحسب من سجل راتب الموظف، ويتطلب عقداً نشطاً وراتباً مسجّلاً.
 - لا تسويتان بنفس التاريخ لنفس الموظف.
 - **الصرف المباشر** (`disburse`) خارج المسير، ويُخصم من صافي المسير حتى لا
@@ -78,7 +87,7 @@
 |---|---|---|
 | `settlements` | `Settlement` | `settlement.entity.ts` |
 
-### المسارات (6)
+### المسارات (8)
 
 **التسويات** — `settlements.controller.ts` (القسم في Swagger: «التسويات»)
 
@@ -88,6 +97,8 @@
 | POST | `/settlements/confirm` | تأكيد التسوية وحفظها | انشاء مستحقات بدل الاجازة `create_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
 | PATCH | `/settlements/:id/disburse` | تأكيد صرف تسوية مباشرة خارج المسير | انشاء مستحقات بدل الاجازة `create_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
 | GET | `/settlements/export/:type` | تصدير التسويات (excel أو pdf) | تصدير مستحقات بدل الاجازة `export_settlements` | تصدير التقارير (Excel / PDF) `reports_export` |
+| GET | `/settlements/statement/:employeeId` | كشف التسوية لموظف قبل تأكيدها: كل سنة خدمة بأيامها ومبلغها، والراتب وبدل الإجازة بتاريخ كل تغيير، ومكافآته للعلم (لمن يرى المكافآت) | عرض مستحقات بدل الاجازة `view_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
+| GET | `/settlements/:id/statement` | كشف تسوية مؤكدة، كما حُفظ يوم تأكيدها | عرض مستحقات بدل الاجازة `view_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
 | GET | `/settlements` | قائمة التسويات | عرض مستحقات بدل الاجازة `view_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
 | GET | `/settlements/employee/:employeeId` | تسويات موظف واحد | عرض مستحقات بدل الاجازة `view_settlements` | موديول تسوية مستحقات الموظفين `settlements_module` |
 

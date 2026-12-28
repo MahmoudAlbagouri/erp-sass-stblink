@@ -33,4 +33,14 @@ export class RenewContractDto {
   @ValidateNested()
   @Type(() => RenewalSalaryDto)
   salary?: RenewalSalaryDto;
+
+  /**
+   * أيام الإجازة السنوية في المدة الجديدة (اختياري): تسري من أول يوم فيها وتُسجَّل
+   * في سجل بدل الإجازة بسبب «تجديد العقد»؛ وما قبله يبقى بأيامه.
+   */
+  @IsOptional()
+  @IsInt({ message: 'أيام الإجازة عدد صحيح' })
+  @Min(0)
+  @Max(365)
+  annualLeaveDays?: number;
 }

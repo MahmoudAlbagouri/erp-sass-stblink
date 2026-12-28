@@ -405,7 +405,11 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     await api()
       .patch(`/contracts/${worker.contractId}`)
       .set(admin())
-      .send({ annualLeaveDays: 21, startDate: dayKey(-100) })
+      .send({
+        annualLeaveDays: 21,
+        startDate: dayKey(-100),
+        annualLeaveFrom: dayKey(-100),
+      })
       .expect(200);
 
     expect((await standing(worker.id)).availableDays).toBeCloseTo(
@@ -621,14 +625,14 @@ describe('Leave and service accrual follow the contract (e2e)', () => {
     const start = dayKey(-900);
     const worker = await hire(start);
     await carryOver(worker.id);
+    const changed = plusMonths(start, 24);
     await api()
       .patch(`/contracts/${worker.contractId}`)
       .set(admin())
-      .send({ annualLeaveDays: 21 })
+      .send({ annualLeaveDays: 21, annualLeaveFrom: changed })
       .expect(200);
 
     const { full } = await standing(worker.id);
-    const changed = plusMonths(start, 24);
     expect(full.years.map((y) => y.allowance)).toEqual([30, 30, 21]);
     expect(full.days).toBeCloseTo(
       earned(daysBetween(start, changed)) +

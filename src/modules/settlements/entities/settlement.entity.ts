@@ -7,6 +7,7 @@ import {
   CreateDateColumn,
 } from 'typeorm';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
+import type { SettlementStatementData } from '../settlement-statement';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
@@ -78,6 +79,13 @@ export class Settlement {
    */
   @Column({ name: 'pay_periods', type: 'jsonb', nullable: true })
   payPeriods?: SettlementPayPeriod[] | null;
+
+  /**
+   * كشفها وقت تأكيدها: سنواتها، والراتب وبدل الإجازة بتواريخ تغيّرهما. فارغ في
+   * التسويات قبل 28 ديسمبر 2026.
+   */
+  @Column({ type: 'jsonb', nullable: true, select: false })
+  statement?: SettlementStatementData | null;
 
   /** تاريخ إتمام التسوية */
   @Column({ name: 'settlement_date', type: 'date' })

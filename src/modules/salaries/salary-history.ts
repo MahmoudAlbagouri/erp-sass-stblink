@@ -113,6 +113,42 @@ export async function salaryPeriodsOf(
     : [];
 }
 
+/** فترات الراتب التي بدأت حتى يوم، من الأقدم بأسبابها (كشف التسوية) */
+export async function salaryChangesUntil(
+  manager: EntityManager,
+  contract: Pick<Contract, 'employeeId' | 'tenantId' | 'startDate'>,
+  until: string,
+): Promise<
+  { from: string; total: number; reason: string; note: string | null }[]
+> {
+  const { employeeId, tenantId } = contract;
+  const rows = await manager.find(SalaryChange, {
+    where: { employeeId, tenantId, effectiveFrom: LessThanOrEqual(until) },
+    order: { effectiveFrom: 'ASC' },
+  });
+  if (rows.length) {
+    return rows.map((row) => ({
+      from: dayKeyOf(row.effectiveFrom),
+      total: Number(row.totalSalary),
+      reason: row.reason,
+      note: row.note ?? null,
+    }));
+  }
+  const salary = await manager.findOne(Salary, {
+    where: { employeeId, tenantId },
+  });
+  return salary
+    ? [
+        {
+          from: dayKeyOf(contract.startDate),
+          total: Number(salary.totalSalary),
+          reason: SalaryChangeReason.OPENING,
+          note: null,
+        },
+      ]
+    : [];
+}
+
 /** الراتب الساري في يوم: آخر فترة بدأت فيه أو قبله (أو أقدمها) */
 export async function amountsInForce(
   manager: EntityManager,

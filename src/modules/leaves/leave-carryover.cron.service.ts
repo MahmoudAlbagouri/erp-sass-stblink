@@ -10,7 +10,10 @@ import {
   LeaveBalanceAction,
 } from './entities/leave-balance-history.entity';
 import { LeaveAccrualService } from './leave-accrual.service';
-import { DateUtils } from '../../common/utils/date.utils';
+import { LeaveAllowanceService } from './leave-allowance.service';
+import { LeaveAllowanceReason } from './entities/leave-allowance-change.entity';
+import { allowanceOn, allowancePeriodsOf } from './leave-allowance-history';
+import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
 import { LeavePolicyService } from './config/leave-policy.config';
 import { coveredUntil } from '../contracts/utils/contract-dates.util';
 
@@ -29,6 +32,7 @@ export class LeaveCarryoverCronService {
     private readonly accrualService: LeaveAccrualService,
     private readonly dateUtils: DateUtils,
     private readonly policyService: LeavePolicyService,
+    private readonly allowance: LeaveAllowanceService,
   ) {}
 
   /**
@@ -195,13 +199,17 @@ export class LeaveCarryoverCronService {
       const { carriedOverDays, consumedDays: consumedDaysFromBalance } =
         previousBalance;
 
+      const allowances = await allowancePeriodsOf(
+        queryRunner.manager,
+        contract,
+      );
       const accrual = await this.accrualService.calculateAccrual({
         employeeId: contract.employeeId,
         tenantId: contract.tenantId,
         accrualStartDate,
         asOfDate: anniversary,
-        // سقف الدورة التي تُغلق (قد تكون زادت بالخدمة أو حددتها الإدارة)
-        annualLeaveDays: previousBalance.totalAllowance,
+        // كل يوم بالبدل الذي كان سارياً فيه (سجل بدل الإجازة)
+        allowances,
         carriedOverDays,
         consumedDaysFromBalance, // ✅ تمرير الأيام المستهلكة (تشمل التسويات)
         // إجازة تبدأ بعد الذكرى تُخصم من الدورة الجديدة وحدها
@@ -211,6 +219,13 @@ export class LeaveCarryoverCronService {
       // لا نُرحّل رصيداً سالباً أبداً، ونُطبّق سقف الترحيل التراكمي الأقصى
       const rawCarry = Decimal.max(accrual.availableDays, 0);
       const cappedCarry = Decimal.min(rawCarry, policy.maxCarryOverDays);
+      // زيادة القانون بمدة الخدمة تبدأ مع الدورة الجديدة، وتُسجَّل بتاريخها
+      const agreed = allowanceOn(allowances, dayKeyOf(anniversary));
+      const lawStep = await this.accrualService.lawStepAt(
+        contract,
+        anniversary,
+        queryRunner.manager,
+      );
 
       let newBalance = await balanceRepo.findOne({
         where: {
@@ -225,11 +240,7 @@ export class LeaveCarryoverCronService {
           employeeId: contract.employeeId,
           tenantId: contract.tenantId,
           year: cycleYear,
-          totalAllowance: await this.accrualService.allowanceAt(
-            contract,
-            anniversary,
-            queryRunner.manager,
-          ),
+          totalAllowance: Math.max(agreed, lawStep),
         });
       }
       // ما سُوّي قبل الذكرى خُصم من المرحَّل أعلاه: الدورة الجديدة تبدأ بلا خصم
@@ -238,6 +249,13 @@ export class LeaveCarryoverCronService {
       newBalance.carriedOverDays = parseFloat(cappedCarry.toFixed(3));
       newBalance.accrualStartDate = anniversary;
       await balanceRepo.save(newBalance);
+      if (lawStep > agreed) {
+        await this.allowance.record(queryRunner.manager, contract, {
+          effectiveFrom: dayKeyOf(anniversary),
+          days: lawStep,
+          reason: LeaveAllowanceReason.LAW,
+        });
+      }
 
       await historyRepo.save(
         historyRepo.create({

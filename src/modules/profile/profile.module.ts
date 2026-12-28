@@ -10,6 +10,7 @@ import { Salary } from '../salaries/entities/salary.entity';
 import { LeavesModule } from '../leaves/leaves.module';
 import { LeaveRequest } from '../leaves/entities/leave-request.entity'; // ✅ تم الاستيراد
 import { Advance } from '../advances/entities/advance.entity';
+import { Bonus } from '../bonuses/entities/bonus.entity';
 import { Loan } from '../loans/entities/loan.entity';
 
 @Module({
@@ -22,6 +23,7 @@ import { Loan } from '../loans/entities/loan.entity';
       LeaveRequest, // ✅ تمت الإضافة هنا لحل الخطأ
       Advance,
       Loan,
+      Bonus,
     ]),
     LeavesModule, // رصيد الإجازة من حسابه الوحيد
   ],

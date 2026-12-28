@@ -17,9 +17,13 @@ import {
   LeaveStatus,
 } from '../leaves/entities/leave-request.entity';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
+import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
+import { PayrollItem } from '../payroll/entities/payroll-item.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { type CurrentUserData } from '../../common/decorators/current-user.decorator';
-import { calculateDurationDays } from '../../common/utils/date.utils';
+import Decimal from 'decimal.js';
+import { PayoutMethod } from '../../common/enums/payout.enums';
+import { calculateDurationDays, dayKeyOf } from '../../common/utils/date.utils';
 
 export interface LeaveAnalysis {
   year: number;
@@ -41,6 +45,7 @@ export class ProfileService {
     private leaveReqRepo: Repository<LeaveRequest>,
     @InjectRepository(Advance) private advanceRepo: Repository<Advance>,
     @InjectRepository(Loan) private loanRepo: Repository<Loan>,
+    @InjectRepository(Bonus) private bonusRepo: Repository<Bonus>,
     private readonly accrual: LeaveAccrualService,
   ) {}
 
@@ -87,7 +92,7 @@ export class ProfileService {
     // نفس رصيد صفحة الموظف والتسوية: المكتسب حتى اليوم، لا السقف السنوي كاملاً
     let leaveAnalysis: LeaveAnalysis | null = null;
     if (contract) {
-      const { balance, accrual } = await this.accrual.standing(
+      const { balance, allowance, accrual } = await this.accrual.standing(
         contract,
         new Date(),
       );
@@ -98,7 +103,7 @@ export class ProfileService {
       const total = consumedDays + remaining;
       leaveAnalysis = {
         year: currentYear,
-        totalAllowance: balance.totalAllowance,
+        totalAllowance: allowance,
         consumedDays,
         remaining,
         usagePercentage:
@@ -170,6 +175,7 @@ export class ProfileService {
             }
           : null,
         stats: financialStats,
+        bonuses: await this.getBonuses(employee),
         rejectedLoans: rejectedLoans, // ✅ إضافة القروض المرفوضة
         rejectedAdvances: rejectedAdvances, // ✅ إضافة السلف المرفوضة
       },
@@ -200,6 +206,61 @@ export class ProfileService {
         Number(req.days) ||
         calculateDurationDays(req.startDate, req.endDate, true),
     }));
+  }
+
+  /**
+   * مكافآته المعتمدة بتواريخها (المعلّقة والمرفوضة قرار إداري لم يصله). صُرفت إن
+   * سُجّل صرفها، أو دخلت مسيراً صُرف لشهرها بعد تسجيلها.
+   */
+  private async getBonuses({ id: employeeId, tenantId }: Employee) {
+    const rows = await this.bonusRepo.find({
+      where: {
+        employeeId,
+        tenantId,
+        status: In([BonusStatus.APPROVED, BonusStatus.PAID]),
+      },
+      order: { payoutDate: 'DESC', createdAt: 'DESC' },
+    });
+    const paidMonths = rows.length
+      ? await this.bonusRepo.manager
+          .createQueryBuilder(PayrollItem, 'item')
+          .innerJoin('item.payroll', 'payroll')
+          .select('payroll.year', 'year')
+          .addSelect('payroll.month', 'month')
+          .addSelect('MAX(payroll.generatedAt)', 'at')
+          .where('item.employeeId = :employeeId', { employeeId })
+          .andWhere('payroll.tenantId = :tenantId', { tenantId })
+          .andWhere('payroll.isDisbursed = true')
+          .groupBy('payroll.year')
+          .addGroupBy('payroll.month')
+          .getRawMany<{ year: number; month: number; at: Date }>()
+      : [];
+    const paidAt = new Map(
+      paidMonths.map((row) => [`${row.year}-${row.month}`, row.at]),
+    );
+    const items = rows.map((bonus) => {
+      const date = dayKeyOf(bonus.payoutDate);
+      const [year, month] = date.split('-').map(Number);
+      const payroll = paidAt.get(`${year}-${month}`);
+      return {
+        id: bonus.id,
+        amount: Number(bonus.amount),
+        payoutDate: date,
+        notes: bonus.notes ?? null,
+        isPaid:
+          bonus.isDisbursed ||
+          bonus.status === BonusStatus.PAID ||
+          (bonus.payoutMethod === PayoutMethod.PAYROLL &&
+            !!payroll &&
+            payroll >= bonus.createdAt),
+      };
+    });
+    return {
+      total: items
+        .reduce((sum, bonus) => sum.plus(bonus.amount), new Decimal(0))
+        .toNumber(),
+      items,
+    };
   }
 
   // ✅ دالة جديدة لجلب القروض المرفوضة
@@ -290,6 +351,7 @@ export class ProfileService {
       financial: {
         salary: null,
         stats: { pendingAdvances: 0, pendingLoans: 0, totalDebt: 0 },
+        bonuses: { total: 0, items: [] },
         rejectedLoans: [],
         rejectedAdvances: [],
       },
@@ -356,6 +418,10 @@ export class ProfileService {
         monthlyInstallment: l.monthlyInstallment,
         installmentsCount: l.installmentsCount,
         remainingAmount: remainingLoanAmount(l),
+        remainingInstallments: Math.max(
+          Number(l.installmentsCount) - Number(l.paidInstallments || 0),
+          0,
+        ),
         status: l.status,
         startDate: l.startDate,
       })),

@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { addMonths } from 'date-fns';
 import { EntityManager, Repository, ILike, In } from 'typeorm';
@@ -27,6 +28,8 @@ import {
 import { DomainEvents } from '../../common/events/domain-events';
 import { FilesService } from '../files/files.service';
 import { LeaveBalance } from '../leaves/entities/leave-balance.entity';
+import { LeaveAllowanceReason } from '../leaves/entities/leave-allowance-change.entity';
+import { LeaveAllowanceService } from '../leaves/leave-allowance.service';
 import { dayKeyOf } from '../../common/utils/date.utils';
 import { PERMS } from '../../common/constants/permissions';
 import { Salary } from '../salaries/entities/salary.entity';
@@ -59,7 +62,13 @@ export class ContractsService {
     private readonly repo: Repository<Contract>,
     private readonly events: DomainEvents,
     private readonly files: FilesService,
+    private readonly moduleRef: ModuleRef,
   ) {}
+
+  /** موديول الإجازات يعتمد على العقود، فخدمته تُطلب وقت الحاجة لا في البناء */
+  private get allowance(): LeaveAllowanceService {
+    return this.moduleRef.get(LeaveAllowanceService, { strict: false });
+  }
 
   async create(dto: CreateContractDto, tenantId: string): Promise<Contract> {
     const { attachmentFileIds = [], ...fields } = dto;
@@ -203,6 +212,19 @@ export class ContractsService {
       if (dto.salary) {
         await this.renewSalary(manager, contract, previousEnd, dto, user.id);
       }
+      // أيام إجازة المدة الجديدة: من أول يوم فيها، وما قبله بالأيام القديمة
+      if (
+        dto.annualLeaveDays !== undefined &&
+        dto.annualLeaveDays !== contract.annualLeaveDays
+      ) {
+        await this.allowance.record(manager, contract, {
+          effectiveFrom: dayAfter(previousEnd),
+          days: dto.annualLeaveDays,
+          reason: LeaveAllowanceReason.RENEWAL,
+          note: dto.notes,
+          actor: { id: user.id },
+        });
+      }
       return manager.save(
         manager.create(ContractRenewal, {
           tenantId,
@@ -264,6 +286,7 @@ export class ContractsService {
     id: string,
     dto: UpdateContractDto,
     tenantId: string,
+    actorId: string | null = null,
   ): Promise<Contract> {
     const contract = await this.findOne(id, tenantId);
     const previousEnd = dayOf(contract.endDate);
@@ -271,7 +294,8 @@ export class ContractsService {
       annualLeaveDays: contract.annualLeaveDays,
       startDate: dayOf(contract.startDate),
     };
-    const { attachmentFileIds, ...fields } = dto;
+    const { attachmentFileIds, annualLeaveFrom, annualLeaveReason, ...fields } =
+      dto;
 
     // ✅ إعادة حساب التواريخ عند التحديث إذا تغيرت المدخلات ذات الصلة
     const startDate = dto.startDate
@@ -300,7 +324,24 @@ export class ContractsService {
     if (endDate) contract.endDate = endDate;
     const saved = await this.repo.manager.transaction(async (manager) => {
       const result = await manager.save(Contract, contract);
-      await this.syncLeaveCycle(manager, result, before);
+      const startDate = dayOf(result.startDate)!;
+      const start = before.startDate ?? startDate;
+      if (
+        result.annualLeaveDays !== before.annualLeaveDays ||
+        startDate !== start
+      ) {
+        await this.moveLeaveCycle(manager, result, start);
+        await this.allowance.followContract(
+          manager,
+          result,
+          { annualLeaveDays: before.annualLeaveDays, startDate: start },
+          {
+            from: annualLeaveFrom,
+            reason: annualLeaveReason,
+            actor: { id: actorId },
+          },
+        );
+      }
       return result;
     });
 
@@ -319,22 +360,15 @@ export class ContractsService {
   }
 
   /**
-   * رصيد الإجازة يحفظ نسخة من أيام العقد وبدايته: تصحيحهما في العقد يصل للدورة
-   * المفتوحة (لا المغلقة)، إلا سقفاً حدّدته الإدارة بيدها أو دورة بدأت من ذكرى أو
-   * تسوية.
+   * تصحيح بداية العقد يصل للدورة التي بدأت معه، لا لدورة بدأت من ذكرى أو تسوية.
+   * وأيام الإجازة يحملها سجل بدل الإجازة بتاريخها.
    */
-  private async syncLeaveCycle(
+  private async moveLeaveCycle(
     manager: EntityManager,
     contract: Contract,
-    before: { annualLeaveDays: number; startDate: string | null },
+    previousStart: string,
   ): Promise<void> {
-    const start = dayOf(contract.startDate);
-    if (
-      contract.annualLeaveDays === before.annualLeaveDays &&
-      start === before.startDate
-    ) {
-      return;
-    }
+    if (dayOf(contract.startDate) === previousStart) return;
     const open = await manager.findOne(LeaveBalance, {
       where: { employeeId: contract.employeeId, tenantId: contract.tenantId },
       order: {
@@ -343,13 +377,8 @@ export class ContractsService {
       },
       lock: { mode: 'pessimistic_write' },
     });
-    if (!open) return;
-    if (open.totalAllowance === before.annualLeaveDays) {
-      open.totalAllowance = contract.annualLeaveDays;
-    }
-    if (dayOf(open.accrualStartDate) === before.startDate) {
-      open.accrualStartDate = contract.startDate;
-    }
+    if (!open || dayOf(open.accrualStartDate) !== previousStart) return;
+    open.accrualStartDate = contract.startDate;
     await manager.save(LeaveBalance, open);
   }
 

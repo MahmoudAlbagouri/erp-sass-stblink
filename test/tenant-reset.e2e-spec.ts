@@ -245,6 +245,7 @@ describe('Tenant reset (e2e)', () => {
       ['salaries', 'tenant_id'],
       ['roles', 'tenant_id'],
       ['salary_changes', '"tenantId"'],
+      ['leave_allowance_changes', '"tenantId"'],
     ]) {
       expect(
         await count(`SELECT count(*) AS n FROM ${table} WHERE ${column} = $1`, [

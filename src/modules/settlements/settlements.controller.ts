@@ -7,6 +7,7 @@ import {
   Param,
   UseGuards,
   ParseUUIDPipe,
+  Query,
   Res,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -137,6 +138,41 @@ export class SettlementsController {
       title: 'تقرير تسويات بدل الاجازة',
       filename: 'settlements',
     });
+  }
+
+  /**
+   * كشف التسوية لموظف قبل تأكيدها: كل سنة خدمة بأيامها ومبلغها، والراتب وبدل
+   * الإجازة بتاريخ كل تغيير، ومكافآته للعلم (لمن يرى المكافآت)
+   */
+  @Get('statement/:employeeId')
+  @Permissions(PERMS.SETTLEMENT_VIEW)
+  @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
+  @UseGuards(PermissionsGuard)
+  previewStatement(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @Query() dto: CalculateSettlementDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.settlementsService.previewStatement(
+      employeeId,
+      tenantId,
+      user,
+      dto.settlementDate,
+    );
+  }
+
+  /** كشف تسوية مؤكدة، كما حُفظ يوم تأكيدها */
+  @Get(':id/statement')
+  @Permissions(PERMS.SETTLEMENT_VIEW)
+  @RequiresFeature(FEATURES.SETTLEMENTS_MODULE)
+  @UseGuards(PermissionsGuard)
+  statement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.settlementsService.statementOf(id, tenantId, user);
   }
 
   /** قائمة التسويات */

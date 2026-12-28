@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   Patch,
+  Delete,
   UseGuards,
   NotFoundException,
   ParseUUIDPipe,
@@ -16,6 +17,11 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { LeavesService } from './leaves.service';
 import { LeaveCarryoverCronService } from './leave-carryover.cron.service';
+import { LeaveAllowanceService } from './leave-allowance.service';
+import {
+  CreateLeaveAllowanceDto,
+  UpdateLeaveAllowanceDto,
+} from './dto/leave-allowance.dto';
 import { CreateLeaveDto } from './dto/create-leave.dto';
 import { SetLeaveBalanceDto } from './dto/set-leave-balance.dto';
 import { calculateDurationDays } from '../../common/utils/date.utils';
@@ -47,6 +53,7 @@ export class LeavesController {
     private readonly leavesService: LeavesService,
     private readonly carryoverCronService: LeaveCarryoverCronService,
     private readonly reportService: ReportService,
+    private readonly allowance: LeaveAllowanceService,
   ) {}
 
   /** طلب إجازة للموظف الحالي */
@@ -96,6 +103,56 @@ export class LeavesController {
       employeeId,
       tenantId,
     );
+  }
+
+  /** سجل بدل الإجازة لموظف: أيامه السنوية بتاريخ سريان كل تغيير وسببه */
+  @Get('allowance/:employeeId')
+  @Permissions(PERMS.LEAVE_VIEW)
+  @RequiresFeature(FEATURES.LEAVES_MODULE)
+  @UseGuards(PermissionsGuard)
+  allowanceChanges(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.allowance.list(employeeId, tenantId);
+  }
+
+  /** إضافة تغيير لبدل الإجازة: سابق لم يُسجَّل، أو قادم يُطبَّق في يومه */
+  @Post('allowance/:employeeId')
+  @Permissions(PERMS.LEAVE_BALANCE_MANAGE)
+  @RequiresFeature(FEATURES.LEAVES_MODULE)
+  @UseGuards(PermissionsGuard)
+  addAllowanceChange(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @Body() dto: CreateLeaveAllowanceDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.allowance.add(employeeId, dto, user.tenantId, { id: user.id });
+  }
+
+  /** تعديل تغيير في سجل بدل الإجازة (تاريخه، أيامه، سببه) */
+  @Patch('allowance/changes/:changeId')
+  @Permissions(PERMS.LEAVE_BALANCE_MANAGE)
+  @RequiresFeature(FEATURES.LEAVES_MODULE)
+  @UseGuards(PermissionsGuard)
+  updateAllowanceChange(
+    @Param('changeId', ParseUUIDPipe) changeId: string,
+    @Body() dto: UpdateLeaveAllowanceDto,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.allowance.update(changeId, dto, user.tenantId, { id: user.id });
+  }
+
+  /** حذف تغيير من سجل بدل الإجازة (لا يُحذف آخر ما سرى وحده) */
+  @Delete('allowance/changes/:changeId')
+  @Permissions(PERMS.LEAVE_BALANCE_MANAGE)
+  @RequiresFeature(FEATURES.LEAVES_MODULE)
+  @UseGuards(PermissionsGuard)
+  removeAllowanceChange(
+    @Param('changeId', ParseUUIDPipe) changeId: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.allowance.remove(changeId, tenantId);
   }
 
   /** تحديد رصيد إجازات موظف لسنة */

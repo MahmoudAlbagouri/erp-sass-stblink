@@ -42,7 +42,8 @@
   المبكر (انظر [attendance.md](attendance.md)).
 - **السنوية تزيد بسنوات الخدمة** حسب قانون الدولة (`annualLeave.steps`: السعودية 21
   ← 30 بعد 5 سنوات، مصر 15 ← 21 بعد سنة ← 30 بعد 10): دورة جديدة تُفتح عند الذكرى
-  برصيد `allowanceAt` = الأكبر بين أيام العقد ودرجة القانون، ولا يُنقص عقد أسخى.
+  بالأكبر بين البدل المسجَّل ودرجة القانون (`lawStepAt`)، ولا يُنقص عقد أسخى. زيادة
+  القانون تُسجَّل في سجل البدل بسبب `law`.
 - **الأرصدة لكل نوع** (`GET /leaves/my-balances` و`balances/:employeeId`): المأخوذ
   والمعلّق والباقي في سنة الخدمة الحالية (السنوية من الاستحقاق، والعارضة الأقل بين
   حدها ورصيد السنوية، و`null` = بلا حد)، ومرات الخدمة، و`eligibleFrom` لمن لم يكمل
@@ -61,8 +62,19 @@
   والملخص والملف الشخصي (والجوال) والتسوية. لا يُحسب الرصيد في مكان آخر.
 - **الدورة المفتوحة** = صف `leave_balances` الأحدث بداية (`openCycle`)، لا صف السنة
   الميلادية: تبقى مفتوحة حتى ذكرى التعيين أو تسوية كاملة.
-- **تعديل العقد** (أيام الإجازة أو تاريخ البداية) يصل للدورة المفتوحة، إلا سقفاً
-  حدّدته الإدارة بيدها.
+- **سجل بدل الإجازة** (`leave_allowance_changes`، منذ 28 ديسمبر 2026): كم يوماً في
+  السنة ومن أي يوم ولماذا (قائمة ثابتة: `opening`، `raise`، `law`، `renewal`،
+  `decrease`، `correction`، `other`). كل فترة تُكسب ببدلها هي: تغيير منتصف السنة
+  يُحسب من يومه ولا يمسّ ما قبله.
+  - `GET /leaves/allowance/:employeeId` (`view_leaves`)، والإضافة والتعديل والحذف
+    بـ `manage_leave_balance`. يُقبل تاريخ سابق (إدخال تاريخ الموظف القديم) وتاريخ
+    قادم (مجدول، تطبّقه مهمة كل ساعة في يومه). الفترة الوحيدة لا تُحذف.
+  - تغيير بتاريخ سابق يعيد حساب المرحَّل بعده، ولا يغيّر تسوية مؤكدة.
+  - `annualLeaveDays` في العقد وفي الدورة المفتوحة مرآة لما يسري اليوم.
+  - الهجرة بنت السجل من الدورات المسجّلة: لم يتغير رصيد أحد.
+- **تعديل أيام الإجازة من العقد** يكتب فترة في السجل من اليوم، أو من
+  `annualLeaveFrom` (بداية العقد = تصحيح)، والتجديد يقبل أياماً جديدة من أول المدة
+  الجديدة. السقف الذي تحدده الإدارة لدورة يُسجَّل لها وحدها.
 - **الرصيد المتاح** = المكتسب + المرحَّل − المستهلك − ما سُوّي نقداً.
 - **الإجازة السنوية** (والعارضة) تُخصم بأيامها المعدودة فور اعتمادها. **بدون راتب**
   لا تمسّ الرصيد لكنها تُسقط من مدة الخدمة.
@@ -116,19 +128,20 @@
 ### الملفات
 
 - المجلد: `src/modules/leaves/`
-- الخدمات: `leave-accrual.service.ts`، `leave-balances.service.ts`، `leave-booking.service.ts`، `leave-carryover.cron.service.ts`، `leave-types.service.ts`، `leaves.service.ts`
+- الخدمات: `leave-accrual.service.ts`، `leave-allowance.service.ts`، `leave-balances.service.ts`، `leave-booking.service.ts`، `leave-carryover.cron.service.ts`، `leave-types.service.ts`، `leaves.service.ts`
 
 ### جداول قاعدة البيانات
 
 | الجدول | الكيان | الملف |
 |---|---|---|
+| `leave_allowance_changes` | `LeaveAllowanceChange` | `leave-allowance-change.entity.ts` |
 | `leave_audit_logs` | `LeaveAuditLog` | `leave-audit-log.entity.ts` |
 | `leave_balance_history` | `LeaveBalanceHistory` | `leave-balance-history.entity.ts` |
 | `leave_balances` | `LeaveBalance` | `leave-balance.entity.ts` |
 | `leave_requests` | `LeaveRequest` | `leave-request.entity.ts` |
 | `leave_types` | `CompanyLeaveType` | `leave-type.entity.ts` |
 
-### المسارات (19)
+### المسارات (23)
 
 **الإجازات** — `leave-types.controller.ts` (القسم في Swagger: «الإجازات»)
 
@@ -150,6 +163,10 @@
 | POST | `/leaves/my-leaves` | طلب إجازة للموظف الحالي | طلب إجازة ذاتية `request_leave_self` | موديول الإجازات `leaves_module` |
 | GET | `/leaves/accrual/:employeeId` | تفاصيل استحقاق إجازات موظف | عرض الإجازات `view_leaves` | موديول الإجازات `leaves_module` |
 | GET | `/leaves/summary/:employeeId` | ملخص إجازات موظف وأرصدته | عرض الإجازات `view_leaves` | موديول الإجازات `leaves_module` |
+| GET | `/leaves/allowance/:employeeId` | سجل بدل الإجازة لموظف: أيامه السنوية بتاريخ سريان كل تغيير وسببه | عرض الإجازات `view_leaves` | موديول الإجازات `leaves_module` |
+| POST | `/leaves/allowance/:employeeId` | إضافة تغيير لبدل الإجازة: سابق لم يُسجَّل، أو قادم يُطبَّق في يومه | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |
+| PATCH | `/leaves/allowance/changes/:changeId` | تعديل تغيير في سجل بدل الإجازة (تاريخه، أيامه، سببه) | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |
+| DELETE | `/leaves/allowance/changes/:changeId` | حذف تغيير من سجل بدل الإجازة (لا يُحذف آخر ما سرى وحده) | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |
 | POST | `/leaves/balance` | تحديد رصيد إجازات موظف لسنة | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |
 | POST | `/leaves/carryover/recalculate/:employeeId` | إعادة حساب الرصيد المرحَّل لموظف | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |
 | POST | `/leaves/carryover/recalculate-all` | إعادة حساب الرصيد المرحَّل لكل الموظفين | إدارة رصيد الإجازات `manage_leave_balance` | موديول الإجازات `leaves_module` |

@@ -193,8 +193,9 @@ export class ContractsController {
     @Param('id') id: string,
     @Body() dto: UpdateContractDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.contractsService.update(id, dto, tenantId);
+    return this.contractsService.update(id, dto, tenantId, user.id);
   }
 
   /**

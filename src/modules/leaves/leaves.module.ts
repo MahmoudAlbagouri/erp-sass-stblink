@@ -23,6 +23,8 @@ import { CompanyLeaveType } from './entities/leave-type.entity';
 import { LeaveTypesService } from './leave-types.service';
 import { LeaveBookingService } from './leave-booking.service';
 import { LeaveBalancesService } from './leave-balances.service';
+import { LeaveAllowanceChange } from './entities/leave-allowance-change.entity';
+import { LeaveAllowanceService } from './leave-allowance.service';
 import { LeaveTypesController } from './leave-types.controller';
 
 @Module({
@@ -32,6 +34,7 @@ import { LeaveTypesController } from './leave-types.controller';
       LeaveBalance,
       LeaveBalanceHistory,
       CompanyLeaveType,
+      LeaveAllowanceChange,
     ]),
     ContractsModule,
     AttendanceModule, // أيام العمل والعطلات وجدول الدوام لعدّ أيام الإجازة
@@ -48,6 +51,7 @@ import { LeaveTypesController } from './leave-types.controller';
     LeaveTypesService,
     LeaveBookingService,
     LeaveBalancesService,
+    LeaveAllowanceService,
   ],
   exports: [
     LeavesService,
@@ -56,6 +60,7 @@ import { LeaveTypesController } from './leave-types.controller';
     LeavePolicyService,
     LeaveTypesService,
     LeaveBalancesService,
+    LeaveAllowanceService,
   ],
 })
 export class LeavesModule {}

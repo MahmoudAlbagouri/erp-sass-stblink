@@ -26,14 +26,25 @@ import { DateUtils, dayKeyOf } from '../../common/utils/date.utils';
 import { LeavePolicyService } from './config/leave-policy.config';
 import { ANNUAL_BALANCE_KINDS, getLabor } from '../../common/constants/labor';
 import { serviceYearOf } from './leave-plan';
-import { salaryPeriodsOf, type SalaryPeriod } from '../salaries/salary-history';
+import {
+  BEFORE_HISTORY,
+  salaryPeriodsOf,
+  type SalaryPeriod,
+} from '../salaries/salary-history';
+import {
+  allowanceOn,
+  allowancePeriodsOf,
+  allowanceSpans,
+  type AllowancePeriod,
+} from './leave-allowance-history';
 
 export interface AccrualParams {
   employeeId: string;
   tenantId: string;
   accrualStartDate: Date | string;
   asOfDate: Date | string;
-  annualLeaveDays: number;
+  /** فترات بدل الإجازة: كل يوم خدمة بالأيام السارية فيه */
+  allowances: AllowancePeriod[];
   carriedOverDays?: number;
   consumedDaysFromBalance?: number; // ✅ إضافة جديدة لحساب التسويات
   /** إغلاق دورة: ما يبدأ من الإجازات بعدها يُخصم من الدورة التالية لا منها */
@@ -56,6 +67,8 @@ export interface LeaveStanding {
   /** صف الدورة المفتوحة (غير محفوظ إن لم يكن للموظف صف بعد) */
   balance: LeaveBalance;
   accrualStartDate: Date | string;
+  /** أيام الإجازة السنوية السارية في آخر يوم حُسب (سجل بدل الإجازة) */
+  allowance: number;
   /** آخر يوم حُسب: اليوم المطلوب، أو نهاية العقد إن سبقته */
   accruedUntil: Date;
   contractEnded: boolean;
@@ -75,6 +88,8 @@ export interface LeavePiece {
   remaining: Decimal;
   /** الراتب الإجمالي الشهري الذي اكتُسبت به (سجل الراتب) */
   monthly: Decimal;
+  /** بدل الإجازة السنوي الذي اكتُسبت به (سجل بدل الإجازة) */
+  allowance: number;
 }
 
 /** أيام فترة راتب في دفعة، ومبلغها (غير مقرَّب) */
@@ -95,8 +110,10 @@ export interface LeaveYear {
   to: string;
   serviceDays: number;
   unpaidDays: number;
-  /** سقف السنة الذي جرت به */
+  /** بدل الإجازة الساري في آخر يوم منها */
   allowance: number;
+  /** البدل بتواريخه حين تغيّر وسط السنة (قطعة واحدة إن لم يتغيّر) */
+  allowances: { from: string; days: number }[];
   earnedDays: number;
   usedDays: number;
   settledDays: number;
@@ -134,17 +151,35 @@ const monthlyAt = (periods: SalaryPeriod[], day: string): Decimal =>
   (periods.findLast((period) => period.from <= day) ?? periods[0])?.monthly ??
   ZERO;
 
+/** أقدم `days` من الرصيد الباقي، قطعةً قطعة (الأقدم يخرج أولاً) */
+export function takeOldestDays(
+  pieces: LeavePiece[],
+  days: Decimal.Value,
+): { piece: LeavePiece; days: Decimal }[] {
+  const taken: { piece: LeavePiece; days: Decimal }[] = [];
+  let left = new Decimal(days);
+  for (const piece of pieces) {
+    if (left.lte(0)) break;
+    if (!piece.remaining.gt(0)) continue;
+    const take = Decimal.min(left, piece.remaining);
+    taken.push({ piece, days: take });
+    left = left.minus(take);
+  }
+  const newest = taken[taken.length - 1];
+  if (left.gt(0) && newest) newest.days = newest.days.plus(left);
+  return taken;
+}
+
 /**
- * يسعّر أقدم `days` من الرصيد الباقي (الأقدم يخرج أولاً): كل يوم بالراتب الذي
- * اكتُسب به ÷ 30، مجمّعة فترةً فترة. التسوية الكاملة تسعّر الرصيد كله.
+ * يسعّر أقدم `days` من الرصيد الباقي: كل يوم بالراتب الذي اكتُسب به ÷ 30، مجمّعة
+ * فترةً فترة. التسوية الكاملة تسعّر الرصيد كله.
  */
 export function priceLeaveDays(
   pieces: LeavePiece[],
   days: Decimal.Value,
 ): LeavePayPeriod[] {
   const periods: LeavePayPeriod[] = [];
-  let left = new Decimal(days);
-  const add = (piece: LeavePiece, take: Decimal) => {
+  for (const { piece, days: take } of takeOldestDays(pieces, days)) {
     const last = periods[periods.length - 1];
     const amount = take.times(piece.monthly).dividedBy(30);
     if (last?.monthly.eq(piece.monthly)) {
@@ -160,14 +195,7 @@ export function priceLeaveDays(
         amount,
       });
     }
-    left = left.minus(take);
-  };
-  for (const piece of pieces) {
-    if (left.lte(0)) break;
-    if (piece.remaining.gt(0)) add(piece, Decimal.min(left, piece.remaining));
   }
-  const newest = pieces.findLast((piece) => piece.remaining.gt(0));
-  if (left.gt(0) && newest) add(newest, left);
   return periods;
 }
 
@@ -259,11 +287,9 @@ export class LeaveAccrualService {
     asOf: Date | string,
     options: { manager?: EntityManager; lock?: boolean } = {},
   ): Promise<LeaveStanding> {
-    const balance = await this.openCycle(
-      contract,
-      options.manager,
-      options.lock,
-    );
+    const manager = options.manager ?? this.leaveRepo.manager;
+    const balance = await this.openCycle(contract, manager, options.lock);
+    const allowances = await allowancePeriodsOf(manager, contract);
     const accrualStartDate = balance.accrualStartDate ?? contract.startDate;
     const { until, ended } = coveredUntil(contract.endDate, asOf);
     const accrual = await this.calculateAccrual({
@@ -271,13 +297,14 @@ export class LeaveAccrualService {
       tenantId: contract.tenantId,
       accrualStartDate,
       asOfDate: until,
-      annualLeaveDays: balance.totalAllowance,
+      allowances,
       carriedOverDays: balance.carriedOverDays,
       consumedDaysFromBalance: balance.consumedDays,
     });
     return {
       balance,
       accrualStartDate,
+      allowance: allowanceOn(allowances, dayKeyOf(until)),
       accruedUntil: until,
       contractEnded: ended,
       accrual,
@@ -312,10 +339,7 @@ export class LeaveAccrualService {
     const from = paidUntil ?? start;
     const until = dayKeyOf(accruedUntil);
 
-    const cycles = await manager.find(LeaveBalance, {
-      where: { employeeId, tenantId, accrualStartDate: Not(IsNull()) },
-      order: { accrualStartDate: 'ASC', year: 'DESC' },
-    });
+    const allowances = await allowancePeriodsOf(manager, contract);
     const leaves = await this.leaveRepo.find({
       select: {
         id: true,
@@ -337,7 +361,7 @@ export class LeaveAccrualService {
       start,
       from,
       until,
-      this.allowanceSpans(cycles, from, until, balance.totalAllowance),
+      allowanceSpans(allowances, from, until),
       leaves.filter((l) => l.type === LeaveType.UNPAID),
       salary,
     );
@@ -351,6 +375,7 @@ export class LeaveAccrualService {
       earned: reservedDays,
       remaining: reservedDays,
       monthly: monthlyAt(salary, before),
+      allowance: allowanceOn(allowances, before),
     };
     this.consumeOldestFirst(
       [reserved, ...pieces],
@@ -404,6 +429,7 @@ export class LeaveAccrualService {
       earned: adjustmentDays,
       remaining: adjustmentDays,
       monthly: monthlyAt(salary, until),
+      allowance: allowanceOn(allowances, until),
     };
     return {
       from,
@@ -467,7 +493,7 @@ export class LeaveAccrualService {
     start: string,
     from: string,
     until: string,
-    spans: { from: string; allowance: number }[],
+    spans: AllowancePeriod[],
     unpaid: Pick<LeaveRequest, 'startDate' | 'endDate'>[],
     salary: SalaryPeriod[],
   ): { years: LeaveYear[]; pieces: LeavePiece[] } {
@@ -496,7 +522,7 @@ export class LeaveAccrualService {
     for (const [i, cut] of cuts.entries()) {
       const next = cuts[i + 1];
       const last = next ? this.dayBefore(next) : until;
-      const { allowance } = spans.findLast((s) => s.from <= cut) ?? spans[0];
+      const allowance = allowanceOn(spans, cut);
       const serviceDays = this.dateUtils.calculateDurationDays(
         cut,
         next ?? until,
@@ -516,6 +542,7 @@ export class LeaveAccrualService {
           serviceDays: 0,
           unpaidDays: 0,
           allowance,
+          allowances: [],
           earnedDays: 0,
           usedDays: 0,
           settledDays: 0,
@@ -525,6 +552,8 @@ export class LeaveAccrualService {
       const year = years[years.length - 1];
       year.to = last;
       year.allowance = allowance;
+      if (year.allowances.at(-1)?.days !== allowance)
+        year.allowances.push({ from: cut, days: allowance });
       year.serviceDays += serviceDays;
       year.unpaidDays += unpaidDays;
       pieces.push({
@@ -536,6 +565,7 @@ export class LeaveAccrualService {
         ),
         remaining: ZERO,
         monthly: monthlyAt(salary, cut),
+        allowance,
       });
     }
     // السنة تُقرَّب مرة، وآخر قطعها يأخذ فرق التقريب: مجموع قطعها = مكتسبها
@@ -558,32 +588,13 @@ export class LeaveAccrualService {
     return dayKeyOf(subDays(new Date(`${day}T00:00:00`), 1));
   }
 
-  /** المدة مقسومة حيث تغيّر سقف السنة: كل دورة بالسقف الذي جرت به */
-  private allowanceSpans(
-    cycles: LeaveBalance[],
-    from: string,
-    until: string,
-    fallback: number,
-  ): { from: string; allowance: number }[] {
-    const spans = [{ from, allowance: cycles[0]?.totalAllowance ?? fallback }];
-    for (const { accrualStartDate, totalAllowance } of cycles) {
-      const start = dayKeyOf(accrualStartDate!);
-      const current = spans[spans.length - 1];
-      if (start <= current.from) current.allowance = totalAllowance;
-      else if (start >= until) break;
-      else if (totalAllowance !== current.allowance)
-        spans.push({ from: start, allowance: totalAllowance });
-    }
-    return spans;
-  }
-
   /**
-   * سقف دورة تبدأ في يوم: أيام العقد، أو زيادة قانون الدولة بمدة الخدمة إن
-   * زادت عليها (السعودية: 30 يوماً بعد خمس سنوات). تُطبَّق عند فتح كل دورة.
+   * زيادة قانون الدولة بمدة الخدمة في يوم (السعودية: 30 يوماً بعد خمس سنوات)،
+   * و0 إن لا زيادة. تُطبَّق حداً أدنى عند فتح كل دورة.
    */
-  async allowanceAt(
+  async lawStepAt(
     contract: Contract,
-    cycleStart: Date | string,
+    day: Date | string,
     manager: EntityManager = this.leaveRepo.manager,
   ): Promise<number> {
     const [tenant] = await manager.query<{ country: string | null }[]>(
@@ -591,14 +602,92 @@ export class LeaveAccrualService {
       [contract.tenantId],
     );
     const years = Number(
-      serviceYearOf(dayKeyOf(contract.startDate), dayKeyOf(cycleStart)).slice(
-        1,
-      ),
+      serviceYearOf(dayKeyOf(contract.startDate), dayKeyOf(day)).slice(1),
     );
-    const step = (getLabor(tenant?.country).annualLeave.steps ?? [])
+    return (getLabor(tenant?.country).annualLeave.steps ?? [])
       .filter((s) => years >= s.afterYears)
       .reduce((max, s) => Math.max(max, s.days), 0);
-    return Math.max(contract.annualLeaveDays, step);
+  }
+
+  /** ذكرى التعيين كل سنة بعد `from` وحتى `until` */
+  anniversariesBetween(start: string, from: string, until: string): string[] {
+    const days: string[] = [];
+    for (let year = Number(start.slice(0, 4)) + 1; ; year++) {
+      const day = dayKeyOf(this.dateUtils.anniversaryForYear(start, year));
+      if (day > until) return days;
+      if (day > from) days.push(day);
+    }
+  }
+
+  /** آخر يوم دفعته تسوية كاملة، أو null */
+  async lastFullPaidDay(
+    manager: EntityManager,
+    { employeeId, tenantId }: Pick<Contract, 'employeeId' | 'tenantId'>,
+  ): Promise<string | null> {
+    const paid = await manager.findOne(Settlement, {
+      where: { employeeId, tenantId, settlementType: SettlementType.FULL },
+      order: { createdAt: 'DESC' },
+    });
+    return paid?.paidUntil ?? null;
+  }
+
+  /**
+   * تغيّر بدل الإجازة لمدة مضت: المرحَّل من كل دورة أُغلقت بعد آخر تسوية كاملة
+   * يتحرك بفرق ما اكتُسب فيها، بنفس حد الترحيل. ما أُدخل في المرحَّل بيد الإدارة
+   * يبقى.
+   */
+  async recarry(
+    manager: EntityManager,
+    contract: Contract,
+    before: AllowancePeriod[],
+    after: AllowancePeriod[],
+  ): Promise<void> {
+    const { employeeId, tenantId } = contract;
+    const paid = await this.lastFullPaidDay(manager, contract);
+    const cycles = (
+      await manager.find(LeaveBalance, {
+        where: { employeeId, tenantId, accrualStartDate: Not(IsNull()) },
+        order: { accrualStartDate: 'ASC', year: 'DESC' },
+      })
+    ).filter(
+      (cycle) => dayKeyOf(cycle.accrualStartDate!) >= (paid ?? BEFORE_HISTORY),
+    );
+    if (cycles.length < 2) return;
+    const cap = this.policyService.get().maxCarryOverDays;
+    const chain = async (allowances: AllowancePeriod[]) => {
+      const carried = [new Decimal(cycles[0].carriedOverDays)];
+      for (const [i, cycle] of cycles.slice(0, -1).entries()) {
+        const next = cycles[i + 1].accrualStartDate!;
+        const { availableDays } = await this.calculateAccrual({
+          employeeId,
+          tenantId,
+          accrualStartDate: cycle.accrualStartDate!,
+          asOfDate: next,
+          allowances,
+          carriedOverDays: carried[i].toNumber(),
+          consumedDaysFromBalance: cycle.consumedDays,
+          consumedBefore: next,
+        });
+        carried.push(leaveDays(Decimal.min(availableDays, cap)));
+      }
+      return carried;
+    };
+    const old = await chain(before);
+    const now = await chain(after);
+    for (const [i, cycle] of cycles.entries()) {
+      const diff = now[i].minus(old[i]);
+      if (diff.isZero()) continue;
+      await manager.update(
+        LeaveBalance,
+        { id: cycle.id, tenantId },
+        {
+          carriedOverDays: Decimal.max(
+            Decimal.min(diff.plus(cycle.carriedOverDays), cap),
+            0,
+          ).toNumber(),
+        },
+      );
+    }
   }
 
   dailyAccrualRate(annualLeaveDays: number): Decimal {
@@ -679,7 +768,7 @@ export class LeaveAccrualService {
       tenantId,
       accrualStartDate,
       asOfDate,
-      annualLeaveDays,
+      allowances,
       carriedOverDays = 0,
       consumedDaysFromBalance = 0, // ✅ القيمة الافتراضية صفر
       consumedBefore,
@@ -691,12 +780,26 @@ export class LeaveAccrualService {
       false,
     );
 
-    const [unpaidDays, consumedAnnualDays] = await Promise.all([
-      this.getUnpaidDaysInPeriod(
-        employeeId,
-        tenantId,
-        accrualStartDate,
-        asOfDate,
+    // كل قطعة ببدلها، وإجازاتها بدون راتب تُخصم منها هي
+    const start = dayKeyOf(accrualStartDate);
+    const until = dayKeyOf(asOfDate);
+    const spans = allowanceSpans(allowances, start, until).map(
+      (span, i, all) => ({
+        ...span,
+        until: all[i + 1]?.from ?? until,
+        last: all[i + 1] ? this.dayBefore(all[i + 1].from) : until,
+      }),
+    );
+    const [unpaidBySpan, consumedAnnualDays] = await Promise.all([
+      Promise.all(
+        spans.map((span) =>
+          this.getUnpaidDaysInPeriod(
+            employeeId,
+            tenantId,
+            span.from,
+            span.last,
+          ),
+        ),
       ),
       this.getConsumedAnnualDaysInPeriod(
         employeeId,
@@ -706,9 +809,21 @@ export class LeaveAccrualService {
       ),
     ]);
 
-    const netServiceDays = Math.max(serviceDays - unpaidDays, 0);
-    const dailyAccrualRate = this.dailyAccrualRate(annualLeaveDays);
-    const earnedDays = dailyAccrualRate.times(netServiceDays);
+    const unpaidDays = unpaidBySpan.reduce((total, days) => total + days, 0);
+    let netServiceDays = 0;
+    let earnedDays = ZERO;
+    for (const [i, span] of spans.entries()) {
+      const net = Math.max(
+        this.dateUtils.calculateDurationDays(span.from, span.until, false) -
+          unpaidBySpan[i],
+        0,
+      );
+      netServiceDays += net;
+      earnedDays = earnedDays.plus(this.dailyAccrualRate(span.days).times(net));
+    }
+    const dailyAccrualRate = this.dailyAccrualRate(
+      spans[spans.length - 1].days,
+    );
     const carried = new Decimal(carriedOverDays);
 
     // ✅ طرح أيام التسوية (consumedDays) من الرصيد المتاح

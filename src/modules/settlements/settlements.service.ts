@@ -4,7 +4,16 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, MoreThanOrEqual, Not, Repository } from 'typeorm';
+import {
+  Between,
+  DataSource,
+  EntityManager,
+  In,
+  LessThanOrEqual,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import {
   restrictToScopedEmployeeRows,
   assertEmployeeInTeam,
@@ -38,6 +47,17 @@ import {
   leaveValueByYear,
   priceLeaveDays,
 } from '../leaves/leave-accrual.service';
+import { LeaveAllowanceService } from '../leaves/leave-allowance.service';
+import { salaryChangesUntil } from '../salaries/salary-history';
+import { Employee } from '../employees/entities/employee.entity';
+import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
+import type { Contract } from '../contracts/entities/contract.entity';
+import {
+  statementYears,
+  type SettlementStatementData,
+  type StatementYear,
+} from './settlement-statement';
+import { PERMS } from '../../common/constants/permissions';
 import { LeavePolicyService } from '../leaves/config/leave-policy.config';
 import { dayKeyOf } from '../../common/utils/date.utils';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
@@ -101,6 +121,7 @@ export class SettlementsService {
     private readonly contractsService: ContractsService,
     private readonly accrualService: LeaveAccrualService,
     private readonly leavePolicy: LeavePolicyService,
+    private readonly allowance: LeaveAllowanceService,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly events: DomainEvents,
   ) {}
@@ -223,7 +244,7 @@ export class SettlementsService {
       accrualFrom: dayKeyOf(accrualStartDate),
       accrualUntil: dayKeyOf(accruedUntil),
       contractEnded,
-      annualLeaveDays: balance.totalAllowance,
+      annualLeaveDays: standing.allowance,
       earnedDays: leaveDays(accrual.earnedDays).toNumber(),
       carriedOverDays: accrual.carriedOverDays.toNumber(),
       usedDays: accrual.consumedAnnualDays,
@@ -233,6 +254,178 @@ export class SettlementsService {
       heldDays: full.heldDays.toNumber(),
       carryOverCap: this.leavePolicy.get().maxCarryOverDays,
     };
+  }
+
+  /** ما في الكشف غير السنوات: الراتب وبدل الإجازة بتواريخ تغيّرهما حتى يومه */
+  private async statementData(
+    manager: EntityManager,
+    contract: Contract | null,
+    base: Omit<SettlementStatementData, 'salaryChanges' | 'allowanceChanges'>,
+  ): Promise<SettlementStatementData> {
+    if (!contract) return { ...base, salaryChanges: [], allowanceChanges: [] };
+    const salaryChanges = await salaryChangesUntil(
+      manager,
+      contract,
+      base.until,
+    );
+    const allowanceChanges = await this.allowance.changesUntil(
+      manager,
+      contract,
+      base.until,
+    );
+    return { ...base, salaryChanges, allowanceChanges };
+  }
+
+  /**
+   * الموظف ومكافآته في مدة خدمته: للعلم، لا تدخل في المبلغ. null لمن لا يرى
+   * المكافآت.
+   */
+  private async statementHeader(
+    contract: Contract | null,
+    { employeeId, tenantId }: { employeeId: string; tenantId: string },
+    until: string,
+    user: CurrentUserData,
+  ) {
+    const { manager } = this.dataSource;
+    const employee = await manager.findOne(Employee, {
+      where: { id: employeeId, tenantId },
+      relations: { department: true, branch: true },
+      withDeleted: true,
+    });
+    const seesBonuses =
+      user.isSystemAdmin ||
+      user.isSuperAdmin ||
+      (user.permissions ?? []).includes(PERMS.BONUS_VIEW.name);
+    const bonuses = seesBonuses
+      ? await manager.find(Bonus, {
+          where: {
+            employeeId,
+            tenantId,
+            status: In([BonusStatus.APPROVED, BonusStatus.PAID]),
+            payoutDate: contract
+              ? Between(
+                  dayKeyOf(contract.startDate) as unknown as Date,
+                  until as unknown as Date,
+                )
+              : LessThanOrEqual(until as unknown as Date),
+          },
+          order: { payoutDate: 'ASC' },
+        })
+      : null;
+    return {
+      employee: {
+        id: employeeId,
+        fullName: employee?.fullName ?? '',
+        employeeCode: employee?.employeeCode ?? null,
+        jobTitle: employee?.jobTitle ?? null,
+        departmentName: employee?.department?.name ?? null,
+        branchName: employee?.branch?.name ?? null,
+        contractStart: contract ? dayKeyOf(contract.startDate) : null,
+      },
+      bonuses:
+        bonuses?.map((bonus) => ({
+          id: bonus.id,
+          date: dayKeyOf(bonus.payoutDate),
+          amount: Number(bonus.amount),
+          notes: bonus.notes ?? null,
+        })) ?? null,
+    };
+  }
+
+  /** كشف ما يستحقه الموظف لو سُوّي رصيده كاملاً في يوم (بلا حفظ) */
+  async previewStatement(
+    employeeId: string,
+    tenantId: string,
+    user: CurrentUserData,
+    date?: string,
+  ) {
+    assertEmployeeInTeam(employeeId, 'الموظف غير موجود');
+    const day = await this.settlementDayOf(tenantId, date);
+    const [contract, salary] = await Promise.all([
+      this.contractsService.getByEmployeeId(employeeId, tenantId),
+      this.salariesService.findByEmployee(employeeId, tenantId),
+    ]);
+    if (!contract) throw new NotFoundException('لا يوجد عقد نشط لهذا الموظف');
+    if (!salary)
+      throw new NotFoundException('لم يُعثر على راتب مسجّل لهذا الموظف');
+    const standing = await this.accrualService.standing(
+      contract,
+      new Date(day),
+    );
+    const full = await this.accrualService.fullBalance(contract, standing);
+    const decimals = await moneyDecimalsOf(this.dataSource.manager, tenantId);
+    const pay = this.payPeriodsOf(full, full.availableDays, decimals);
+    return {
+      ...(await this.statementHeader(
+        contract,
+        { employeeId, tenantId },
+        day,
+        user,
+      )),
+      settlementDate: day,
+      settlement: null,
+      statement: await this.statementData(this.dataSource.manager, contract, {
+        from: full.from,
+        until: dayKeyOf(standing.accruedUntil),
+        years: statementYears(full, full.availableDays, decimals, true),
+        totalDays: full.availableDays.toNumber(),
+        totalAmount: pay.amount,
+      }),
+    };
+  }
+
+  /** كشف تسوية مؤكدة كما حُفظ يومها؛ والأقدم من الكشف بفترات راتبها وحدها */
+  async statementOf(id: string, tenantId: string, user: CurrentUserData) {
+    const settlement = await this.repo
+      .createQueryBuilder('s')
+      .addSelect('s.statement')
+      .where('s.id = :id AND s.tenantId = :tenantId', { id, tenantId })
+      .getOne();
+    if (!settlement) throw new NotFoundException('التسوية غير موجودة');
+    assertEmployeeInTeam(settlement.employeeId, 'التسوية غير موجودة');
+    const contract = await this.contractsService.getByEmployeeId(
+      settlement.employeeId,
+      tenantId,
+    );
+    // حُذف الموظف وعقده بعدها: كشف ما صُرف له يبقى مقروءاً
+    const day = dayKeyOf(settlement.settlementDate);
+    return {
+      ...(await this.statementHeader(contract, settlement, day, user)),
+      settlementDate: day,
+      settlement: {
+        id: settlement.id,
+        settlementType: settlement.settlementType,
+        isDisbursed: settlement.isDisbursed,
+        disbursedAt: settlement.disbursedAt ?? null,
+        notes: settlement.notes ?? null,
+      },
+      statement:
+        settlement.statement ??
+        (await this.statementData(this.dataSource.manager, contract, {
+          from:
+            settlement.paidFrom ??
+            (contract ? dayKeyOf(contract.startDate) : day),
+          until: settlement.paidUntil ?? day,
+          years: this.oldStatementYears(settlement),
+          totalDays: settlement.unusedLeaveDays,
+          totalAmount: Number(settlement.totalAmount),
+        })),
+    };
+  }
+
+  /** تسوية قبل حفظ الكشف: فترة راتب لكل سطر، بلا تفصيل سنوات */
+  private oldStatementYears(settlement: Settlement): StatementYear[] {
+    return (settlement.payPeriods ?? []).map((period) => ({
+      year: null,
+      from: period.from,
+      to: period.to,
+      earnedDays: period.days,
+      usedDays: 0,
+      settledDays: 0,
+      days: period.days,
+      amount: period.amount,
+      lines: [],
+    }));
   }
 
   async confirmSettlement(
@@ -363,6 +556,13 @@ export class SettlementsService {
         ),
         totalAmount,
         payPeriods: pay.periods,
+        statement: await this.statementData(queryRunner.manager, contract, {
+          from: isFull ? full.from : paidFrom,
+          until: isFull ? paidUntil : dayKeyOf(accruedUntil),
+          years: statementYears(full, daysToDeduct, decimals, isFull),
+          totalDays: paidDays,
+          totalAmount,
+        }),
         notes:
           dto.notes ??
           (isFull

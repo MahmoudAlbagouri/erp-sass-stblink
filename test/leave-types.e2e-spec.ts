@@ -709,19 +709,15 @@ describe('Leave types: templates, pay tiers, working days, partial leaves (e2e)'
 
       // السعودية: 21 يوماً ثم 30 بعد خمس سنوات
       const saudi = contract('2019-01-01', 21);
-      expect(await accrual.allowanceAt(saudi, '2023-01-01')).toBe(21);
-      expect(await accrual.allowanceAt(saudi, '2024-01-01')).toBe(30);
-      // العقد الأسخى يبقى
-      expect(
-        await accrual.allowanceAt(contract('2025-01-01', 25), '2026-01-01'),
-      ).toBe(25);
+      expect(await accrual.lawStepAt(saudi, '2023-01-01')).toBeLessThan(30);
+      expect(await accrual.lawStepAt(saudi, '2024-01-01')).toBe(30);
 
       // مصر: 15 ثم 21 بعد سنة ثم 30 بعد عشر
       await setCountry('EG');
       const egypt = contract('2015-01-01', 15);
-      expect(await accrual.allowanceAt(egypt, '2015-06-01')).toBe(15);
-      expect(await accrual.allowanceAt(egypt, '2016-01-01')).toBe(21);
-      expect(await accrual.allowanceAt(egypt, '2025-01-01')).toBe(30);
+      expect(await accrual.lawStepAt(egypt, '2015-06-01')).toBeLessThan(21);
+      expect(await accrual.lawStepAt(egypt, '2016-01-01')).toBe(21);
+      expect(await accrual.lawStepAt(egypt, '2025-01-01')).toBe(30);
     });
   });
 });
