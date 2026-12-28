@@ -8,7 +8,9 @@ import {
   UseGuards,
   Query,
   NotFoundException,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import { ResignationsService } from './resignations.service';
@@ -26,13 +28,25 @@ import {
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
+import { ReportService } from '../../common/reports/report.service';
+import { formatDate } from '../../common/utils/format.util';
 import { ResignationStatus } from './entities/resignation.entity';
+
+const STATUS_LABEL: Record<ResignationStatus, string> = {
+  [ResignationStatus.PENDING]: 'بانتظار القرار',
+  [ResignationStatus.APPROVED]: 'مقبولة',
+  [ResignationStatus.REJECTED]: 'مرفوضة',
+  [ResignationStatus.CANCELLED]: 'سحبها الموظف',
+};
 
 @ApiTags(apiTag('RESIGNATIONS'))
 @Controller('resignations')
 @UseGuards(JwtAuthGuard, SubscriptionGuard) // ✅ تفعيل حراس الاشتراك والمصادقة
 export class ResignationsController {
-  constructor(private readonly resignationsService: ResignationsService) {}
+  constructor(
+    private readonly resignationsService: ResignationsService,
+    private readonly reportService: ReportService,
+  ) {}
 
   // ✅ مسار جديد لجلب طلبات الموظف الحالي
   /** طلبات استقالة الموظف الحالي */
@@ -101,6 +115,42 @@ export class ResignationsController {
     return this.resignationsService.makeDecision(id, dto, {
       ...user,
       tenantId,
+    });
+  }
+
+  /** تصدير طلبات الاستقالة (excel أو pdf) */
+  @Get('export/:type')
+  @Permissions(PERMS.RESIGNATION_VIEW_ALL)
+  @RequiresFeature(FEATURES.REPORTS_EXPORT)
+  @UseGuards(PermissionsGuard)
+  async export(
+    @Param('type') type: string,
+    @CurrentTenantId() tenantId: string,
+    @Res() res: Response,
+    @Query('status') status?: ResignationStatus,
+  ) {
+    const rows = await this.resignationsService.findAll(tenantId, status);
+    return this.reportService.sendReport(res, type, {
+      rows: rows.map((row) => ({
+        employeeName: row.employee?.fullName || '-',
+        employeeCode: row.employee?.employeeCode || '-',
+        requestDate: formatDate(row.requestDate),
+        lastWorkingDay: formatDate(row.lastWorkingDay),
+        status: STATUS_LABEL[row.status],
+        reason: row.reason || '-',
+        managerNotes: row.managerNotes || '-',
+      })),
+      columns: [
+        { header: 'اسم الموظف', key: 'employeeName' },
+        { header: 'كود الموظف', key: 'employeeCode' },
+        { header: 'تاريخ الطلب', key: 'requestDate' },
+        { header: 'آخر يوم عمل', key: 'lastWorkingDay' },
+        { header: 'الحالة', key: 'status' },
+        { header: 'السبب', key: 'reason' },
+        { header: 'ملاحظات الإدارة', key: 'managerNotes' },
+      ],
+      title: 'تقرير الاستقالات',
+      filename: 'resignations',
     });
   }
 

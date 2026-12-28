@@ -30,6 +30,7 @@ import {
   type CurrentUserData,
 } from '../../common/decorators/current-user.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
+import { PayrollReviewService } from './payroll-review.service';
 import { ReportService } from '../../common/reports/report.service';
 import { getLabor } from '../../common/constants/labor';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
@@ -44,6 +45,7 @@ import { CompanyWide } from '../../common/decorators/data-scope.decorator';
 export class PayrollController {
   constructor(
     private readonly payrollService: PayrollService,
+    private readonly reviews: PayrollReviewService,
     private readonly reportService: ReportService,
     private readonly hrSettings: HrSettingsService,
   ) {}
@@ -114,6 +116,18 @@ export class PayrollController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.payrollService.deleteDraft(id, tenantId);
+  }
+
+  /**
+   * مراجعة المسير قبل صرفه: من تغيّر صافيه عن الشهر السابق وأسبابه، ومن تنقصه
+   * بيانات أو لا صافي له، ومن خارج مسيرات الشهر، والمعلّق الذي يخصه.
+   */
+  @Get(':id/review')
+  @Permissions(PERMS.PAYROLL_VIEW)
+  @RequiresFeature(FEATURES.PAYROLL_MODULE)
+  @UseGuards(PermissionsGuard)
+  review(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
+    return this.reviews.review(id, tenantId);
   }
 
   /** مسير واحد ببنود موظفيه */

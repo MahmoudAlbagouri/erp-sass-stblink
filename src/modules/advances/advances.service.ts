@@ -9,6 +9,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Advance, AdvanceStatus } from './entities/advance.entity';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
@@ -106,11 +107,12 @@ export class AdvancesService {
 
   // ✅ تحديث findAll لجلب بيانات الموظف
   async findAll(tenantId: string) {
-    return await this.repo.find({
+    const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee', 'disbursedBy'],
       order: { repaymentDate: 'ASC' },
     });
+    return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 
   // ✅ إضافة findOne لدعم التصدير الفردي
@@ -120,6 +122,7 @@ export class AdvancesService {
       relations: ['employee', 'disbursedBy'],
     });
     if (!advance) throw new NotFoundException('السلفة غير موجودة');
+    await attachDeletedEmployees(this.repo.manager, tenantId, [advance]);
     assertEmployeeInTeam(advance.employeeId, 'السلفة غير موجودة');
     return advance;
   }

@@ -391,10 +391,18 @@ export class EmployeesService {
       clearTermination(employee);
     }
 
-    if (dto.userId && dto.userId !== employee.user?.id) {
+    const previousUserId = employee.user?.id;
+    if (dto.userId && dto.userId !== previousUserId) {
       const user = await this.userRepo.findOneBy({ id: dto.userId, tenantId });
       if (!user) throw new NotFoundException('المستخدم المحدد غير موجود');
       employee.user = user;
+    }
+    // غياب الحقل = لا تغيير، وnull = يُفك ربطه بحسابه
+    const userChanged =
+      dto.userId !== undefined &&
+      (dto.userId || null) !== (previousUserId ?? null);
+    if (userChanged && !dto.userId) {
+      Object.assign(employee, { user: null });
     }
 
     // ✅ الحقول ذات المعالجة الخاصة تُفصل عن باقي الـ DTO حتى لا يعيد
@@ -456,7 +464,8 @@ export class EmployeesService {
         employeePin(employee),
       );
     }
-    if (structureChanged) {
+    // ومن يفتح بحسابه ملفاً آخر (أو لا ملف): موظف الجلسة وفريقه يُحسبان من جديد
+    if (structureChanged || userChanged) {
       this.events.emit('org.structure_changed', { tenantId });
     }
     return this.findForCard(employee.id, tenantId);

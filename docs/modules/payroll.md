@@ -113,6 +113,12 @@
   - **غير متحقق من الدليل الرسمي**: صيغة SIF من مصادر ثالثة متطابقة، وأعمدة مُدد
     من القوالب الشائعة (القالب الرسمي خلف تسجيل الدخول). أي بنك يطلب ترتيباً آخر
     يُضاف صيغةً جديدة في الملف نفسه.
+- **المراجعة قبل الصرف** (`GET /payroll/:id/review`، قراءة فقط ولا تمنع الصرف):
+  - من زاد صافيه أو نقص عن مسير الشهر السابق **وأسبابه**، والجديد، ومن خرج.
+  - ما يحتاج نظراً بدرجته: `danger` (بلا راتب، بلا صافٍ، حُذف ملفه) ثم `warning`
+    ثم `info`؛ ومن هو نشط **خارج مسيرات الشهر**، والمعلّق الذي يخص الشهر.
+- **ملف موظف محذوف** لا يخفي بنده: يظهر باسمه وعليه «(محذوف)»
+  (`employees/deleted-employees.ts`)، والمسير الصادر تاريخ لا يُعدَّل.
 - حسابات المسير كلها `Decimal`.
 
 ## علاقته بباقي النظام
@@ -122,7 +128,8 @@
 
 ## صفحات الواجهة
 
-- `/dashboard/payroll`
+- `/dashboard/payroll` — المسيرات ومقارنة الشهر بسابقه.
+- `/dashboard/payroll/[id]` — المسير، ولوحة «مراجعة قبل الصرف» في المسودة.
 - `/dashboard/payroll/tax` — كشف ضريبة الرواتب (لدولة يحسب النظام ضريبتها)
 
 ## المرجع
@@ -132,7 +139,7 @@
 ### الملفات
 
 - المجلد: `src/modules/payroll/`
-- الخدمات: `payroll-bank-files.service.ts`، `my-payslips.service.ts`، `payroll-tax.service.ts`، `payroll.service.ts`
+- الخدمات: `payroll-bank-files.service.ts`، `my-payslips.service.ts`، `payroll-review.service.ts`، `payroll-tax.service.ts`، `payroll.service.ts`
 
 ### جداول قاعدة البيانات
 
@@ -142,7 +149,7 @@
 | `payroll_items` | `PayrollItem` | `payroll-item.entity.ts` |
 | `payrolls` | `Payroll` | `payroll.entity.ts` |
 
-### المسارات (15)
+### المسارات (16)
 
 **مسير الرواتب** — `payroll-bank-files.controller.ts` (القسم في Swagger: «مسير الرواتب»)
 
@@ -175,6 +182,7 @@
 | POST | `/payroll/generate/:month/:year` | إعداد مسودة مسير شهر (بلا أثر مالي): للشركة كلها، أو لفرع (`branchId`)، أو نهائي/استثنائي لموظفين بعينهم (`employeeIds`). من التحق أو انتهت خدمته خلال الشهر يُصرف له عن أيامه، وكل يوم براتب فترته من سجل الراتب. | إعداد مسير الرواتب `generate_payroll` | موديول مسير الرواتب `payroll_module` |
 | PATCH | `/payroll/:id/disburse` | تأكيد صرف المسير: تُرقَّم أقساط القروض والخصومات ويُقفل المسير | إعداد مسير الرواتب `generate_payroll` | موديول مسير الرواتب `payroll_module` |
 | DELETE | `/payroll/:id` | حذف مسودة مسير لم يُصرف، لإعادة إعدادها بعد تصحيح ما فيها (المصروف لا يُحذف) | حذف مسير راتب `delete_payroll` | موديول مسير الرواتب `payroll_module` |
+| GET | `/payroll/:id/review` | مراجعة المسير قبل صرفه: من تغيّر صافيه عن الشهر السابق وأسبابه، ومن تنقصه بيانات أو لا صافي له، ومن خارج مسيرات الشهر، والمعلّق الذي يخصه. | عرض مسيرات الرواتب `view_payroll` | موديول مسير الرواتب `payroll_module` |
 | GET | `/payroll/:id` | مسير واحد ببنود موظفيه | عرض مسيرات الرواتب `view_payroll` | موديول مسير الرواتب `payroll_module` |
 | GET | `/payroll/export/:type/:month/:year` | تصدير مسيرات شهر كلها في كشف واحد (excel أو pdf) | تصدير مسير الرواتب `export_payroll` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/payroll/:id/export/:type` | تصدير مسير واحد (excel أو pdf) | تصدير مسير الرواتب `export_payroll` | تصدير التقارير (Excel / PDF) `reports_export` |

@@ -9,6 +9,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Bonus, BonusStatus } from './entities/bonus.entity';
 import { CreateBonusDto } from './dto/create-bonus.dto';
@@ -150,11 +151,12 @@ export class BonusesService {
   }
 
   async findAll(tenantId: string): Promise<Bonus[]> {
-    return this.bonusRepo.find({
+    const rows = await this.bonusRepo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee', 'disbursedBy'],
       order: { payoutDate: 'DESC', createdAt: 'DESC' },
     });
+    return attachDeletedEmployees(this.bonusRepo.manager, tenantId, rows);
   }
 
   async findOne(id: string, tenantId: string): Promise<Bonus> {
@@ -163,6 +165,7 @@ export class BonusesService {
       relations: ['employee', 'disbursedBy'],
     });
     if (!bonus) throw new NotFoundException('المكافأة غير موجودة');
+    await attachDeletedEmployees(this.bonusRepo.manager, tenantId, [bonus]);
     assertEmployeeInTeam(bonus.employeeId, 'المكافأة غير موجودة');
     return bonus;
   }

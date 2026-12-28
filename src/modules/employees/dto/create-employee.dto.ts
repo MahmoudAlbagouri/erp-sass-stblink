@@ -128,7 +128,8 @@ export class CreateEmployeeDto {
   @IsOptional()
   status?: 'active' | 'inactive' | 'terminated';
 
+  /** حساب الموظف في النظام. في التعديل: null يفك ربطه */
   @IsString()
   @IsOptional()
-  userId?: string;
+  userId?: string | null;
 }

@@ -11,6 +11,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import {
   LeaveRequest,
   LeaveStatus,
@@ -392,11 +393,12 @@ export class LeavesService {
 
   // ✅ تحديث findAll لجلب بيانات الموظف
   async findAll(tenantId: string) {
-    return await this.repo.find({
+    const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: LEAVE_RELATIONS,
       order: { createdAt: 'DESC' },
     });
+    return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 
   // ✅ إضافة findOne المفقودة للتصدير الفردي
@@ -406,6 +408,7 @@ export class LeavesService {
       relations: LEAVE_RELATIONS,
     });
     if (!leave) throw new NotFoundException('طلب الإجازة غير موجود');
+    await attachDeletedEmployees(this.repo.manager, tenantId, [leave]);
     assertEmployeeInTeam(leave.employeeId, 'طلب الإجازة غير موجود');
     return leave;
   }

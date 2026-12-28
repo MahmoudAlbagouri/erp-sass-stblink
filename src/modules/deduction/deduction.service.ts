@@ -9,6 +9,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { assertStatusTransition } from '../../common/utils/status-transition.util';
 import { Deduction, DeductionStatus } from './entities/deduction.entity';
 import { CreateDeductionDto } from './dto/create-deduction.dto';
@@ -132,11 +133,12 @@ export class DeductionsService {
   }
 
   async findAll(tenantId: string): Promise<Deduction[]> {
-    return this.deductionRepo.find({
+    const rows = await this.deductionRepo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee'],
       order: { startDate: 'DESC', createdAt: 'DESC' },
     });
+    return attachDeletedEmployees(this.deductionRepo.manager, tenantId, rows);
   }
 
   async findOne(id: string, tenantId: string): Promise<Deduction> {
@@ -145,6 +147,9 @@ export class DeductionsService {
       relations: ['employee'],
     });
     if (!deduction) throw new NotFoundException('الخصم غير موجود');
+    await attachDeletedEmployees(this.deductionRepo.manager, tenantId, [
+      deduction,
+    ]);
     assertEmployeeInTeam(deduction.employeeId, 'الخصم غير موجود');
     return deduction;
   }

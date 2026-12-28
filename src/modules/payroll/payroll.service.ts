@@ -28,6 +28,7 @@ import {
   type PayrollDebtLine,
   PayrollItem,
 } from './entities/payroll-item.entity';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { Salary } from '../salaries/entities/salary.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
@@ -1282,10 +1283,12 @@ export class PayrollService {
       });
 
       // إعادة الجلب مع العلاقات كاملة للفرونت
-      return await this.payrollRepo.findOneOrFail({
+      const done = await this.payrollRepo.findOneOrFail({
         where: { id: payrollId, tenantId },
         relations: ['items', 'items.employee', 'disbursedBy'],
       });
+      await this.nameDeleted([done], tenantId);
+      return done;
     } catch (err) {
       await queryRunner.rollbackTransaction();
       if (
@@ -1517,13 +1520,13 @@ export class PayrollService {
     const where: FindOptionsWhere<Payroll> = { tenantId };
     if (year) where.year = year;
     if (month && year) where.month = month;
-    const payrolls = (
-      await this.payrollRepo.find({
-        where,
-        relations: ['items', 'items.employee', 'disbursedBy'],
-        order: { year: 'DESC', month: 'DESC', generatedAt: 'DESC' },
-      })
-    )
+    const found = await this.payrollRepo.find({
+      where,
+      relations: ['items', 'items.employee', 'disbursedBy'],
+      order: { year: 'DESC', month: 'DESC', generatedAt: 'DESC' },
+    });
+    await this.nameDeleted(found, tenantId);
+    const payrolls = found
       .map((payroll) => this.scoped(payroll))
       .filter((payroll): payroll is Payroll => !!payroll);
     return payrolls.map((payroll) => ({
@@ -1566,7 +1569,21 @@ export class PayrollService {
       ],
       order: { items: { netSalary: 'DESC' } },
     });
-    return payroll ? this.scoped(payroll) : null;
+    if (!payroll) return null;
+    await this.nameDeleted([payroll], tenantId);
+    return this.scoped(payroll);
+  }
+
+  /** بنود موظفين حُذفوا بعد المسير تبقى بأسمائهم */
+  private async nameDeleted(
+    payrolls: Payroll[],
+    tenantId: string,
+  ): Promise<void> {
+    await attachDeletedEmployees(
+      this.dataSource.manager,
+      tenantId,
+      payrolls.flatMap((payroll) => payroll.items ?? []),
+    );
   }
 
   /**

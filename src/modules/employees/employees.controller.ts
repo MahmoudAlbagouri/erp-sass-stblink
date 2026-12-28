@@ -10,6 +10,8 @@ import {
   UseGuards,
   Res,
   BadRequestException,
+  NotFoundException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
@@ -93,6 +95,11 @@ const toFilterOptions = (query: EmployeeFilterDto): EmployeeFilterOptions => ({
     query.hasContract !== undefined ? query.hasContract === 'true' : undefined,
   iqamaExpiringSoon: query.iqamaExpiringSoon === 'true',
   search: query.search,
+});
+
+/** رابط قديم أو مكتوب غلط: «غير موجود» لا خطأ خادم */
+const employeeIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => new NotFoundException('الموظف غير موجود'),
 });
 
 @ApiTags(apiTag('EMPLOYEES'))
@@ -334,7 +341,10 @@ export class EmployeesController {
   @Get(':id')
   @Permissions(PERMS.EMPLOYEE_VIEW)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
-  findOne(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
+  findOne(
+    @Param('id', employeeIdPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
     return this.employeesService.findOne(id, tenantId);
   }
 
@@ -343,7 +353,7 @@ export class EmployeesController {
   @Permissions(PERMS.EMPLOYEE_UPDATE)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
   update(
-    @Param('id') id: string,
+    @Param('id', employeeIdPipe) id: string,
     @Body() dto: UpdateEmployeeDto,
     @CurrentTenantId() tenantId: string,
   ) {
@@ -354,7 +364,10 @@ export class EmployeesController {
   @Delete(':id')
   @Permissions(PERMS.EMPLOYEE_DELETE)
   @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
-  remove(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
+  remove(
+    @Param('id', employeeIdPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
     return this.employeesService.remove(id, tenantId);
   }
 }

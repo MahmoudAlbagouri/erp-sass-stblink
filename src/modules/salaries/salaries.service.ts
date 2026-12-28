@@ -85,10 +85,12 @@ export class SalariesService {
 
   // ✅ تحديث findAll لجلب بيانات الموظف
   async findAll(tenantId: string) {
-    return await this.repo.find({
+    const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee'], // ✅ جلب بيانات الموظف للتصدير الجماعي
     });
+    // راتب موظف محذوف ليس راتباً يُصرف: لا يُعرض ولا يُجمع
+    return rows.filter((row) => !!(row.employee as unknown));
   }
 
   // ✅ إضافة دالة findOne المفقودة

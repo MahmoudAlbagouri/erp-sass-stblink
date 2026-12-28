@@ -9,6 +9,7 @@ import {
   restrictToScopedEmployeeRows,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import Decimal from 'decimal.js';
 import {
   moneyDecimalsOf,
@@ -498,7 +499,8 @@ export class SettlementsService {
       .where('s.tenantId = :tenantId', { tenantId });
     restrictToScopedEmployeeRows(qb, 'employee');
 
-    return qb.orderBy('s.createdAt', 'DESC').getMany();
+    const rows = await qb.orderBy('s.createdAt', 'DESC').getMany();
+    return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 
   async findByEmployee(

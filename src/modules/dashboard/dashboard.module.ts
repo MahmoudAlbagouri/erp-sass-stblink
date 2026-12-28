@@ -5,6 +5,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { HrFollowupService } from './hr-followup.service';
 
 /** أرقام الصفحة الرئيسية: قراءة فقط، مجمّعة من موديولات الشركة */
 @Module({
@@ -14,6 +15,6 @@ import { DashboardService } from './dashboard.service';
     AttendanceModule, // AttendanceService.getDailySummary
   ],
   controllers: [DashboardController],
-  providers: [DashboardService],
+  providers: [DashboardService, HrFollowupService],
 })
 export class DashboardModule {}

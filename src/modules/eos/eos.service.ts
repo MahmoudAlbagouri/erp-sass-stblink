@@ -10,6 +10,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import Decimal from 'decimal.js';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import {
@@ -460,11 +461,12 @@ export class EOSService {
   }
 
   async findAll(tenantId: string): Promise<EndOfService[]> {
-    return this.eosRepo.find({
+    const rows = await this.eosRepo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee', 'disbursedBy'],
       order: { terminationDate: 'DESC' },
     });
+    return attachDeletedEmployees(this.eosRepo.manager, tenantId, rows);
   }
 
   async findOne(id: string, tenantId: string): Promise<EndOfService> {
@@ -473,6 +475,7 @@ export class EOSService {
       relations: ['employee'],
     });
     if (!eos) throw new NotFoundException('سجل نهاية الخدمة غير موجود');
+    await attachDeletedEmployees(this.eosRepo.manager, tenantId, [eos]);
     assertEmployeeInTeam(eos.employeeId, 'سجل نهاية الخدمة غير موجود');
     return eos;
   }

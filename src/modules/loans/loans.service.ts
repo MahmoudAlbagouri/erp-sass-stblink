@@ -12,6 +12,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { Loan, LoanStatus } from './entities/loan.entity';
 import { CreateLoanDto, MIN_LOAN_INSTALLMENTS } from './dto/create-loan.dto';
 import { DomainEvents } from '../../common/events/domain-events';
@@ -211,11 +212,12 @@ export class LoansService {
   }
 
   async findAll(tenantId: string) {
-    return await this.repo.find({
+    const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: ['employee'],
       order: { createdAt: 'DESC' },
     });
+    return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 
   async findOne(id: string, tenantId: string) {
@@ -224,6 +226,7 @@ export class LoansService {
       relations: ['employee'],
     });
     if (!loan) throw new NotFoundException('القرض غير موجود');
+    await attachDeletedEmployees(this.repo.manager, tenantId, [loan]);
     assertEmployeeInTeam(loan.employeeId, 'القرض غير موجود');
     return loan;
   }

@@ -5,6 +5,7 @@ import { Employee } from '../employees/entities/employee.entity';
 import { ResignationsService } from './resignations.service';
 import { ResignationsController } from './resignations.controller';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { ReportService } from '../../common/reports/report.service';
 import { OffboardingModule } from '../offboarding/offboarding.module';
 
 @Module({
@@ -14,7 +15,7 @@ import { OffboardingModule } from '../offboarding/offboarding.module';
     OffboardingModule,
   ],
   controllers: [ResignationsController],
-  providers: [ResignationsService],
+  providers: [ResignationsService, ReportService],
   exports: [ResignationsService],
 })
 export class ResignationsModule {}

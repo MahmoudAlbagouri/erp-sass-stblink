@@ -9,6 +9,7 @@ import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
 } from '../branches/branch-scope';
+import { attachDeletedEmployees } from '../employees/deleted-employees';
 import {
   ResignationRequest,
   ResignationStatus,
@@ -220,11 +221,12 @@ export class ResignationsService {
     };
     if (status) where.status = status;
 
-    return this.reqRepo.find({
+    const rows = await this.reqRepo.find({
       where,
       relations: ['employee'],
       order: { createdAt: 'DESC' },
     });
+    return attachDeletedEmployees(this.reqRepo.manager, tenantId, rows);
   }
 
   async findOne(id: string, tenantId: string): Promise<ResignationRequest> {
@@ -233,6 +235,7 @@ export class ResignationsService {
       relations: ['employee'],
     });
     if (!request) throw new NotFoundException('طلب الاستقالة غير موجود');
+    await attachDeletedEmployees(this.reqRepo.manager, tenantId, [request]);
     assertEmployeeInTeam(request.employeeId, 'طلب الاستقالة غير موجود');
     return request;
   }

@@ -9,6 +9,7 @@ import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { DASHBOARD_RANGES, DashboardService } from './dashboard.service';
+import { HrFollowupService } from './hr-followup.service';
 
 const DAY_RULE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MESSAGE = 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD';
@@ -45,7 +46,10 @@ export class DashboardQueryDto {
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard, TenantScopeGuard)
 export class DashboardController {
-  constructor(private readonly dashboard: DashboardService) {}
+  constructor(
+    private readonly dashboard: DashboardService,
+    private readonly followups: HrFollowupService,
+  ) {}
 
   /** أرقام الصفحة الرئيسية: مبيعات، مشتريات، مخزون، موارد بشرية، حضور */
   @Get('overview')
@@ -54,5 +58,14 @@ export class DashboardController {
     @Query() query: DashboardQueryDto,
   ) {
     return this.dashboard.overview(user, query);
+  }
+
+  /**
+   * «محتاج متابعة» في الموارد البشرية: إقامات وعقود تنتهي، فترات تجربة، ملفات
+   * ناقصة، مستحقات معتمدة لم تُصرف، ومسير الشهر السابق. كل قسم بصلاحيته وخطته.
+   */
+  @Get('hr-followup')
+  hrFollowup(@CurrentUser() user: CurrentUserData) {
+    return this.followups.list(user);
   }
 }

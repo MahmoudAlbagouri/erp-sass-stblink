@@ -7,6 +7,7 @@ import { PayrollBankFile } from './entities/payroll-bank-file.entity';
 import { PayrollBankFilesService } from './bank-files/payroll-bank-files.service';
 import { PayrollBankFilesController } from './bank-files/payroll-bank-files.controller';
 import { PayrollService } from './payroll.service';
+import { PayrollReviewService } from './payroll-review.service';
 import { PayrollController } from './payroll.controller';
 import { MyPayslipsController } from './my-payslips.controller';
 import { MyPayslipsService } from './my-payslips.service';
@@ -50,6 +51,7 @@ import { AttendanceModule } from '../attendance/attendance.module';
   ],
   providers: [
     PayrollService,
+    PayrollReviewService,
     PayrollBankFilesService,
     MyPayslipsService,
     PayrollTaxService,

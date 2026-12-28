@@ -97,10 +97,12 @@ export class ContractsService {
   }
 
   async findAll(tenantId: string): Promise<Contract[]> {
-    return await this.repo.find({
+    const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
       relations: CONTRACT_RELATIONS,
     });
+    // عقد موظف محذوف لا يُعرض: لا أحد يجدده أو يعدله
+    return rows.filter((row) => !!(row.employee as unknown));
   }
 
   async getByEmployeeId(
