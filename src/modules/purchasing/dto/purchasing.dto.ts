@@ -47,6 +47,8 @@ import {
 } from '../entities/supplier-payment.entity';
 
 const MAX_LINES = 500;
+/** أقصى مرفقات لفاتورة شراء (صفحات فاتورة المورد) */
+const MAX_ATTACHMENTS = 10;
 /** تاريخ بلا وقت: 2026-10-12 */
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_MESSAGE = 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD';
@@ -213,18 +215,19 @@ export class CreatePurchaseInvoiceDto {
   @IsUUID(undefined, { message: 'المخزن مطلوب' })
   warehouseId!: string;
 
+  /** رقم فاتورة المورد كما هو مطبوع عليها. null عند التعديل = يُمسح */
   @IsOptional()
   @IsString()
   @MaxLength(60)
-  supplierReference?: string;
+  supplierReference?: string | null;
 
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
   invoiceDate!: string;
 
-  /** إذا تُرك يُحسب من مهلة سداد المورد */
+  /** إذا تُرك يُحسب من مهلة سداد المورد. null عند التعديل = بلا استحقاق */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_MESSAGE })
-  dueDate?: string;
+  dueDate?: string | null;
 
   /**
    * تاريخ طلب البضاعة من المورد (لا يسبق تاريخ الفاتورة). منه ومن تاريخ
@@ -239,10 +242,27 @@ export class CreatePurchaseInvoiceDto {
   @IsBoolean()
   pricesIncludeTax?: boolean;
 
+  /** null عند التعديل = تُمسح */
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  note?: string;
+  note?: string | null;
+
+  /**
+   * الإجمالي المطبوع على فاتورة المورد، للمطابقة. الفرق لا يمنع الحفظ ولا
+   * الاعتماد. null = لم يُكتب
+   */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0, { message: 'إجمالي فاتورة المورد لا يقل عن صفر' })
+  supplierTotal?: number | null;
+
+  /** صور فاتورة المورد: معرّفات من POST /files/purchase (القائمة كاملة) */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ATTACHMENTS)
+  @IsUUID(undefined, { each: true })
+  attachmentFileIds?: string[];
 
   @IsArray()
   @ArrayMinSize(1, { message: 'أضف صنفاً واحداً على الأقل' })
@@ -255,6 +275,52 @@ export class CreatePurchaseInvoiceDto {
 export class UpdatePurchaseInvoiceDto extends PartialType(
   CreatePurchaseInvoiceDto,
 ) {}
+
+/** مرفقات فاتورة في أي حالة: صورة الورقة قد تصل بعد الاعتماد */
+export class PurchaseInvoiceAttachmentsDto {
+  /** القائمة كاملة: ما ليس فيها يُزال */
+  @IsArray()
+  @ArrayMaxSize(MAX_ATTACHMENTS)
+  @IsUUID(undefined, { each: true })
+  attachmentFileIds!: string[];
+}
+
+export class SupplierItemsQueryDto {
+  /** صنف واحد. بدونه: كل ما اشتُري من المورد، الأكثر تكراراً أولاً */
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
+}
+
+export class SupplierReferenceQueryDto {
+  /** رقم فاتورة المورد المراد فحصه */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  reference!: string;
+
+  /** المسودة المفتوحة نفسها (لا تُحسب تكراراً) */
+  @IsOptional()
+  @IsUUID()
+  excludeId?: string;
+}
+
+/** أصناف تُضاف دفعة واحدة: لصق من Excel، أو أصناف المورد، أو نسخ فاتورة */
+export class ResolvePurchaseProductsDto {
+  /** باركود أو كود صنف أو اسمه كاملاً */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_LINES)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  codes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_LINES)
+  @IsUUID(undefined, { each: true })
+  productIds?: string[];
+}
 
 export class PurchaseInvoiceQueryDto extends PaginationQueryDto {
   /** بحث برقم الفاتورة أو رقم فاتورة المورد */

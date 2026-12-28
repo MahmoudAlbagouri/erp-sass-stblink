@@ -11,7 +11,7 @@
 ## المفاهيم والقواعد
 
 - **الرفع** `POST /files/:category` (`employee` · `contract` · `product` ·
-  `expense`): حتى 10
+  `expense` · `purchase`): حتى 10
   ملفات و5MB للملف، لمستخدمي الشركات فقط. يعيد لكل ملف
   `{ id, name, mimeType, size, url }`، والنموذج يرسل `id` فقط
   (`nationalIdCardFileId`، `attachmentFileIds`، `attachmentFileId`،
@@ -41,13 +41,14 @@
   ملف استُبدل). المفاتيح تُقرأ من فهرس Postgres، فعمود ملف جديد محميّ تلقائياً.
   حذف ملف يفرّغ إشارته (`SET NULL`) أو يحذف صف ربطه (مرفقات العقد).
 - **فئتان جديدتان**: `request` (مرفقات الطلبات: إجازة…) و`message` (مرفقات رسائل
-  الإدارة)، صور وPDF.
+  الإدارة)، صور وPDF. و`purchase` (صورة فاتورة المورد على فاتورة الشراء)، صور وPDF.
 
 ## علاقته بباقي النظام
 
 - تشير إليه: `employees.national_id_card_file_id` · `employee_educations.attachment_file_id`
   · `employee_contract_attachments` (مرفقات العقد) · `products.imageFileId`
-  · `expense_vouchers.receiptFileId` (إيصال سند الصرف).
+  · `expense_vouchers.receiptFileId` (إيصال سند الصرف)
+  · `purchase_invoice_attachments` (مرفقات فاتورة الشراء).
 - عمود ملف جديد في أي موديول: علاقة `ManyToOne(() => StoredFile, { onDelete: 'SET NULL' })`
   + عمود `…FileId` في الكيان، ومعرّف في الـ DTO بـ `@IsUUID`، و`files.assertOwned`
   قبل الحفظ، وتحميل العلاقة مع السجل في الاستعلام (الرابط يُضاف تلقائياً).

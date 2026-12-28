@@ -56,6 +56,7 @@
 | حد إعادة الطلب الحالي | `stock_levels.minQuantity` | يدوي اليوم؛ سيُقترح |
 | التكلفة | `inventory_items.avgCost` / `lastCost`، و`unitCost` على كل حركة وسطر | منسوخة وقت الحدث |
 | تاريخ أسعار الشراء لكل مورد | `purchase_invoice_lines.unitCost` + `purchase_invoices.supplierId`/`invoiceDate` | |
+| **دقة فواتير المورد** (كم مرة يختلف إجمالي ورقته عمّا استُلم، وبكم) | `purchase_invoices.supplierTotal` مقابل `total` | أُضيف 2026-12-28. اختياري: null = لم يُكتب |
 | **مدة التوريد** | `suppliers.leadTimeDays` (المعتادة) و`purchase_invoices.orderDate` → `invoiceDate` (الفعلية لكل طلب) | أُضيفا 2026-11 |
 | **التزام المورد** (نسبة التوريد الكامل fill rate، وفي الموعد OTIF) | `purchase_order_lines.quantity` مقابل `receivedQuantity`؛ `purchase_orders.expectedDate` مقابل `invoiceDate` لفواتير الاستلام (`purchase_invoices.purchaseOrderId`، وكل سطر `purchaseOrderLineId`)؛ السعر المطلوب (`purchase_order_lines.unitPrice`) مقابل سعر الفاتورة؛ سبب الإغلاق ناقصاً (`closeReason` من `PURCHASE_ORDER_CLOSE_REASONS`) والإلغاء (`cancelReason`) | أُضيف 2026-12-26 مع أوامر الشراء. تاريخ الطلب على فاتورة الاستلام = تاريخ الأمر، فمدة التوريد الفعلية تُعرف لكل دفعة |
 | **الطلب المؤكد والمحجوز** (طلب المستقبل المعروف، backorder) | `sales_order_lines.quantity` / `invoicedQuantity` × `factor` للأوامر المؤكدة (`sales_orders.confirmedAt`)؛ المتاح = الرصيد − المحجوز (`stock-reservations.ts`)، وأمر أُكِّد رغم النقص يظهر متاحاً سالباً | أُضيف 2026-12-26. الحجز محسوب لا مخزّن |

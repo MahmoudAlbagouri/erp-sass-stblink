@@ -26,6 +26,7 @@ import { TenantScopeGuard } from '../../common/guards/tenant-scope.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   CreatePurchaseInvoiceDto,
+  PurchaseInvoiceAttachmentsDto,
   PurchaseInvoiceQueryDto,
   UpdatePurchaseInvoiceDto,
 } from './dto/purchasing.dto';
@@ -78,6 +79,17 @@ export class PurchaseInvoicesController {
     @CurrentTenantId() tenantId: string,
   ) {
     return this.invoices.update(id, dto, tenantId);
+  }
+
+  /** صور فاتورة المورد، في أي حالة (الورقة قد تصل بعد الاعتماد) */
+  @Patch(':id/attachments')
+  @Permissions(PERMS.PURCHASE_MANAGE)
+  setAttachments(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PurchaseInvoiceAttachmentsDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.invoices.setAttachments(id, dto.attachmentFileIds, tenantId);
   }
 
   /** اعتماد فاتورة الشراء: تدخل البضاعة المخزن ويُحدَّث متوسط التكلفة */

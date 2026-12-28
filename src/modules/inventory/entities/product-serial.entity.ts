@@ -12,6 +12,7 @@ import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity'
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import { StockAdjustmentReason } from './stock-movement.entity';
 import { Warehouse } from './warehouse.entity';
 
 export enum SerialStatus {
@@ -25,7 +26,10 @@ export enum SerialStatus {
   IN_TRANSIT = 'in_transit',
   /** مفقود: لم يصل في تحويل، أو لم يُعثر عليه في جرد — warehouseId = آخر مخزن */
   MISSING = 'missing',
-  /** مشطوب تالفاً (رجع من عميل تالفاً): خارج الرصيد — warehouseId = مخزنه */
+  /**
+   * مشطوب: خرج من الرصيد بلا بيع — تالف أو منتهي أو استهلاك داخلي أو عينة
+   * (مرتجع عميل تالف، أو تسوية). السبب على الحدث. warehouseId = مخزنه
+   */
   WRITTEN_OFF = 'written_off',
 }
 
@@ -51,6 +55,12 @@ export enum SerialEventType {
   STOCKTAKE_MISSING = 'stocktake_missing',
   /** شُطب تالفاً (مرتجع عميل رجع تالفاً) */
   WRITTEN_OFF = 'written_off',
+  /** دخل المخزن رصيداً افتتاحياً */
+  OPENING = 'opening',
+  /** دخل المخزن بتسوية (زيادة وُجدت، تصحيح) */
+  ADJUSTED_IN = 'adjusted_in',
+  /** خرج بتسوية: شُطب (تالف، منتهي، استهلاك…) أو فُقد (سرقة) — السبب على الحدث */
+  ADJUSTED_OUT = 'adjusted_out',
 }
 
 /**
@@ -64,7 +74,8 @@ export enum SerialEventType {
  *   not_sent         استُلم في تحويل وليس بين أرقامه المرسلة
  *   unconfirmed      استُلم التحويل ناقصاً بلا تحديد ما وصل من الأرقام
  *   not_on_invoice   أُرجع من عميل وليس مبيعاً على فاتورة المرتجع
- *   written_off      كان مشطوباً تالفاً
+ *   written_off      كان مشطوباً
+ *   already_in_stock دخل بتسوية وهو مسجّل في هذا المخزن من قبل
  */
 export const SERIAL_ISSUES = [
   'not_received',
@@ -76,6 +87,7 @@ export const SERIAL_ISSUES = [
   'unconfirmed',
   'not_on_invoice',
   'written_off',
+  'already_in_stock',
 ] as const;
 export type SerialIssue = (typeof SERIAL_ISSUES)[number];
 
@@ -193,6 +205,13 @@ export class SerialEvent {
   /** خالف ولم يُرفض: إحدى SERIAL_ISSUES */
   @Column({ type: 'varchar', length: 30, nullable: true })
   issue?: SerialIssue | null;
+
+  /**
+   * لماذا دخلت الوحدة أو خرجت (سبب التسوية، أو سبب فرق الجرد، أو damage
+   * للمرتجع التالف) — منسوخ من المستند وقت الحدث. null لما سواها
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  reason?: StockAdjustmentReason | null;
 
   @Column({ type: 'varchar', length: 300, nullable: true })
   note?: string | null;

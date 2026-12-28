@@ -12,6 +12,7 @@ import {
   SerialIssue,
   SerialStatus,
 } from './entities/product-serial.entity';
+import { StockAdjustmentReason } from './entities/stock-movement.entity';
 
 /** المستند صاحب الحدث */
 export interface SerialContext {
@@ -114,6 +115,7 @@ export async function recordSerialEvent(
   context: SerialContext & {
     issue?: SerialIssue | null;
     note?: string | null;
+    reason?: StockAdjustmentReason | null;
   },
 ): Promise<void> {
   await manager.insert(SerialEvent, {
@@ -126,6 +128,7 @@ export async function recordSerialEvent(
     warehouseId: context.warehouseId ?? null,
     issue: context.issue ?? null,
     note: context.note ?? null,
+    reason: context.reason ?? null,
     occurredAt: context.occurredAt ?? new Date(),
     createdById: context.userId ?? null,
   });
@@ -157,4 +160,22 @@ export function serialIssueFor(
         ? 'other_warehouse'
         : null;
   }
+}
+
+/**
+ * لماذا لا يُنتظر دخول هذا الرقم المخزن (تسوية أو رصيد افتتاحي). المتوقع:
+ * وحدة ليست في مخازننا — غير مسجّلة، أو مفقودة فوُجدت. null = سليم
+ */
+export function incomingIssueFor(
+  existing: ProductSerial | null,
+  warehouseId: string,
+): SerialIssue | null {
+  if (!existing || existing.deletedAt) return null;
+  if (
+    existing.status === SerialStatus.IN_STOCK &&
+    (!existing.warehouseId || existing.warehouseId === warehouseId)
+  ) {
+    return 'already_in_stock';
+  }
+  return serialIssueFor(existing, warehouseId);
 }

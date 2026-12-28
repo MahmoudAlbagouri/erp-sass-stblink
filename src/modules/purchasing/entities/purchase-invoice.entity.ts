@@ -5,6 +5,8 @@ import {
   Entity,
   Index,
   JoinColumn,
+  JoinTable,
+  ManyToMany,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
@@ -17,6 +19,7 @@ import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity'
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
 import { Product } from '../../catalog/entities/product.entity';
 import { Unit } from '../../catalog/entities/unit.entity';
+import { StoredFile } from '../../files/entities/stored-file.entity';
 import { Warehouse } from '../../inventory/entities/warehouse.entity';
 import { Supplier } from './supplier.entity';
 
@@ -122,6 +125,20 @@ export class PurchaseInvoice extends TenantOwnedEntity {
   @Column(money)
   total!: number;
 
+  /**
+   * الإجمالي المطبوع على فاتورة المورد كما كتبه المستخدم. الفرق بينه وبين
+   * `total` = خطأ إدخال أو خطأ في فاتورة المورد: يُعرض ولا يمنع الاعتماد.
+   * null = لم يُكتب
+   */
+  @Column({
+    type: 'numeric',
+    precision: 15,
+    scale: 3,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  supplierTotal?: number | null;
+
   @Column(money)
   paidAmount!: number;
 
@@ -143,6 +160,15 @@ export class PurchaseInvoice extends TenantOwnedEntity {
 
   @OneToMany(() => PurchaseInvoiceLine, (line) => line.invoice)
   lines?: PurchaseInvoiceLine[];
+
+  /** صور فاتورة المورد (تصل الواجهة بروابط موقَّعة) */
+  @ManyToMany(() => StoredFile)
+  @JoinTable({
+    name: 'purchase_invoice_attachments',
+    joinColumn: { name: 'invoiceId', referencedColumnName: 'id' },
+    inverseJoinColumn: { name: 'fileId', referencedColumnName: 'id' },
+  })
+  attachments?: StoredFile[];
 
   // ─── قيم محسوبة (ليست أعمدة) ───
   /** رقم أمر الشراء المستلَم عليه (في عرض الفاتورة الواحدة) */

@@ -10,6 +10,7 @@ export const FILE_CATEGORIES = [
   'request',
   'message',
   'attendance',
+  'purchase',
 ] as const;
 export type FileCategory = (typeof FILE_CATEGORIES)[number];
 
@@ -34,6 +35,8 @@ export const ALLOWED_KINDS: Record<FileCategory, string[]> = {
   message: DOCUMENT_KINDS,
   /** صورة الموظف مع بصمة الجوال */
   attendance: IMAGE_KINDS,
+  /** صورة فاتورة المورد */
+  purchase: DOCUMENT_KINDS,
 };
 
 export const isFileCategory = (value: string): value is FileCategory =>

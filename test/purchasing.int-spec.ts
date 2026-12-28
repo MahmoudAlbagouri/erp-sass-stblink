@@ -150,6 +150,7 @@ describe('purchasing module', () => {
       stock,
       dataSource,
       serials,
+      createFilesService(dataSource),
     );
     returns = new PurchaseReturnsService(
       dataSource.getRepository(PurchaseReturn),

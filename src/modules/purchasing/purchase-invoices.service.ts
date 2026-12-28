@@ -31,6 +31,7 @@ import { StockMovementType } from '../inventory/entities/stock-movement.entity';
 import { StockLotSource } from '../inventory/entities/stock-lot.entity';
 import { StockService } from '../inventory/stock.service';
 import { SerialsService } from '../inventory/serials.service';
+import { FilesService } from '../files/files.service';
 import { normalizeSerials } from '../../common/utils/serial.util';
 import { WarehousesService } from '../inventory/warehouses.service';
 import {
@@ -84,6 +85,16 @@ export type PurchaseComputedLine = Pick<
 >;
 type ComputedLine = PurchaseComputedLine;
 
+/** فاتورة قائمة تحمل نفس رقم فاتورة المورد */
+export interface PurchaseReferenceMatch {
+  id: string;
+  number: string | null;
+  status: PurchaseInvoiceStatus;
+  reference: string;
+  invoiceDate: string;
+  total: number;
+}
+
 interface Totals {
   subtotal: number;
   discountTotal: number;
@@ -108,6 +119,7 @@ export class PurchaseInvoicesService {
     private readonly stock: StockService,
     private readonly dataSource: DataSource,
     private readonly serials: SerialsService,
+    private readonly files: FilesService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -203,7 +215,26 @@ export class PurchaseInvoicesService {
       tenantId,
       id,
     );
+    // استعلام مستقل: مع الأسطر في استعلام واحد تتضاعف الصفوف
+    invoice.attachments = await this.dataSource
+      .createQueryBuilder()
+      .relation(PurchaseInvoice, 'attachments')
+      .of(id)
+      .loadMany();
     return invoice;
+  }
+
+  /** مرفقات الفاتورة في أي حالة: لا تمس مبالغها ولا مخزونها */
+  async setAttachments(
+    id: string,
+    fileIds: string[],
+    tenantId: string,
+  ): Promise<PurchaseInvoice> {
+    await this.dataSource.transaction(async (manager) => {
+      await this.lock(manager, id, tenantId);
+      await this.replaceAttachments(manager, id, fileIds, tenantId);
+    });
+    return this.findOne(id, tenantId);
   }
 
   /**
@@ -276,11 +307,20 @@ export class PurchaseInvoicesService {
           purchaseOrderId: link.purchaseOrderId ?? null,
           pricesIncludeTax,
           note: dto.note ?? null,
+          supplierTotal: dto.supplierTotal ?? null,
           createdById: userId ?? null,
           ...totalsOf(lines, dto.lines),
         }),
       );
       await this.replaceLines(manager, invoice.id, tenantId, lines);
+      if (dto.attachmentFileIds?.length) {
+        await this.replaceAttachments(
+          manager,
+          invoice.id,
+          dto.attachmentFileIds,
+          tenantId,
+        );
+      }
       return invoice.id;
     });
 
@@ -335,6 +375,7 @@ export class PurchaseInvoicesService {
         expiryDate: line.expiryDate ?? undefined,
         manufactureDate: line.manufactureDate ?? undefined,
         purchaseOrderLineId: line.purchaseOrderLineId ?? undefined,
+        serials: line.serials ?? undefined,
       }));
     const lines = await this.computeLines(
       lineInputs,
@@ -366,10 +407,21 @@ export class PurchaseInvoicesService {
             ? { supplierReference: dto.supplierReference }
             : {}),
           ...(dto.note !== undefined ? { note: dto.note } : {}),
+          ...(dto.supplierTotal !== undefined
+            ? { supplierTotal: dto.supplierTotal }
+            : {}),
           ...totalsOf(lines, lineInputs),
         },
       );
       await this.replaceLines(manager, id, tenantId, lines);
+      if (dto.attachmentFileIds) {
+        await this.replaceAttachments(
+          manager,
+          id,
+          dto.attachmentFileIds,
+          tenantId,
+        );
+      }
     });
 
     return this.findOne(id, tenantId);
@@ -635,12 +687,35 @@ export class PurchaseInvoicesService {
     reference: string | null | undefined,
     excludeId?: string,
   ): Promise<void> {
+    const duplicate = await this.findByReference(
+      tenantId,
+      supplierId,
+      reference,
+      excludeId,
+      manager,
+    );
+    if (duplicate) {
+      throw new ConflictException(
+        `فاتورة المورد رقم "${duplicate.reference}" مسجّلة من قبل${
+          duplicate.number ? ` (${duplicate.number})` : ' (مسودة)'
+        } — راجعها بدل تسجيلها مرة أخرى`,
+      );
+    }
+  }
+
+  /** الفاتورة القائمة (غير الملغاة) بنفس رقم فاتورة هذا المورد، أو null */
+  async findByReference(
+    tenantId: string,
+    supplierId: string,
+    reference: string | null | undefined,
+    excludeId?: string,
+    manager: EntityManager = this.dataSource.manager,
+  ): Promise<PurchaseReferenceMatch | null> {
     const normalized = reference?.trim();
-    if (!normalized) return;
-    const [duplicate] = await manager.query<
-      { number: string | null; status: string; reference: string }[]
-    >(
-      `SELECT "number", "status", "supplierReference" AS "reference"
+    if (!normalized) return null;
+    const [duplicate] = await manager.query<PurchaseReferenceMatch[]>(
+      `SELECT "id", "number", "status", "supplierReference" AS "reference",
+              "invoiceDate"::text AS "invoiceDate", "total"::float8 AS "total"
          FROM purchase_invoices
         WHERE "tenantId" = $1 AND "supplierId" = $2 AND "deletedAt" IS NULL
           AND "status" <> $3 AND LOWER(TRIM("supplierReference")) = LOWER($4)
@@ -654,13 +729,7 @@ export class PurchaseInvoicesService {
         excludeId ?? null,
       ],
     );
-    if (duplicate) {
-      throw new ConflictException(
-        `فاتورة المورد رقم "${duplicate.reference}" مسجّلة من قبل${
-          duplicate.number ? ` (${duplicate.number})` : ' (مسودة)'
-        } — راجعها بدل تسجيلها مرة أخرى`,
-      );
-    }
+    return duplicate ?? null;
   }
 
   /** يتحقق من الأصناف والوحدات والضرائب ويحسب مبالغ كل سطر */
@@ -763,6 +832,27 @@ export class PurchaseInvoicesService {
         }),
       };
     });
+  }
+
+  /** الملفات لهذه الشركة وحدها (وإلا 400) */
+  private async replaceAttachments(
+    manager: EntityManager,
+    invoiceId: string,
+    fileIds: string[],
+    tenantId: string,
+  ): Promise<void> {
+    const files = await this.files.resolve(fileIds, tenantId, manager);
+    await manager.query(
+      `DELETE FROM purchase_invoice_attachments WHERE "invoiceId" = $1`,
+      [invoiceId],
+    );
+    if (files.length) {
+      await manager
+        .createQueryBuilder()
+        .relation(PurchaseInvoice, 'attachments')
+        .of(invoiceId)
+        .add(files.map((file) => file.id));
+    }
   }
 
   private async replaceLines(

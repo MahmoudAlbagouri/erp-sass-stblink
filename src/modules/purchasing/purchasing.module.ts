@@ -26,6 +26,8 @@ import {
 import { LandedCostsController } from './landed-costs.controller';
 import { LandedCostsService } from './landed-costs.service';
 import { Supplier } from './entities/supplier.entity';
+import { PurchaseEntryController } from './purchase-entry.controller';
+import { PurchaseEntryService } from './purchase-entry.service';
 import { PurchaseInvoicesController } from './purchase-invoices.controller';
 import { PurchaseInvoicesService } from './purchase-invoices.service';
 import { PurchaseOrdersController } from './purchase-orders.controller';
@@ -66,6 +68,7 @@ import { SuppliersService } from './suppliers.service';
   ],
   controllers: [
     SuppliersController,
+    PurchaseEntryController,
     PurchaseInvoicesController,
     PurchaseOrdersController,
     PurchaseReturnsController,
@@ -75,6 +78,7 @@ import { SuppliersService } from './suppliers.service';
   providers: [
     SuppliersService,
     PurchaseInvoicesService,
+    PurchaseEntryService,
     PurchaseOrdersService,
     PurchaseReturnsService,
     SupplierPaymentsService,
