@@ -17,7 +17,11 @@ import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { ShiftsService } from './shifts.service';
 import { CreateShiftDto } from './dto/create-shift.dto';
 import { UpdateShiftDto } from './dto/update-shift.dto';
@@ -41,7 +45,7 @@ export class ShiftsController {
 
   /** قائمة أوقات الدوام */
   @Get()
-  @Permissions(PERMS.SHIFT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.SHIFTS)
   @UseGuards(PermissionsGuard)
   findAll(@CurrentTenantId() tenantId: string) {
     return this.shiftsService.findAll(tenantId);

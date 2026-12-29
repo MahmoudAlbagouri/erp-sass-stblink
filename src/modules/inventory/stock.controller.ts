@@ -17,8 +17,16 @@ import { apiTag } from '../../config/swagger.config';
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
+import { hasAnyPermission } from '../../common/utils/access.util';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -88,15 +96,22 @@ export class StockController {
     return this.stock.summary(tenantId, warehouseId);
   }
 
-  /** بحث أصناف لإضافتها في مستند مخزني، مع رصيدها في المخزن المحدد */
+  /**
+   * بحث أصناف لإضافتها في مستند، مع رصيدها في المخزن المحدد. متوسط التكلفة لمن
+   * يرى المخزون أو المشتريات، ولغيره صفر.
+   */
   @Get('stock/lookup')
-  @Permissions(PERMS.INVENTORY_VIEW)
-  lookup(
+  @AnyPermission(...LOOKUP_ACCESS.STOCK_LOOKUP)
+  async lookup(
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
     @Query('warehouseId', ParseUUIDPipe) warehouseId: string,
     @Query('search') search?: string,
   ) {
-    return this.stock.lookup(tenantId, warehouseId, search);
+    const rows = await this.stock.lookup(tenantId, warehouseId, search);
+    return hasAnyPermission(user, LOOKUP_ACCESS.STOCK_COST)
+      ? rows
+      : rows.map((row) => ({ ...row, avgCost: 0 }));
   }
 
   /**
@@ -105,12 +120,17 @@ export class StockController {
    */
   @Post('stock/resolve')
   @HttpCode(HttpStatus.OK)
-  @Permissions(PERMS.INVENTORY_VIEW)
-  resolve(
+  @AnyPermission(...LOOKUP_ACCESS.STOCK_LOOKUP)
+  async resolve(
     @Body() dto: ResolveStockProductsDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.productEntry.resolve(dto, tenantId);
+    const result = await this.productEntry.resolve(dto, tenantId);
+    if (!hasAnyPermission(user, LOOKUP_ACCESS.STOCK_COST)) {
+      for (const product of result.products) product.avgCost = 0;
+    }
+    return result;
   }
 
   /** تحديد حد إعادة الطلب لصنف في مخزن */

@@ -152,15 +152,15 @@
 
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
-| GET | `/catalog/categories` | قائمة تصنيفات الأصناف | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/categories` | قائمة تصنيفات الأصناف | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.CATALOG_SETTINGS`) | موديول الأصناف `products_module` |
 | POST | `/catalog/categories` | إضافة تصنيف | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | PATCH | `/catalog/categories/:id` | تعديل تصنيف | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | DELETE | `/catalog/categories/:id` | حذف تصنيف | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
-| GET | `/catalog/units` | قائمة وحدات القياس | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/units` | قائمة وحدات القياس | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.CATALOG_SETTINGS`) | موديول الأصناف `products_module` |
 | POST | `/catalog/units` | إضافة وحدة قياس | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | PATCH | `/catalog/units/:id` | تعديل وحدة قياس | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | DELETE | `/catalog/units/:id` | حذف وحدة قياس | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
-| GET | `/catalog/tax-rates` | قائمة نسب الضريبة | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/tax-rates` | قائمة نسب الضريبة | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.CATALOG_SETTINGS`) | موديول الأصناف `products_module` |
 | POST | `/catalog/tax-rates` | إضافة نسبة ضريبة | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | PATCH | `/catalog/tax-rates/:id` | تعديل نسبة ضريبة | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | DELETE | `/catalog/tax-rates/:id` | حذف نسبة ضريبة | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
@@ -169,7 +169,7 @@
 
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
-| GET | `/catalog/price-lists` | القوائم مع عدد أسطرها وعدد العملاء المربوطين بها | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/price-lists` | القوائم مع عدد أسطرها وعدد العملاء المربوطين بها | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.PRICE_LISTS`) | موديول الأصناف `products_module` |
 | POST | `/catalog/price-lists/resolve` | سعر كل سطر بقائمة (أو بسعر الصنف بلا قائمة)، مع مصدره: list / adjustment / product. السعر بأساس سعر الصنف، ولا ينزل عن أقل سعر بيع. لقائمة العميل: POST /sales/prices/resolve | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
 | GET | `/catalog/price-lists/:id` | القائمة بأسطرها، وسعر الصنف لكل سطر للمقارنة | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
 | POST | `/catalog/price-lists` | — | تعديل صنف `update_product` | موديول الأصناف `products_module` |
@@ -180,7 +180,7 @@
 
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
-| GET | `/catalog/attributes` | الخصائص بقيمها مرتبة | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/attributes` | الخصائص بقيمها مرتبة | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.CATALOG_SETTINGS`) | موديول الأصناف `products_module` |
 | GET | `/catalog/attributes/:id` | — | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
 | POST | `/catalog/attributes` | خاصية جديدة بقيمها (ترتيب القيم = ترتيب العرض: S ثم M ثم L) | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | PATCH | `/catalog/attributes/:id` | تعديل خاصية. `values` تستبدل القائمة: القيمة بـ id تُعدَّل، وبلا id تُضاف، والغائبة تُحذف (إلا المستخدمة في متغيرات ← 400). إعادة تسمية قيمة تعيد تسمية المتغيرات التي تحملها. | إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
@@ -199,9 +199,9 @@
 | POST | `/catalog/products/import` | استيراد أصناف دفعة واحدة (حتى 1000). الموجود باسمه يُتخطى، والتصنيفات والوحدات تُنشأ بالاسم. للاستيراد مع رصيد افتتاحي: POST /inventory/stock/import-products | إضافة صنف `create_product` + إدارة التصنيفات والوحدات والضرائب `manage_catalog_settings` | موديول الأصناف `products_module` |
 | POST | `/catalog/products/barcodes/generate` | باركود داخلي (EAN-13 يبدأ بـ 040، خارج مدى باركود الميزان) لكل صنف مختار ليس له باركود لوحدة الأساس — لطباعة الملصقات. الخدمات تُتخطى. | تعديل صنف `update_product` | موديول الأصناف `products_module` |
 | POST | `/catalog/products` | إضافة صنف | إضافة صنف `create_product` | موديول الأصناف `products_module` · حد: `max_products` |
-| GET | `/catalog/products` | قائمة الأصناف (بحث وفلترة وترقيم) | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
-| GET | `/catalog/products/barcode/:barcode` | صنف بباركوده | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
-| GET | `/catalog/products/:id` | صنف واحد بوحداته وباركوداته | عرض الأصناف `view_products` | موديول الأصناف `products_module` |
+| GET | `/catalog/products` | قائمة الأصناف (بحث وفلترة وترقيم) | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.PRODUCTS`) | موديول الأصناف `products_module` |
+| GET | `/catalog/products/barcode/:barcode` | صنف بباركوده | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.PRODUCTS`) | موديول الأصناف `products_module` |
+| GET | `/catalog/products/:id` | صنف واحد بوحداته وباركوداته | عرض الأصناف `view_products` أو من يختار منها (`LOOKUP_ACCESS.PRODUCTS`) | موديول الأصناف `products_module` |
 | PATCH | `/catalog/products/:id` | تعديل صنف | تعديل صنف `update_product` | موديول الأصناف `products_module` |
 | DELETE | `/catalog/products/:id` | حذف صنف | حذف صنف `delete_product` | موديول الأصناف `products_module` |
 

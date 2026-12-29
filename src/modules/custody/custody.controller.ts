@@ -16,7 +16,11 @@ import { apiTag } from '../../config/swagger.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import {
@@ -62,7 +66,7 @@ export class CustodyController {
 
   /** عهد الموظفين (مقيّدة بفروع المستخدم): بالموظف والحالة والصنف والمتأخر والبحث */
   @Get()
-  @Permissions(PERMS.CUSTODY_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.CUSTODY)
   list(@CurrentTenantId() tenantId: string, @Query() query: CustodyQueryDto) {
     return this.custody.list(tenantId, query);
   }

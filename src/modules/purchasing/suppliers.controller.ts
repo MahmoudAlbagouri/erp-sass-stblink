@@ -16,7 +16,16 @@ import { apiTag } from '../../config/swagger.config';
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
+import { hasAnyPermission } from '../../common/utils/access.util';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -44,14 +53,24 @@ export class SuppliersController {
     return this.suppliers.summary(tenantId);
   }
 
-  /** قائمة الموردين وأرصدتهم */
+  /**
+   * قائمة الموردين وأرصدتهم. من يختار مورداً في مستنده بلا «عرض الموردين» يصله
+   * ما يحتاجه المستند فقط (بلا رصيد).
+   */
   @Get('suppliers')
-  @Permissions(PERMS.SUPPLIER_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.SUPPLIERS)
   findAll(
     @Query() query: SupplierQueryDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.suppliers.findAll(tenantId, query);
+    return hasAnyPermission(user, [PERMS.SUPPLIER_VIEW])
+      ? this.suppliers.findAll(tenantId, query)
+      : this.suppliers.findOptions(
+          tenantId,
+          query,
+          hasAnyPermission(user, LOOKUP_ACCESS.SUPPLIER_BALANCE),
+        );
   }
 
   /** مورد واحد */

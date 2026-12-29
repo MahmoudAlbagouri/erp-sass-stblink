@@ -21,3 +21,18 @@ export const Permissions = (...permissions: (string | PermissionMetadata)[]) =>
       ),
     ),
   );
+
+export const ANY_PERMISSIONS_KEY = 'any_permissions';
+/** امتداد OpenAPI: صلاحيات تكفي واحدة منها */
+export const ANY_PERMISSIONS_EXTENSION = 'x-any-permissions';
+
+/**
+ * تكفي صلاحية واحدة منها (و‎@Permissions‎ تطلبها كلها). لقوائم الاختيار: من يبيع
+ * يختار مخزناً دون صلاحية «عرض المخزون». الأولى صاحبة المسار (تُسجَّل به في شاشة
+ * الأدوار وباقة ميزتها)، والقوائم نفسها في common/constants/lookup-access.ts.
+ */
+export const AnyPermission = (...permissions: readonly PermissionMetadata[]) =>
+  applyDecorators(
+    SetMetadata(ANY_PERMISSIONS_KEY, permissions),
+    ApiExtension(ANY_PERMISSIONS_EXTENSION, [...permissions]),
+  );

@@ -16,7 +16,11 @@ import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import {
   CurrentUser,
   type CurrentUserData,
@@ -47,7 +51,7 @@ export class RolesController {
 
   /** قائمة الأدوار */
   @Get()
-  @Permissions(PERMS.ROLE_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.ROLES)
   @UseGuards(PermissionsGuard)
   findAll(
     @CurrentUser() user: CurrentUserData,

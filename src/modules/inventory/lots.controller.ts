@@ -17,7 +17,11 @@ import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -54,7 +58,7 @@ export class LotsController {
 
   /** دفعات صنف ذات رصيد في مخزن بترتيب الصرف (الأقرب انتهاءً) — لاختيار دفعة */
   @Get('available')
-  @Permissions(PERMS.INVENTORY_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.AVAILABLE_LOTS)
   available(
     @Query() query: AvailableLotsQueryDto,
     @CurrentTenantId() tenantId: string,

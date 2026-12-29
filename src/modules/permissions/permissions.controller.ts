@@ -16,7 +16,11 @@ import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdatePermissionDto } from './dto/update-permission.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import {
   CurrentUser,
   type CurrentUserData,
@@ -45,7 +49,7 @@ export class PermissionsController {
 
   /** قائمة الصلاحيات */
   @Get()
-  @Permissions(PERMS.PERMISSION_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.PERMISSIONS)
   @UseGuards(PermissionsGuard)
   findAll(
     @CurrentUser() user: CurrentUserData,

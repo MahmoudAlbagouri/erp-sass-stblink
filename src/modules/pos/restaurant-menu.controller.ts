@@ -20,7 +20,11 @@ import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -120,7 +124,7 @@ export class RestaurantMenuController {
 
   /** محطات المطبخ بتصنيفاتها */
   @Get('stations')
-  @Permissions(PERMS.KITCHEN_DISPLAY)
+  @AnyPermission(...LOOKUP_ACCESS.KITCHEN_STATIONS)
   findStations(@CurrentTenantId() tenantId: string) {
     return this.menu.findStations(tenantId);
   }

@@ -19,7 +19,16 @@ import { apiTag } from '../../config/swagger.config';
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
+import {
+  CurrentUser,
+  type CurrentUserData,
+} from '../../common/decorators/current-user.decorator';
+import { hasAnyPermission } from '../../common/utils/access.util';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -52,7 +61,7 @@ export class CustomersController {
   // القراءة لكل من يرى الفواتير (تُطبع عليها)، والتعديل بصلاحية خاصة
   /** إعدادات الفوترة: بيانات البائع والضريبة وتذييل الفاتورة */
   @Get('settings')
-  @Permissions(PERMS.SALES_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.SALES_SETTINGS)
   getSettings(@CurrentTenantId() tenantId: string) {
     return this.settings.get(tenantId);
   }
@@ -68,14 +77,24 @@ export class CustomersController {
   }
 
   // ─── العملاء ────────────────────────────────────────────────
-  /** قائمة العملاء وأرصدتهم */
+  /**
+   * قائمة العملاء وأرصدتهم. من يختار عميلاً في مستنده بلا «عرض العملاء» يصله
+   * ما يحتاجه المستند فقط (بلا رصيد ولا حد ائتمان).
+   */
   @Get('customers')
-  @Permissions(PERMS.CUSTOMER_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.CUSTOMERS)
   findAll(
     @Query() query: CustomerQueryDto,
     @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
   ) {
-    return this.customers.findAll(tenantId, query);
+    return hasAnyPermission(user, [PERMS.CUSTOMER_VIEW])
+      ? this.customers.findAll(tenantId, query)
+      : this.customers.findOptions(
+          tenantId,
+          query,
+          hasAnyPermission(user, LOOKUP_ACCESS.CUSTOMER_BALANCE),
+        );
   }
 
   /** عميل واحد */

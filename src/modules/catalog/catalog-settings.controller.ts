@@ -17,7 +17,11 @@ import { apiTag } from '../../config/swagger.config';
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -43,7 +47,7 @@ export class CatalogSettingsController {
   // ─── التصنيفات ──────────────────────────────────────────────
   /** قائمة تصنيفات الأصناف */
   @Get('categories')
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.CATALOG_SETTINGS)
   findCategories(@CurrentTenantId() tenantId: string) {
     return this.settings.findCategories(tenantId);
   }
@@ -82,7 +86,7 @@ export class CatalogSettingsController {
   // ─── الوحدات ────────────────────────────────────────────────
   /** قائمة وحدات القياس */
   @Get('units')
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.CATALOG_SETTINGS)
   findUnits(@CurrentTenantId() tenantId: string) {
     return this.settings.findUnits(tenantId);
   }
@@ -118,7 +122,7 @@ export class CatalogSettingsController {
   // ─── الضرائب ────────────────────────────────────────────────
   /** قائمة نسب الضريبة */
   @Get('tax-rates')
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.CATALOG_SETTINGS)
   findTaxRates(@CurrentTenantId() tenantId: string) {
     return this.settings.findTaxRates(tenantId);
   }

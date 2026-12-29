@@ -12,6 +12,11 @@
 - **[نطاق «فريقه فقط»](../branches.md#نطاق-فريقه-فقط-على-الدور)**: القائمة والملف لفريقه. الإضافة والتهيئة تضع الجديد تحت المدير
   المختار من فريقه (وإلا تحت من أضافه)، والحذف من فريقه، وتغيير المدير لا يخرج
   بأحد من الفريق. حساب الدخول ودوره في التهيئة مرفوض له (403).
+- **قائمة الاختيار** (`GET /employees/options`): الاسم والكود والمسمى والقسم والحالة،
+  لمن يملك إجراءً يختار فيه موظفاً (عهدة، سلفة، خطاب، خصم…) ولو بلا «عرض الموظفين».
+  لا جوال ولا هوية ولا راتب. ثلاثة حقول بشرط: `nationalityType` لنموذج العقد
+  والراتب، `contractEndDate` لنهاية الخدمة والتسويات، `terminationDate` لإعداد المسير.
+  القاعدة: [authz.md](authz.md#قوائم-الاختيار-lookup_access).
 - **كود الموظف** يُولَّد تلقائياً وفريد، ولا يُعدَّل (به تعرفه أجهزة البصمة).
   **رقم الهوية** لا يتكرر داخل الشركة.
 - **رقم البصمة** (`attendancePin`، اختياري): رقمه على جهاز البصمة إن سُجّل عليه
@@ -79,7 +84,7 @@
 | `employee_educations` | `Education` | `education.entity.ts` |
 | `employees` | `Employee` | `employee.entity.ts` |
 
-### المسارات (10)
+### المسارات (11)
 
 **الموظفون** — `employees.controller.ts` (القسم في Swagger: «الموظفون»)
 
@@ -87,6 +92,7 @@
 |---|---|---|---|---|
 | POST | `/employees/onboard` | تهيئة موظف جديد دفعة واحدة: ملفه، حسابه، عقده، راتبه | تشغيل موظف جديد (Onboarding) `onboard_employee` | موديول الموظفين `employees_module` · حد: `max_employees` |
 | POST | `/employees` | إضافة موظف | إضافة موظف `create_employee` | موديول الموظفين `employees_module` · حد: `max_employees` |
+| GET | `/employees/options` | الموظفون لقوائم الاختيار (تسليم عهدة، سلفة، خطاب…): الاسم والكود والمسمى والقسم فقط، لمن يملك إجراءً يختار فيه موظفاً ولو بلا «عرض الموظفين». | عرض الموظفين `view_employees` أو من يختار منها (`LOOKUP_ACCESS.EMPLOYEES`) | موديول الموظفين `employees_module` |
 | GET | `/employees/filter` | قائمة الموظفين بفلترة متقدمة (قسم، فرع، وردية، حالة…) | عرض الموظفين `view_employees` | موديول الموظفين `employees_module` |
 | GET | `/employees/export-filtered/:type` | تصدير نتائج الفلترة (excel أو pdf) | تصدير تقرير الموظفين `export_employees` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/employees/export/:type` | تصدير كل الموظفين (excel أو pdf) | تصدير تقرير الموظفين `export_employees` | تصدير التقارير (Excel / PDF) `reports_export` |

@@ -62,7 +62,7 @@
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
 | POST | `/departments` | إضافة قسم | إضافة قسم `create_department` | — |
-| GET | `/departments` | قائمة الأقسام | عرض الأقسام `view_departments` | — |
+| GET | `/departments` | قائمة الأقسام | عرض الأقسام `view_departments` أو من يختار منها (`LOOKUP_ACCESS.DEPARTMENTS`) | — |
 | GET | `/departments/stats` | الأقسام مع عدد موظفي كل قسم | عرض الأقسام `view_departments` | — |
 | GET | `/departments/overview` | لوحة الأقسام: رئيس كل قسم وهل يستطيع أن يعتمد (موظف نشط بحساب دخول نشط)، وعدد موظفيه ومن بلا مدير مباشر منهم، وحالة خيار «رئيس القسم يعتمد طلبات قسمه» من إعدادات الموارد البشرية. | عرض الأقسام `view_departments` | — |
 | PATCH | `/departments/:id` | تعديل قسم | تعديل قسم `update_department` | — |

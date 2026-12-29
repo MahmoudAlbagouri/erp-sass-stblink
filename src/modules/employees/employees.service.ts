@@ -25,6 +25,7 @@ import { resolveBranchId } from '../branches/branches.util';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { assertResidency } from './residency.util';
 import { FilesService } from '../files/files.service';
+import { EmployeeOptionDto } from './dto/employee-option.dto';
 import { assertManagerAllowed } from '../org-chart/org-rules.util';
 import { ShiftPlanningService } from '../attendance/shift-planning.service';
 import {
@@ -203,6 +204,67 @@ export class EmployeesService {
       relations: CARD_RELATIONS,
       order: { createdAt: 'DESC' },
     });
+  }
+
+  /**
+   * الموظفون لقوائم الاختيار، داخل فروع المستخدم وفريقه. الجنسية ونهاية العقد
+   * وآخر يوم عمل لمن يحتاجها نموذجه.
+   */
+  async options(
+    tenantId: string,
+    include: {
+      nationality: boolean;
+      contractEnd: boolean;
+      termination: boolean;
+    },
+  ): Promise<EmployeeOptionDto[]> {
+    const qb = this.repo
+      .createQueryBuilder('employee')
+      .leftJoin('employee.department', 'department')
+      .select([
+        'employee.id',
+        'employee.fullName',
+        'employee.employeeCode',
+        'employee.jobTitle',
+        'employee.status',
+        'employee.branchId',
+        'employee.departmentId',
+        'employee.shiftId',
+        'employee.createdAt',
+        'department.id',
+        'department.name',
+      ])
+      .where('employee.tenantId = :tenantId', { tenantId })
+      .orderBy('employee.fullName', 'ASC');
+    if (include.nationality) qb.addSelect('employee.nationalityType');
+    if (include.termination) qb.addSelect('employee.terminationDate');
+    if (include.contractEnd) {
+      qb.leftJoin('employee.contract', 'contract').addSelect([
+        'contract.id',
+        'contract.endDate',
+      ]);
+    }
+    restrictToScopedEmployeeRows(qb, 'employee');
+
+    return (await qb.getMany()).map((e) => ({
+      id: e.id,
+      fullName: e.fullName,
+      employeeCode: e.employeeCode,
+      jobTitle: e.jobTitle ?? null,
+      status: e.status,
+      branchId: e.branchId ?? null,
+      departmentId: e.departmentId ?? null,
+      departmentName: e.department?.name ?? null,
+      shiftId: e.shiftId ?? null,
+      createdAt: e.createdAt,
+      ...(include.nationality && { nationalityType: e.nationalityType }),
+      ...(include.contractEnd && {
+        contractEndDate: e.contract?.endDate ?? null,
+      }),
+      ...(include.termination && {
+        terminationDate: e.terminationDate ?? null,
+      }),
+    }));
   }
 
   /** الموظف كما تعرضه بطاقته (يُعاد بعد الإنشاء والتعديل فتُحدَّث البطاقة) */

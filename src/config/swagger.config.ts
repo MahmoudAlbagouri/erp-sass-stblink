@@ -12,7 +12,10 @@ import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { QUOTA_EXTENSION } from '../common/decorators/check-quota.decorator';
-import { PERMISSIONS_EXTENSION } from '../common/decorators/permissions.decorator';
+import {
+  ANY_PERMISSIONS_EXTENSION,
+  PERMISSIONS_EXTENSION,
+} from '../common/decorators/permissions.decorator';
 import { FEATURE_EXTENSION } from '../common/decorators/requires-feature.decorator';
 import {
   DRIVER_AGENT_HEADER,
@@ -309,6 +312,12 @@ function describeAccess(operation: DocumentedOperation): string {
       .join(' + ');
     // أكثر من صلاحية = كلها مطلوبة معاً (انظر PermissionsGuard)
     lines.push(`**الصلاحية:** ${list}`);
+  }
+  const anyOf =
+    (operation[ANY_PERMISSIONS_EXTENSION] as AccessLabel[] | undefined) ?? [];
+  if (anyOf.length) {
+    const list = anyOf.map((p) => `${p.labelAr} (\`${p.name}\`)`).join('، ');
+    lines.push(`**تكفي صلاحية واحدة من:** ${list}`);
   }
   if (feature) {
     lines.push(`**ميزة الباقة:** ${feature.labelAr} (\`${feature.name}\`)`);

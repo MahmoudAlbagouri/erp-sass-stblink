@@ -145,6 +145,35 @@ export class CustomersService {
     return paginated(entities, total, page, limit);
   }
 
+  /**
+   * نفس القائمة لمن يختار منها فقط: ما يحتاجه المستند. `withBalance` في البحث
+   * يكشف من عليه رصيد، فيُهمل لمن لا يراه.
+   */
+  async findOptions(
+    tenantId: string,
+    query: CustomerQueryDto,
+    seesBalance: boolean,
+  ) {
+    const result = await this.findAll(tenantId, {
+      ...query,
+      withBalance: seesBalance ? query.withBalance : undefined,
+    });
+    return {
+      ...result,
+      data: result.data.map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        phone: row.phone ?? null,
+        taxNumber: row.taxNumber ?? null,
+        paymentTermsDays: row.paymentTermsDays,
+        priceListId: row.priceListId ?? null,
+        isActive: row.isActive,
+        ...(seesBalance && { balance: row.balance }),
+      })),
+    };
+  }
+
   async findOne(id: string, tenantId: string): Promise<Customer> {
     const { entities, raw } = await this.customers
       .createQueryBuilder('customer')

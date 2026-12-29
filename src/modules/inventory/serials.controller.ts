@@ -18,7 +18,11 @@ import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -48,7 +52,7 @@ export class SerialsController {
   /** حالة أرقام قبل البيع أو المرتجع (تنبيه للشاشة، لا يمنع شيئاً) */
   @Post('check')
   @HttpCode(HttpStatus.OK)
-  @Permissions(PERMS.INVENTORY_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.STOCK_LOOKUP)
   check(@Body() dto: CheckSerialsDto, @CurrentTenantId() tenantId: string) {
     return this.serials.check(dto, tenantId);
   }

@@ -8,10 +8,12 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import {
+  ANY_PERMISSIONS_KEY,
   PERMISSIONS_KEY,
   PermissionMetadata,
 } from '../decorators/permissions.decorator';
 import type { AuthenticatedRequest } from '../types/auth.types';
+import { hasAnyPermission } from '../utils/access.util';
 import { SYSTEM_PERMISSION_PREFIX } from '../../modules/permissions/utils/permission-scope.util';
 
 @Injectable()
@@ -24,6 +26,12 @@ export class PermissionsGuard implements CanActivate {
     const rawPermissions = this.reflector.getAllAndOverride<
       (string | PermissionMetadata)[]
     >(PERMISSIONS_KEY, [context.getHandler(), context.getClass()]);
+
+    const anyOf = this.reflector.getAllAndOverride<PermissionMetadata[]>(
+      ANY_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (anyOf?.length) this.assertAny(context, anyOf);
 
     if (!rawPermissions || rawPermissions.length === 0) return true;
 
@@ -74,5 +82,18 @@ export class PermissionsGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  /** ‎@AnyPermission‎: تكفي واحدة */
+  private assertAny(context: ExecutionContext, anyOf: PermissionMetadata[]) {
+    const { user } = context
+      .switchToHttp()
+      .getRequest<Partial<AuthenticatedRequest>>();
+    if (!user) throw new ForbiddenException('Not authenticated');
+    if (hasAnyPermission(user, anyOf)) return;
+    this.logger.warn(
+      `Permission denied for user ${user.id}: requires any of [${anyOf.map((p) => p.name).join(', ')}]`,
+    );
+    throw new ForbiddenException('Insufficient permissions');
   }
 }

@@ -19,7 +19,11 @@ import { ApiTags } from '@nestjs/swagger';
 import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -50,7 +54,7 @@ export class FarmsController {
 
   /** المزارع بأرقامها: الوحدات، الزراعات القائمة، النخيل، والإصابات المفتوحة */
   @Get()
-  @Permissions(PERMS.FARM_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.FARMS)
   findAll(@CurrentTenantId() tenantId: string) {
     return this.farms.findAll(tenantId);
   }

@@ -57,7 +57,7 @@
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
 | POST | `/permissions` | إضافة صلاحية | إنشاء صلاحية جديدة `create_permission` | — |
-| GET | `/permissions` | قائمة الصلاحيات | عرض قائمة الصلاحيات `view_permissions` | — |
+| GET | `/permissions` | قائمة الصلاحيات | عرض قائمة الصلاحيات `view_permissions` أو من يختار منها (`LOOKUP_ACCESS.PERMISSIONS`) | — |
 | GET | `/permissions/:id` | صلاحية واحدة | عرض قائمة الصلاحيات `view_permissions` | — |
 | PATCH | `/permissions/:id` | تعديل صلاحية | تعديل صلاحية `update_permission` | — |
 | DELETE | `/permissions/:id` | حذف صلاحية | حذف صلاحية `delete_permission` | — |

@@ -2,6 +2,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { DiscoveryService, Reflector } from '@nestjs/core';
 import {
+  ANY_PERMISSIONS_KEY,
   PERMISSIONS_KEY,
   PermissionMetadata,
 } from '../../common/decorators/permissions.decorator';
@@ -48,10 +49,17 @@ export class PermissionDiscoveryService implements OnModuleInit {
         // ✅ التحقق من أن handler هو دالة قبل استخدامه
         if (typeof handler !== 'function') continue;
 
-        const permissions = this.reflector.get<(string | PermissionMetadata)[]>(
-          PERMISSIONS_KEY,
-          handler as (...args: unknown[]) => unknown,
-        );
+        const target = handler as (...args: unknown[]) => unknown;
+        // قائمة اختيار (‎@AnyPermission‎): صاحبتها الأولى وحدها، فالباقي صلاحيات
+        // موديولات أخرى لا تُربط بميزة هذا المسار
+        const permissions =
+          this.reflector.get<(string | PermissionMetadata)[] | undefined>(
+            PERMISSIONS_KEY,
+            target,
+          ) ??
+          this.reflector
+            .get<PermissionMetadata[] | undefined>(ANY_PERMISSIONS_KEY, target)
+            ?.slice(0, 1);
 
         if (!Array.isArray(permissions)) continue;
 

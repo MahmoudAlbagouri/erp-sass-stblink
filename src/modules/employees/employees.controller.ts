@@ -31,7 +31,13 @@ import { EmployeeFilterDto } from './dto/employee-filter.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
+import { hasAnyPermission } from '../../common/utils/access.util';
+import { EmployeeOptionDto } from './dto/employee-option.dto';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { CheckQuota } from '../../common/decorators/check-quota.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
@@ -158,6 +164,25 @@ export class EmployeesController {
     @CurrentUser() currentUser: CurrentUserData,
   ) {
     return this.employeesService.create(dto, tenantId, currentUser.employeeId);
+  }
+
+  // قبل ':id'
+  /**
+   * الموظفون لقوائم الاختيار (تسليم عهدة، سلفة، خطاب…): الاسم والكود والمسمى
+   * والقسم فقط، لمن يملك إجراءً يختار فيه موظفاً ولو بلا «عرض الموظفين».
+   */
+  @Get('options')
+  @AnyPermission(...LOOKUP_ACCESS.EMPLOYEES)
+  @RequiresFeature(FEATURES.EMPLOYEES_MODULE)
+  options(
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ): Promise<EmployeeOptionDto[]> {
+    return this.employeesService.options(tenantId, {
+      nationality: hasAnyPermission(user, LOOKUP_ACCESS.EMPLOYEE_NATIONALITY),
+      contractEnd: hasAnyPermission(user, LOOKUP_ACCESS.EMPLOYEE_CONTRACT_END),
+      termination: hasAnyPermission(user, LOOKUP_ACCESS.EMPLOYEE_TERMINATION),
+    });
   }
 
   // ✅ الفلترة المتقدمة — لازم تكون قبل route ':id'

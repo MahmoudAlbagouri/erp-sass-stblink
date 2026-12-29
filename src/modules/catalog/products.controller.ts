@@ -19,7 +19,11 @@ import { FEATURES } from '../../common/constants/features';
 import { PERMS } from '../../common/constants/permissions';
 import { CheckQuota } from '../../common/decorators/check-quota.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
+import { LOOKUP_ACCESS } from '../../common/constants/lookup-access';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard';
@@ -84,7 +88,7 @@ export class ProductsController {
 
   /** قائمة الأصناف (بحث وفلترة وترقيم) */
   @Get()
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.PRODUCTS)
   findAll(
     @Query() query: ProductQueryDto,
     @CurrentTenantId() tenantId: string,
@@ -95,7 +99,7 @@ export class ProductsController {
   // قبل ':id' حتى لا يُعامل "barcode" كمعرّف
   /** صنف بباركوده */
   @Get('barcode/:barcode')
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.PRODUCTS)
   findByBarcode(
     @Param('barcode') barcode: string,
     @CurrentTenantId() tenantId: string,
@@ -105,7 +109,7 @@ export class ProductsController {
 
   /** صنف واحد بوحداته وباركوداته */
   @Get(':id')
-  @Permissions(PERMS.PRODUCT_VIEW)
+  @AnyPermission(...LOOKUP_ACCESS.PRODUCTS)
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentTenantId() tenantId: string,

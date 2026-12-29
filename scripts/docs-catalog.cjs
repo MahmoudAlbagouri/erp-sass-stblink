@@ -45,6 +45,15 @@ const FEATURES = loadLabels(
   path.join(ROOT, 'src', 'common', 'constants', 'features.ts'),
 );
 
+/** قوائم الاختيار (@AnyPermission): اسم القائمة ← مفتاح صلاحيتها صاحبتها (الأولى) */
+const LOOKUPS = Object.fromEntries(
+  [
+    ...read(
+      path.join(ROOT, 'src', 'common', 'constants', 'lookup-access.ts'),
+    ).matchAll(/^  (\w+): \[\s*PERMS\.(\w+)/gm),
+  ].map((m) => [m[1], m[2]]),
+);
+
 /** أسماء أقسام Swagger: المفتاح ← الاسم العربي */
 function loadTags() {
   const tags = {};
@@ -117,6 +126,8 @@ function parseController(file) {
       path: `/${[prefix, route[2]].filter(Boolean).join('/')}`,
       summary,
       permissions: [...block.matchAll(/PERMS\.(\w+)/g)].map((m) => m[1]),
+      lookup: (block.match(/@AnyPermission\(\.\.\.LOOKUP_ACCESS\.(\w+)\)/) ||
+        [])[1],
       feature: featuresIn(block) ?? classFeature,
       quota: (block.match(/@CheckQuota\('([^']+)'\)/) || [])[1],
     });
@@ -199,9 +210,9 @@ function renderAuto(module) {
         '|---|---|---|---|---|',
       );
       for (const r of controller.routes) {
-        const permission = r.permissions
-          .map((p) => label(PERMS, p))
-          .join(' + ');
+        const permission = r.lookup
+          ? `${label(PERMS, LOOKUPS[r.lookup])} أو من يختار منها (\`LOOKUP_ACCESS.${r.lookup}\`)`
+          : r.permissions.map((p) => label(PERMS, p)).join(' + ');
         const feature = [
           r.feature
             ? r.feature
