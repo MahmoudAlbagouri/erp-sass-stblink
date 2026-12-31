@@ -147,6 +147,59 @@ export class PayrollListener {
     });
   }
 
+  @OnEvent('loan.disbursed', EVENT)
+  async onLoanDisbursed(e: DomainEventMap['loan.disbursed']): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'loan_paid',
+      severity: 'success',
+      title: 'سُلّم لك مبلغ القرض',
+      body: `سُجّل تسليم قرضك بمبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
+      details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
+      entity: { type: 'loan', id: e.loanId },
+      link: NotificationLink.request('loan', e.loanId),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `loan_disbursed:${e.loanId}`,
+    });
+  }
+
+  @OnEvent('loan.cancelled', EVENT)
+  async onLoanCancelled(e: DomainEventMap['loan.cancelled']): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'loan_decision',
+      severity: 'info',
+      title: 'أُلغي القرض',
+      body: `أُلغي قرضك بمبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
+      details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
+      entity: { type: 'loan', id: e.loanId },
+      link: NotificationLink.request('loan', e.loanId),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `loan_cancelled:${e.loanId}`,
+    });
+  }
+
+  @OnEvent('advance.cancelled', EVENT)
+  async onAdvanceCancelled(
+    e: DomainEventMap['advance.cancelled'],
+  ): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'advance_decision',
+      severity: 'info',
+      title: 'أُلغيت السلفة',
+      body: `أُلغيت سلفتك بمبلغ ${await this.lookup.money(e.tenantId, e.amount)}`,
+      details: [{ label: 'المبلغ', value: e.amount, format: 'money' }],
+      entity: { type: 'advance', id: e.advanceId },
+      link: NotificationLink.request('advance', e.advanceId),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `advance_cancelled:${e.advanceId}`,
+    });
+  }
+
   @OnEvent('eos.disbursed', EVENT)
   async onEosDisbursed(e: DomainEventMap['eos.disbursed']): Promise<void> {
     await this.notifier.notifySafe({

@@ -21,6 +21,8 @@ import { PERMS } from '../../common/constants/permissions';
 import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockRequest } from '../approvals/request-lock';
 import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
+import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import type { CancelDebtDto } from '../hr-settings/dto/debt-payment.dto';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 
 const ADVANCE_STATUS_LABEL: Record<AdvanceStatus, string> = {
@@ -38,6 +40,7 @@ export class AdvancesService {
     private readonly events: DomainEvents,
     private readonly approvals: ApprovalsService,
     private readonly rules: EmploymentRulesService,
+    private readonly debts: DebtPaymentsService,
   ) {}
 
   async create(
@@ -134,7 +137,7 @@ export class AdvancesService {
 
   /**
    * اعتماد أو رفض سلفة معلّقة، أو التراجع عن اعتماد سلفة لم تُسلَّم بعد.
-   * سلفة سُلّمت للموظف لا تُرفض (المال خرج فعلاً)، و"مدفوعة" لا تُوضع يدوياً.
+   * سلفة سُلّمت للموظف لا تُرفض من هنا (المال خرج فعلاً): تُلغى من مسارها.
    */
   async updateStatus(id: string, dto: DecideRequestDto, user: CurrentUserData) {
     const { tenantId } = user;
@@ -180,6 +183,10 @@ export class AdvancesService {
         );
         if (!outcome.final) return { final: false, saved: advance };
         advance.status = status;
+        if (status === AdvanceStatus.APPROVED) advance.approvedAt = new Date();
+        else if (before === AdvanceStatus.APPROVED) {
+          advance.cancelledAt = new Date();
+        }
         return { final: true, saved: await manager.save(advance) };
       },
     );
@@ -206,37 +213,64 @@ export class AdvancesService {
   }
 
   /**
-   * ✅ تأكيد الصرف الاستثنائي المباشر (Off-Cycle Disbursement)
-   * يُستخدم عند تسليم مبلغ السلفة للموظف فعلياً خارج دورة المسير
-   * (مثلاً كاش أو تحويل بنكي فوري). لا يؤثر هذا على خصم السداد الشهري
-   * — السلفة تبقى ديناً يُخصم من الراتب في PayrollService حسب
-   * repaymentDate بغض النظر عن توقيت تسليم المبلغ.
+   * المبلغ سُلّم للموظف: يُقيَّد ذمة عليه، ومنه يبدأ خصم السداد من رواتبه في
+   * موعده.
    */
-  async disburseAdvance(
+  async disburse(
     id: string,
-    tenantId: string,
-    userId: string,
+    paymentMethod: string | undefined,
+    user: CurrentUserData,
   ): Promise<Advance> {
-    const advance = await this.repo.findOne({ where: { id, tenantId } });
-    if (!advance) throw new NotFoundException('السلفة غير موجودة');
-    assertEmployeeInTeam(advance.employeeId, 'السلفة غير موجودة');
-    if (advance.status !== AdvanceStatus.APPROVED) {
-      throw new BadRequestException(
-        'لا يمكن صرف سلفة غير معتمدة (يجب اعتمادها أولاً)',
-      );
-    }
-    if (advance.isDisbursed) {
-      throw new BadRequestException('تم صرف هذه السلفة مسبقاً');
-    }
-
-    advance.isDisbursed = true;
-    advance.disbursedById = userId;
-    advance.disbursedAt = new Date();
-
-    const saved = await this.repo.save(advance);
+    const saved = (await this.debts.deliver(
+      'advance',
+      id,
+      paymentMethod,
+      user,
+    )) as Advance;
     this.events.emit('advance.disbursed', {
-      tenantId,
-      actorUserId: userId,
+      tenantId: user.tenantId,
+      actorUserId: user.id,
+      advanceId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.amount),
+    });
+    return saved;
+  }
+
+  /** إلغاء سلفة معتمدة لم يُسدَّد منها شيء، بسببه في مسار الاعتماد */
+  async cancel(
+    id: string,
+    dto: CancelDebtDto,
+    user: CurrentUserData,
+  ): Promise<Advance> {
+    const saved = (await this.debts.cancelDebt(
+      'advance',
+      id,
+      dto.refundMethod,
+      user.tenantId,
+      async (manager, debt) => {
+        await this.approvals.decide(
+          {
+            tenantId: user.tenantId,
+            type: 'advance',
+            requestId: debt.id,
+            employeeId: debt.employeeId,
+          },
+          actorOf(user),
+          PERMS.ADVANCE_APPROVE.name,
+          {
+            status: 'rejected',
+            notes: dto.notes,
+            reasonCode: dto.reasonCode,
+            reopen: true,
+          },
+          manager,
+        );
+      },
+    )) as Advance;
+    this.events.emit('advance.cancelled', {
+      tenantId: user.tenantId,
+      actorUserId: user.id,
       advanceId: saved.id,
       employeeId: saved.employeeId,
       amount: Number(saved.amount),

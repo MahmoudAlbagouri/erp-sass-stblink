@@ -95,6 +95,10 @@ export class Bonus {
   disbursedAt?: Date;
   // ====================================================================
 
+  /** أُلغي بعد اعتماده (الرفض قبل الاعتماد لا يضعه) */
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
   @ManyToOne(() => Tenant, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'tenant_id' })
   tenant!: Tenant;

@@ -32,7 +32,9 @@ import {
 import { DisburseDto } from '../../common/dto/disburse.dto';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
-import { BonusStatus } from './entities/bonus.entity';
+import { DecideBonusDto } from '../approvals/dto/money-decision.dto';
+import { requestStateText } from '../../common/utils/request-state.util';
+import { isPaidOut } from '../../common/utils/payroll-payout.util';
 import {
   CurrentUser,
   type CurrentUserData,
@@ -42,6 +44,12 @@ import {
   formatDate,
   formatMoney,
 } from '../../common/utils/format.util';
+
+/** يملك صلاحية الاعتماد (أو مدير الشركة) */
+const mayApprove = (user: CurrentUserData): boolean =>
+  user.isSuperAdmin ||
+  user.isSystemAdmin ||
+  !!user.permissions?.includes(PERMS.BONUS_APPROVE.name);
 
 @ApiTags(apiTag('BONUSES'))
 @Controller('bonuses')
@@ -62,12 +70,14 @@ export class BonusesController {
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.create(dto, tenantId, user.id);
+    return this.bonusesService.create(dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
   }
 
   /** صرف مكافأة معتمدة مباشرة خارج المسير (تُخصم من صافي المسير لمنع الصرف مرتين) */
   @Patch(':id/disburse')
-  @Permissions(PERMS.BONUS_UPDATE)
+  @Permissions(PERMS.BONUS_APPROVE)
   @RequiresFeature(FEATURES.BONUSES_MODULE)
   @UseGuards(PermissionsGuard)
   async disburse(
@@ -112,7 +122,7 @@ export class BonusesController {
       employeeCode: b.employee?.employeeCode || '-',
       amount: formatAmount(b.amount),
       payoutDate: formatDate(b.payoutDate),
-      status: this.getStatusLabel(b.status),
+      status: requestStateText({ ...b, paid: isPaidOut(b) }),
       payout: String(b.status) === 'approved' ? payoutStatusText(b) : '-',
       notes: b.notes || '-',
       createdAt: formatDate(b.createdAt),
@@ -153,7 +163,10 @@ export class BonusesController {
         label: 'تاريخ الصرف',
         value: formatDate(bonus.payoutDate),
       },
-      { label: 'الحالة', value: this.getStatusLabel(bonus.status) },
+      {
+        label: 'الحالة',
+        value: requestStateText({ ...bonus, paid: isPaidOut(bonus) }),
+      },
       { label: 'ملاحظات', value: bonus.notes || '-' },
       {
         label: 'تاريخ التسجيل',
@@ -200,22 +213,24 @@ export class BonusesController {
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.update(id, dto, tenantId, user.id);
+    return this.bonusesService.update(id, dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
   }
 
   // ✅ Endpoint جديد لتغيير حالة المكافأة
   /** تغيير حالة مكافأة (اعتماد أو رفض) */
   @Patch(':id/status')
-  @Permissions(PERMS.BONUS_UPDATE)
+  @Permissions(PERMS.BONUS_APPROVE)
   @RequiresFeature(FEATURES.BONUSES_MODULE) // ✅ حماية تغيير الحالة
   @UseGuards(PermissionsGuard)
   updateStatus(
     @Param('id') id: string,
-    @Body('status') status: BonusStatus,
+    @Body() dto: DecideBonusDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.bonusesService.updateStatus(id, status, tenantId, user.id);
+    return this.bonusesService.updateStatus(id, dto, tenantId, user.id);
   }
 
   /** حذف مكافأة */
@@ -225,21 +240,5 @@ export class BonusesController {
   @UseGuards(PermissionsGuard)
   remove(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
     return this.bonusesService.remove(id, tenantId);
-  }
-
-  // ✅ دالة مساعدة لترجمة الحالة للعربية في التقارير
-  private getStatusLabel(status: BonusStatus): string {
-    switch (status) {
-      case BonusStatus.PENDING:
-        return 'معلقة';
-      case BonusStatus.APPROVED:
-        return 'موافق عليها';
-      case BonusStatus.REJECTED:
-        return 'مرفوضة';
-      case BonusStatus.PAID:
-        return 'تم الصرف';
-      default:
-        return status;
-    }
   }
 }

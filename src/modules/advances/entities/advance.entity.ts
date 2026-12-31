@@ -82,7 +82,34 @@ export class Advance {
 
   @Column({ name: 'disbursed_at', type: 'timestamptz', nullable: true })
   disbursedAt?: Date;
-  // ====================================================================
+  /** من أين سُلّم مبلغه: cash أو bank_transfer */
+  @Column({
+    name: 'payout_payment_method',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  payoutPaymentMethod?: string | null;
+
+  /** أُلغي بعد اعتماده (الرفض قبل الاعتماد لا يضعه) */
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
+  /** كيف أعاد الموظف المبلغ حين أُلغي بعد تسليمه: cash أو bank_transfer */
+  @Column({
+    name: 'refund_method',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  refundMethod?: string | null;
+
+  /**
+   * متى اعتُمدت. فارغ = قبل حفظه: تُخصم في موعدها ولو لم يُسجَّل تسليمها، كما
+   * كانت (انظر isHandedOver)
+   */
+  @Column({ name: 'approved_at', type: 'timestamptz', nullable: true })
+  approvedAt?: Date | null;
 
   @Column({ name: 'tenant_id' })
   tenantId!: string;

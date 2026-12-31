@@ -14,6 +14,15 @@
 - **الحالات**: معلّق ← نشط أو ملغي، والنشط ← ملغي. المكتمل والملغي لا يعودان،
   و«مكتمل» يضعه المسير مع آخر دفعة. **المسير يخصم النشط فقط ويرقّم دفعاته
   وحده** (المعلّق والملغي لا تُعدّ لهما دفعة).
+- **الاعتماد بصلاحيته** (`approve_deduction`، منذ 31 ديسمبر 2026) من `PATCH :id/status`
+  وحده، ومع الرفض والإلغاء سببه ([approvals.md](approvals.md)). الأدوار التي كانت تملك
+  `update_deduction` أخذتها بالهجرة. خصم بدأ استقطاعه لا يُعدَّل مبلغه ولا دفعاته ولا
+  موظفه: يُلغى ما بقي منه.
+- **حد الجزاءات في قانون الدولة تنبيه لا يمنع** (`deduction-limits.ts`): خصومات الموظف في
+  الشهر فوق حد الجزاءات، أو مجموع ما يُخصم فوق حد المجموع، سطر «للعلم» بالمبلغ والمادة
+  عند التسجيل (`GET /deductions/limits/:employeeId`) وفي مراجعة المسير. الخصم يُحفظ
+  والمسير يُصرف كما هو. الحدود ومصادرها في [labor-by-country.md](../labor-by-country.md)،
+  والدولة التي لم يتأكد حدها بلا تنبيه.
 - الدفعات تُرقَّم عند تأكيد صرف المسير، ويكتمل الخصم تلقائياً بآخر دفعة.
 - المسار `/deductions` (بالجمع) والمجلد `deduction`.
 - **طريقتا خصم** (`payoutMethod`): **من المسير** (الافتراضي)، أو **تحصيل مباشر بتاريخه**:
@@ -45,7 +54,7 @@
 |---|---|---|
 | `deductions` | `Deduction` | `deduction.entity.ts` |
 
-### المسارات (8)
+### المسارات (9)
 
 **الخصومات** — `deduction.controller.ts` (القسم في Swagger: «الخصومات»)
 
@@ -55,9 +64,10 @@
 | GET | `/deductions/export/:type` | تصدير الخصومات (excel أو pdf) | عرض الخصومات `view_deductions` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/deductions/:id/export/:type` | تصدير خصم واحد (excel أو pdf) | عرض الخصومات `view_deductions` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/deductions` | قائمة الخصومات | عرض الخصومات `view_deductions` | موديول الخصومات `deductions_module` |
+| GET | `/deductions/limits/:employeeId` | حد الجزاءات في قانون الدولة لموظف في شهر، وما عليه فيه (للتنبيه) | إضافة خصم `create_deduction` + تعديل خصم `update_deduction` | موديول الخصومات `deductions_module` |
 | GET | `/deductions/:id` | خصم واحد | عرض الخصومات `view_deductions` | موديول الخصومات `deductions_module` |
 | PATCH | `/deductions/:id` | تعديل خصم | تعديل خصم `update_deduction` | موديول الخصومات `deductions_module` |
-| PATCH | `/deductions/:id/status` | تغيير حالة خصم (نشط، مكتمل، ملغي) | تعديل خصم `update_deduction` | موديول الخصومات `deductions_module` |
+| PATCH | `/deductions/:id/status` | تغيير حالة خصم (نشط، مكتمل، ملغي) | اعتماد الخصومات وإلغاؤها `approve_deduction` | موديول الخصومات `deductions_module` |
 | DELETE | `/deductions/:id` | حذف خصم | حذف خصم `delete_deduction` | موديول الخصومات `deductions_module` |
 
 <!-- AUTO:END -->

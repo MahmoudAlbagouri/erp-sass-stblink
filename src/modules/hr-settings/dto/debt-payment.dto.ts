@@ -13,6 +13,10 @@ import {
   PayoutMethod,
 } from '../../../common/enums/payout.enums';
 import {
+  REJECT_REASONS,
+  type RejectReason,
+} from '../../approvals/reject-reasons';
+import {
   DEBT_PAYMENT_CANCEL_REASONS,
   type DebtPaymentCancelReason,
 } from '../entities/employee-debt-payment.entity';
@@ -45,6 +49,23 @@ export class CancelDebtPaymentDto {
   /** wrong_amount / not_received / duplicate / other */
   @IsIn(DEBT_PAYMENT_CANCEL_REASONS, { message: 'سبب الإلغاء غير صالح' })
   reason!: DebtPaymentCancelReason;
+}
+
+/** إلغاء قرض أو سلفة معتمدة لم يُسدَّد منها شيء */
+export class CancelDebtDto {
+  /** سبب الإلغاء من قائمة أسباب الرفض (mistake / withdrawn / …) */
+  @IsIn(REJECT_REASONS, { message: 'اختر سبب الإلغاء' })
+  reasonCode!: RejectReason;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+
+  /** إن كان المبلغ سُلّم: كيف أعاده الموظف (غيابه = كما سُلّم) */
+  @IsOptional()
+  @IsIn(PAYOUT_PAYMENT_METHODS, { message: 'طريقة الدفع غير صالحة' })
+  refundMethod?: string;
 }
 
 /** كيف يُسدَّد القرض أو السلفة من الآن */

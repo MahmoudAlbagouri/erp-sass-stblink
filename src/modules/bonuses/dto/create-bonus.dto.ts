@@ -29,7 +29,10 @@ export class CreateBonusDto {
   @IsOptional()
   notes?: string;
 
-  // ✅ السماح بتحديد الحالة عند الإنشاء (اختياري، الافتراضي pending)
+  /**
+   * pending (الافتراضي) أو approved لمن يملك صلاحية الاعتماد. في التعديل لا
+   * تتغير: للاعتماد والرفض مسارهما
+   */
   @IsEnum(BonusStatus)
   @IsOptional()
   status?: BonusStatus;

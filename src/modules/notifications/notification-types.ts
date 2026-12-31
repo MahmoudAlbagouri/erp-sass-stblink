@@ -86,6 +86,7 @@ export const NOTIFICATION_TYPES = {
   bonus: type('مكافأة', 'payroll', 'gift'),
   deduction: type('خصم من الراتب', 'payroll', 'circle-minus'),
   advance_paid: type('تسليم سلفة', 'payroll', 'banknote'),
+  loan_paid: type('تسليم قرض', 'payroll', 'banknote'),
   eos_paid: type('صرف نهاية الخدمة', 'payroll', 'banknote'),
   settlement: type('تسوية رصيد إجازة', 'payroll', 'scale'),
 

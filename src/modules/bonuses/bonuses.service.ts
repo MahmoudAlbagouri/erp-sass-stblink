@@ -1,5 +1,6 @@
 import {
   Injectable,
+  ForbiddenException,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -24,7 +25,14 @@ import {
 import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
+import type { DecideBonusDto } from '../approvals/dto/money-decision.dto';
 import { ApprovalsService } from '../approvals/approvals.service';
+
+/** ما يملكه المنفّذ (غيابه = استدعاء داخلي) */
+export interface ApproveOptions {
+  /** يملك صلاحية الاعتماد */
+  mayApprove?: boolean;
+}
 
 const BONUS_STATUS_LABEL: Record<BonusStatus, string> = {
   [BonusStatus.PENDING]: 'معلّقة',
@@ -46,7 +54,17 @@ export class BonusesService {
     dto: CreateBonusDto,
     tenantId: string,
     actorUserId?: string,
+    { mayApprove = true }: ApproveOptions = {},
   ): Promise<Bonus> {
+    const status = dto.status ?? BonusStatus.PENDING;
+    if (![BonusStatus.PENDING, BonusStatus.APPROVED].includes(status)) {
+      throw new BadRequestException('المكافأة الجديدة معلّقة أو معتمدة فقط');
+    }
+    if (status === BonusStatus.APPROVED && !mayApprove) {
+      throw new ForbiddenException(
+        'اعتماد المكافأة يحتاج صلاحيته: سجّلها بانتظار الاعتماد',
+      );
+    }
     const employee = await this.empRepo.findOne({
       where: { id: dto.employeeId, tenantId },
     });
@@ -57,8 +75,7 @@ export class BonusesService {
     const bonus = this.bonusRepo.create({
       ...dto,
       payoutDate: new Date(dto.payoutDate),
-      // ✅ تعيين الحالة الافتراضية إذا لم يتم تحديدها
-      status: dto.status || BonusStatus.PENDING,
+      status,
       tenantId,
     });
     await this.setCarry(bonus);
@@ -179,6 +196,7 @@ export class BonusesService {
     dto: UpdateBonusDto,
     tenantId: string,
     actorUserId?: string,
+    { mayApprove = true }: ApproveOptions = {},
   ): Promise<Bonus> {
     const bonus = await this.findOne(id, tenantId);
     if (bonus.isDisbursed) {
@@ -190,6 +208,22 @@ export class BonusesService {
       );
     }
 
+    if (![BonusStatus.PENDING, BonusStatus.APPROVED].includes(bonus.status)) {
+      throw new BadRequestException('المكافأة المرفوضة أو الملغاة لا تُعدَّل');
+    }
+    if (bonus.status === BonusStatus.APPROVED && !mayApprove) {
+      throw new ForbiddenException(
+        'المكافأة معتمدة: تعديلها يحتاج صلاحية الاعتماد',
+      );
+    }
+    // الحالة تتغير بالاعتماد والرفض وحدهما: لهما مسارهما وسجلهما
+    const { status, ...changes } = dto;
+    if (status && status !== bonus.status) {
+      throw new BadRequestException(
+        'حالة المكافأة لا تتغير من التعديل: استخدم الاعتماد أو الرفض',
+      );
+    }
+
     if (dto.employeeId && dto.employeeId !== bonus.employeeId) {
       const emp = await this.empRepo.findOne({
         where: { id: dto.employeeId, tenantId },
@@ -197,7 +231,7 @@ export class BonusesService {
       if (!emp) throw new NotFoundException('الموظف الجديد غير موجود');
     }
 
-    Object.assign(bonus, dto);
+    Object.assign(bonus, changes);
     if (dto.payoutDate) bonus.payoutDate = new Date(dto.payoutDate);
     await this.setCarry(bonus);
 
@@ -207,10 +241,11 @@ export class BonusesService {
   // ✅ دالة جديدة لتحديث حالة المكافأة (موافقة / رفض)
   async updateStatus(
     id: string,
-    status: BonusStatus,
+    decision: DecideBonusDto,
     tenantId: string,
     actorUserId?: string,
   ): Promise<Bonus> {
+    const status = decision.status as BonusStatus;
     const bonus = await this.findOne(id, tenantId);
     // مكافأة صُرفت مباشرة لا تُرفض (المال خرج فعلاً)
     assertStatusTransition(
@@ -225,12 +260,15 @@ export class BonusesService {
 
     const wasApproved = bonus.status === BonusStatus.APPROVED;
     bonus.status = status;
+    // رفض ما اعتُمد إلغاء له
+    if (wasApproved) bonus.cancelledAt = new Date();
     await this.setCarry(bonus);
     const saved = await this.bonusRepo.save(bonus);
     await this.approvals.record(
       this.refOf(saved),
       actorUserId,
       status === BonusStatus.APPROVED ? 'approved' : 'rejected',
+      decision,
     );
     if (!wasApproved && status === BonusStatus.APPROVED) {
       this.emitApproved(saved);

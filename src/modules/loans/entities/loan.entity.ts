@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
+import { User } from '../../users/entities/user.entity';
 
 export enum LoanStatus {
   PENDING = 'pending',
@@ -67,7 +68,7 @@ export class Loan {
   @Column({ type: 'date' })
   startDate!: Date;
 
-  /** متى اعتُمد (به يُقيَّد تسليم مبلغه في المحاسبة). null = قبل حفظه */
+  /** متى اعتُمد. null = قبل حفظه */
   @Column({ type: 'timestamptz', nullable: true })
   approvedAt?: Date | null;
 
@@ -79,6 +80,43 @@ export class Loan {
     default: PayoutMethod.PAYROLL,
   })
   repaymentMethod!: PayoutMethod;
+
+  /** سُلّم مبلغه للموظف: لا يُخصم منه قسط قبله */
+  @Column({ name: 'is_disbursed', default: false })
+  isDisbursed!: boolean;
+
+  @Column({ name: 'disbursed_by_id', type: 'uuid', nullable: true })
+  disbursedById?: string | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'disbursed_by_id' })
+  disbursedBy?: User | null;
+
+  /** متى سُلّم (به يُقيَّد في المحاسبة) */
+  @Column({ name: 'disbursed_at', type: 'timestamptz', nullable: true })
+  disbursedAt?: Date | null;
+
+  /** من أين سُلّم مبلغه: cash أو bank_transfer */
+  @Column({
+    name: 'payout_payment_method',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  payoutPaymentMethod?: string | null;
+
+  /** أُلغي بعد اعتماده (الرفض قبل الاعتماد لا يضعه) */
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
+  /** كيف أعاد الموظف المبلغ حين أُلغي بعد تسليمه: cash أو bank_transfer */
+  @Column({
+    name: 'refund_method',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+  })
+  refundMethod?: string | null;
 
   @Column({ name: 'employee_id' })
   employeeId!: string;

@@ -20,6 +20,7 @@ import { EndOfService } from '../eos/entities/eos.entity';
 import { repayAdvance, repayLoan } from '../hr-settings/debt-repayment.util';
 import {
   advanceOutstanding,
+  isHandedOver,
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
@@ -210,6 +211,7 @@ export async function settlePayrollSources(
         : advanceOutstanding(debt);
     const inPayroll =
       !!debt &&
+      isHandedOver(debt) &&
       debt.repaymentMethod !== PayoutMethod.DIRECT &&
       (debt.status === LoanStatus.APPROVED ||
         debt.status === AdvanceStatus.APPROVED);

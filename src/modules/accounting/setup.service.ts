@@ -407,7 +407,7 @@ export class SetupService {
       });
     }
 
-    // ─── باقي السلف التي سُلّمت، وباقي القروض المعتمدة ───
+    // ─── باقي السلف التي سُلّمت، وباقي القروض التي سُلّمت ───
     const advances = await manager.find(Advance, {
       where: { tenantId, isDisbursed: true, status: AdvanceStatus.APPROVED },
     });
@@ -417,7 +417,7 @@ export class SetupService {
       });
     }
     const loans = await manager.find(Loan, {
-      where: { tenantId, status: LoanStatus.APPROVED },
+      where: { tenantId, isDisbursed: true, status: LoanStatus.APPROVED },
     });
     for (const loan of loans) {
       lines.add(SystemAccount.EMPLOYEE_LOANS, loanOutstanding(loan), {

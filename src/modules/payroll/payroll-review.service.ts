@@ -11,6 +11,8 @@ import { Salary } from '../salaries/entities/salary.entity';
 import { PayrollItem } from './entities/payroll-item.entity';
 import type { Payroll } from './entities/payroll.entity';
 import { PayrollService } from './payroll.service';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { penaltyLimitOf, totalLimitOf } from '../deduction/deduction-limits';
 
 /** ما يفسر فرق الصافي: أثره موجب (يزيده) أو سالب (ينقصه) */
 export interface PayrollChangeReason {
@@ -36,6 +38,9 @@ export type PayrollIssueKind =
   | 'no_bank_account'
   | 'no_national_id'
   | 'deferred_debt'
+  | 'penalty_limit'
+  | 'deductions_limit'
+  | 'undelivered_debt'
   | 'partial_month'
   | 'deleted';
 
@@ -116,6 +121,7 @@ export class PayrollReviewService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly payrolls: PayrollService,
+    private readonly settings: HrSettingsService,
   ) {}
 
   async review(id: string, tenantId: string): Promise<PayrollReview> {
@@ -202,7 +208,11 @@ export class PayrollReviewService {
       count: current.size,
       unchanged,
       changes,
-      issues: this.issues(payroll, items, salaries),
+      issues: this.issues(payroll, items, salaries, {
+        country: await this.settings.countryOf(tenantId),
+        decimals,
+        undelivered: await this.undelivered(payroll, tenantId),
+      }),
       outside,
       pending,
     };
@@ -212,6 +222,11 @@ export class PayrollReviewService {
     payroll: Payroll,
     items: PayrollItem[],
     salaries: Salary[],
+    legal: {
+      country: string;
+      decimals: number;
+      undelivered: Map<string, number>;
+    },
   ): PayrollIssue[] {
     const salaryOf = new Map(salaries.map((s) => [s.employeeId, s]));
     const issues: PayrollIssue[] = [];
@@ -253,8 +268,41 @@ export class PayrollReviewService {
       if (dec(item.deferredDebt).gt(0)) {
         add(
           'deferred_debt',
-          'warning',
+          'info',
           'جزء من أقساطه رُحّل لشهر قادم (حد الخصم)',
+        );
+      }
+      // حدود القانون تنبيه لا يوقف الصرف: القرار لصاحب العمل
+      const fines = dec(item.otherDeductions);
+      const penalty = salary
+        ? penaltyLimitOf(legal.country, salary, legal.decimals)
+        : null;
+      if (penalty && fines.gt(penalty.amount)) {
+        add(
+          'penalty_limit',
+          'info',
+          `خصوماته ${fines.toFixed(2)} أعلى من ${penalty.text} — ${penalty.law}`,
+        );
+      }
+      const total = fines
+        .plus(dec(item.loanDeduction))
+        .plus(dec(item.advanceDeduction));
+      const cap = salary
+        ? totalLimitOf(legal.country, salary, legal.decimals)
+        : null;
+      if (cap && total.gt(cap.amount)) {
+        add(
+          'deductions_limit',
+          'info',
+          `خصوماته وأقساطه ${total.toFixed(2)} أعلى من ${cap.text} — ${cap.law}`,
+        );
+      }
+      const waiting = legal.undelivered.get(item.employeeId);
+      if (waiting) {
+        add(
+          'undelivered_debt',
+          'info',
+          'له سلفة أو قرض معتمد لم يُسجَّل تسليمه: لا يُخصم منه حتى يُسلَّم',
         );
       }
       const monthDays = new Date(payroll.year, payroll.month, 0).getDate();
@@ -265,6 +313,28 @@ export class PayrollReviewService {
     return issues.sort(
       (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity],
     );
+  }
+
+  /** سلف وقروض معتمدة حلّ خصمها ولم يُسجَّل تسليم مبلغها */
+  private async undelivered(
+    payroll: Payroll,
+    tenantId: string,
+  ): Promise<Map<string, number>> {
+    if (payroll.isDisbursed) return new Map();
+    const rows = await this.dataSource.query<{ id: string; count: number }[]>(
+      `SELECT x."employee_id" AS id, COUNT(*)::int AS count FROM (
+         SELECT "employee_id", "startDate" AS due, "status"::text AS status
+           FROM loans WHERE "tenant_id" = $1 AND NOT "is_disbursed"
+            AND "approvedAt" IS NOT NULL AND "repayment_method" = 'payroll'
+         UNION ALL
+         SELECT "employee_id", "repaymentDate", "status"::text
+           FROM advances WHERE "tenant_id" = $1 AND NOT "is_disbursed"
+            AND "approved_at" IS NOT NULL AND "repayment_method" = 'payroll') x
+        WHERE x.status = 'approved' AND x.due <= $2::date
+        GROUP BY x."employee_id"`,
+      [tenantId, monthEndKey(payroll)],
+    );
+    return new Map(rows.map((row) => [row.id, row.count]));
   }
 
   /** بنود الشهر السابق في نطاق هذا المسير (كل مسيراته: شركة وفروع ونهائي) */

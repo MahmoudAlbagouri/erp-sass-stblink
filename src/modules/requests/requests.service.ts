@@ -39,7 +39,12 @@ import {
   scopedEmployeeIds,
 } from '../branches/branch-scope';
 import {
+  requestStateOf,
+  type RequestState,
+} from '../../common/utils/request-state.util';
+import {
   attachPaidPayrolls,
+  isPaidOut,
   type PaidPayrollRef,
   paidWithPayrollText,
 } from '../../common/utils/payroll-payout.util';
@@ -131,12 +136,12 @@ const RULES: Record<RequestType, TypeRule> = {
   },
   bonus: {
     label: 'مكافأة',
-    approve: PERMS.BONUS_UPDATE.name,
+    approve: PERMS.BONUS_APPROVE.name,
     view: PERMS.BONUS_VIEW.name,
   },
   deduction: {
     label: 'خصم',
-    approve: PERMS.DEDUCTION_UPDATE.name,
+    approve: PERMS.DEDUCTION_APPROVE.name,
     view: PERMS.DEDUCTION_VIEW.name,
   },
 };
@@ -188,6 +193,8 @@ export interface RequestDetail {
   typeLabel: string;
   id: string;
   status: string;
+  /** كلمة موحّدة للسلفة والقرض والمكافأة والخصم (تفرّق الملغي عن المرفوض) */
+  state?: RequestState;
   createdAt: Date;
   reason: string | null;
   fields: RequestField[];
@@ -378,6 +385,7 @@ export class RequestsService {
       typeLabel: rule.label,
       id,
       status: loaded.status,
+      ...(loaded.state && { state: loaded.state }),
       createdAt: loaded.createdAt,
       reason: loaded.reason,
       fields: loaded.fields,
@@ -668,6 +676,7 @@ export class RequestsService {
           ...NOTHING,
           employeeId: advance.employeeId,
           status: advance.status,
+          state: requestStateOf(advance),
           createdAt: advance.createdAt,
           reason: advance.reason ?? null,
           fields: [
@@ -710,6 +719,7 @@ export class RequestsService {
           ...NOTHING,
           employeeId: loan.employeeId,
           status: loan.status,
+          state: requestStateOf(loan),
           createdAt: loan.createdAt,
           reason: loan.reason ?? null,
           fields: [
@@ -868,6 +878,7 @@ export class RequestsService {
           ...NOTHING,
           employeeId: bonus.employeeId,
           status: bonus.status,
+          state: requestStateOf({ ...bonus, paid: isPaidOut(bonus) }),
           createdAt: bonus.createdAt,
           reason: bonus.notes ?? null,
           fields: [
@@ -886,6 +897,7 @@ export class RequestsService {
           ...NOTHING,
           employeeId: deduction.employeeId,
           status: deduction.status,
+          state: requestStateOf(deduction),
           createdAt: deduction.createdAt,
           reason: deduction.notes ?? null,
           fields: [
@@ -922,6 +934,7 @@ export class RequestsService {
 interface LoadedRequest {
   employeeId: string;
   status: string;
+  state?: RequestState;
   createdAt: Date;
   reason: string | null;
   fields: RequestField[];

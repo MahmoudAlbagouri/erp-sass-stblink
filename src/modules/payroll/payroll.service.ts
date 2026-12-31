@@ -67,6 +67,7 @@ import {
 } from '../hr-settings/debt-cap.util';
 import {
   advanceOutstanding,
+  isHandedOver,
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
@@ -820,7 +821,8 @@ export class PayrollService {
     const debts = new Map<string, DebtDue[]>();
     const owe = (employeeId: string, due: DebtDue) =>
       debts.set(employeeId, [...(debts.get(employeeId) ?? []), due]);
-    for (const loan of activeLoans) {
+    // مبلغ لم يُسلَّم بعد لا يُسترد من راتب صاحبه
+    for (const loan of activeLoans.filter(isHandedOver)) {
       const left = loanOutstanding(loan);
       if (left.lte(0)) continue;
       owe(loan.employeeId, {
@@ -829,7 +831,7 @@ export class PayrollService {
         due: Decimal.min(loan.monthlyInstallment, left),
       });
     }
-    for (const advance of advances) {
+    for (const advance of advances.filter(isHandedOver)) {
       owe(advance.employeeId, {
         kind: 'advance',
         id: advance.id,
@@ -899,7 +901,11 @@ export class PayrollService {
       // السلف والقروض معاً لا تتجاوز نسبتها من إجمالي الراتب، والباقي يُرحَّل
       const debt = allocateDebt(
         debts.get(emp.id) ?? [],
-        debtCapOf(wage, hrPolicy.debtDeductionPercent, decimals),
+        debtCapOf(
+          hrPolicy.debtDeductionOf === 'basic' ? basic : wage,
+          hrPolicy.debtDeductionPercent,
+          decimals,
+        ),
         decimals,
       );
       const debtLines = debt.lines.map((line): PayrollDebtLine => {

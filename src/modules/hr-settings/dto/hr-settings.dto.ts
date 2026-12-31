@@ -97,12 +97,16 @@ export class UpdateHrSettingsDto {
   @Min(0)
   minLoanAmount?: number | null;
 
-  /** أقصى خصم شهري للسلف والقروض معاً % من إجمالي الراتب */
+  /**
+   * أقصى خصم شهري للسلف والقروض معاً % من إجمالي الراتب (null = حد قانون دولة
+   * الشركة، أو 25% حيث لا حد)
+   */
   @IsOptional()
+  @ValidateIf((_, value) => value !== null)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(1)
   @Max(100)
-  debtDeductionPercent?: number;
+  debtDeductionPercent?: number | null;
 
   /** القرض لا يتجاوز مكافأة نهاية الخدمة المستحقة (إلا بصلاحية التجاوز) */
   @IsOptional()

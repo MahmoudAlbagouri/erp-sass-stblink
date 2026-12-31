@@ -251,6 +251,8 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   paidAmount: 'المسدَّد',
   repaidAmount: 'المسترد',
   approvedAt: 'وقت الاعتماد',
+  cancelledAt: 'وقت الإلغاء',
+  refundMethod: 'طريقة إرجاع المبلغ',
   payoutDate: 'تاريخ الصرف',
   payoutMethod: 'طريقة الصرف',
   repaymentMethod: 'طريقة السداد',

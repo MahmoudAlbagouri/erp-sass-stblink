@@ -122,6 +122,16 @@ export const SA: LaborProfile = {
     of: 'total',
     law: 'نظام العمل: استرداد قروض صاحب العمل لا يتجاوز 10% من الأجر',
   },
+  penalties: {
+    days: 5,
+    of: 'total',
+    law: 'نظام العمل، المادة 70',
+  },
+  deductionsTotal: {
+    percent: 50,
+    of: 'total',
+    law: 'نظام العمل، المادة 93',
+  },
   bank: { iban: true, length: 24 },
   reviewedOn: REVIEWED,
 };
@@ -216,6 +226,16 @@ export const AE: LaborProfile = {
     nightTo: '04:00',
     law: 'مرسوم بقانون 33/2021 م19: +25%، ومن 10 مساءً إلى 4 فجراً +50%، والراحة +50% أو يوم بديل',
   },
+  penalties: {
+    percent: 5,
+    of: 'total',
+    law: 'المرسوم بقانون 33 لسنة 2021، المادة 25',
+  },
+  deductionsTotal: {
+    percent: 50,
+    of: 'total',
+    law: 'المرسوم بقانون 33 لسنة 2021، المادة 25',
+  },
   bank: { iban: true, length: 23 },
   reviewedOn: REVIEWED,
 };
@@ -290,6 +310,11 @@ export const KW: LaborProfile = {
     of: 'total',
     law: 'قانون العمل 6 لسنة 2010، المادة 59: لا يتجاوز 10% من الأجر',
   },
+  penalties: {
+    days: 5,
+    of: 'total',
+    law: 'قانون العمل 6 لسنة 2010، المادة 38',
+  },
   bank: { iban: true, length: 30 },
   reviewedOn: REVIEWED,
 };
@@ -342,6 +367,16 @@ export const QA: LaborProfile = {
     percent: 10,
     of: 'total',
     law: 'قانون العمل 14 لسنة 2004، المادة 70: لا يتجاوز 10% من الأجر',
+  },
+  penalties: {
+    days: 5,
+    of: 'total',
+    law: 'قانون العمل 14 لسنة 2004، المادة 60',
+  },
+  deductionsTotal: {
+    percent: 50,
+    of: 'total',
+    law: 'قانون العمل 14 لسنة 2004، المادة 70',
   },
   bank: { iban: true, length: 29 },
   reviewedOn: REVIEWED,
@@ -424,6 +459,16 @@ export const BH: LaborProfile = {
   salaryTax: false,
   annualLeave: { days: 30 },
   overtimePercent: 125,
+  loanDeduction: {
+    percent: 10,
+    of: 'total',
+    law: 'قانون العمل 36 لسنة 2012، المادة 44: لا يتجاوز 10% من الأجر',
+  },
+  penalties: {
+    days: 5,
+    of: 'total',
+    law: 'قانون العمل 36 لسنة 2012، المادة 78',
+  },
   bank: { iban: true, length: 22 },
   reviewedOn: REVIEWED,
 };
@@ -525,6 +570,11 @@ export const OM: LaborProfile = {
     percent: 25,
     of: 'total',
     law: 'قانون العمل (المرسوم 53/2023)، المادة 96: ربع الأجر',
+  },
+  penalties: {
+    days: 5,
+    of: 'total',
+    law: 'قانون العمل (المرسوم 53/2023)، المادة 65',
   },
   bank: { iban: true, length: 23 },
   reviewedOn: REVIEWED,

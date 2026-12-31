@@ -350,7 +350,7 @@ export class ApprovalsService {
     ref: RequestRef,
     actorUserId: string | null | undefined,
     status: 'approved' | 'rejected',
-    notes?: string | null,
+    reason: { notes?: string | null; reasonCode?: RejectReason | null } = {},
   ): Promise<void> {
     const manager = this.dataSource.manager;
     const repo = manager.getRepository(RequestApproval);
@@ -371,7 +371,8 @@ export class ApprovalsService {
         decidedByName: await this.userName(manager, actorUserId),
         capacity: 'permission' as const,
         decidedAt: new Date(),
-        notes: notes?.trim() || null,
+        notes: reason.notes?.trim() || null,
+        reasonCode: status === 'rejected' ? (reason.reasonCode ?? null) : null,
       }),
     );
   }

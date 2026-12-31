@@ -134,6 +134,8 @@ describe('Payroll payouts (e2e)', () => {
       startDate: new Date(day(first, 1)),
       status: 'approved',
       approvedAt: new Date(),
+      isDisbursed: true,
+      disbursedAt: new Date(),
       ...extra,
     } as Partial<Loan>);
 

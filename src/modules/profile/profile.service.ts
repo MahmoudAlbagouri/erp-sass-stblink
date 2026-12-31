@@ -21,11 +21,20 @@ import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import Decimal from 'decimal.js';
-import { isPaidOut } from '../../common/utils/payroll-payout.util';
+import { Settlement } from '../settlements/entities/settlement.entity';
 import {
+  attachPaidPayrolls,
+  isPaidOut,
+} from '../../common/utils/payroll-payout.util';
+import {
+  isHandedOver,
   advanceOutstanding,
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
+import {
+  dayKeyInZone,
+  tenantTimezoneOf,
+} from '../../common/utils/timezone.util';
 import { calculateDurationDays, dayKeyOf } from '../../common/utils/date.utils';
 
 export interface LeaveAnalysis {
@@ -36,6 +45,9 @@ export interface LeaveAnalysis {
   usagePercentage: number;
   breakdown: Partial<Record<LeaveType, number>>;
 }
+
+/** كم سلفة وقرضاً يعرضها الملف */
+const RECENT_DEBTS = 5;
 
 @Injectable()
 export class ProfileService {
@@ -49,6 +61,8 @@ export class ProfileService {
     @InjectRepository(Advance) private advanceRepo: Repository<Advance>,
     @InjectRepository(Loan) private loanRepo: Repository<Loan>,
     @InjectRepository(Bonus) private bonusRepo: Repository<Bonus>,
+    @InjectRepository(Settlement)
+    private settlementRepo: Repository<Settlement>,
     private readonly accrual: LeaveAccrualService,
   ) {}
 
@@ -179,6 +193,7 @@ export class ProfileService {
           : null,
         stats: financialStats,
         bonuses: await this.getBonuses(employee),
+        settlements: await this.getSettlements(employee),
         rejectedLoans: rejectedLoans, // ✅ إضافة القروض المرفوضة
         rejectedAdvances: rejectedAdvances, // ✅ إضافة السلف المرفوضة
       },
@@ -237,6 +252,44 @@ export class ProfileService {
     return {
       total: items
         .reduce((sum, bonus) => sum.plus(bonus.amount), new Decimal(0))
+        .toNumber(),
+      items,
+    };
+  }
+
+  /** بدل إجازاته المصروف: مباشرة أو مع مسير (ما لم يُصرف بعد لا يظهر) */
+  private async getSettlements({ id: employeeId, tenantId }: Employee) {
+    const manager = this.settlementRepo.manager;
+    const rows = (
+      await this.settlementRepo.find({
+        where: { employeeId, tenantId },
+        order: { settlementDate: 'DESC', createdAt: 'DESC' },
+      })
+    ).filter(isPaidOut);
+    await attachPaidPayrolls(manager, tenantId, rows);
+    const timezone = await tenantTimezoneOf(manager, tenantId);
+    const items = rows.map((row) => {
+      const paidAt = row.disbursedAt ?? row.paidPayroll?.disbursedAt ?? null;
+      return {
+        id: row.id,
+        type: row.settlementType,
+        days: Number(row.unusedLeaveDays),
+        amount: Number(row.totalAmount),
+        settlementDate: dayKeyOf(row.settlementDate),
+        /** يوم الصرف الفعلي بمنطقة الشركة */
+        paidOn: paidAt ? dayKeyInZone(paidAt, timezone) : null,
+        /** شهر المسير الذي صُرف معه؛ null = صُرف مباشرة */
+        payroll: row.paidPayroll
+          ? { month: row.paidPayroll.month, year: row.paidPayroll.year }
+          : null,
+        paymentMethod: row.paidPayroll
+          ? null
+          : (row.payoutPaymentMethod ?? null),
+      };
+    });
+    return {
+      total: items
+        .reduce((sum, item) => sum.plus(item.amount), new Decimal(0))
         .toNumber(),
       items,
     };
@@ -331,6 +384,7 @@ export class ProfileService {
         salary: null,
         stats: { pendingAdvances: 0, pendingLoans: 0, totalDebt: 0 },
         bonuses: { total: 0, items: [] },
+        settlements: { total: 0, items: [] },
         rejectedLoans: [],
         rejectedAdvances: [],
       },
@@ -344,7 +398,6 @@ export class ProfileService {
         status: In([AdvanceStatus.PENDING, AdvanceStatus.APPROVED]),
       },
       order: { createdAt: 'DESC' },
-      take: 5,
     });
 
     const activeLoans = await this.loanRepo.find({
@@ -353,17 +406,21 @@ export class ProfileService {
         status: In([LoanStatus.PENDING, LoanStatus.APPROVED]),
       },
       order: { createdAt: 'DESC' },
-      take: 5,
     });
 
-    const totalPendingAdvances = activeAdvances.reduce(
-      (sum, a) => sum.plus(advanceOutstanding(a)),
-      new Decimal(0),
-    );
-
-    // المتبقي بما سُدد فعلاً: من المسير أو بالتحصيل المباشر
-    const totalDebt = activeLoans
-      .reduce((sum, l) => sum.plus(loanOutstanding(l)), totalPendingAdvances)
+    // عليه ما استلمه ولم يسدده: طلب معلّق أو معتمد لم يُسلَّم ليس ديناً بعد.
+    // والمتبقي بما سُدد فعلاً: من المسير أو بالتحصيل المباشر
+    const pending: (AdvanceStatus | LoanStatus)[] = [
+      AdvanceStatus.PENDING,
+      LoanStatus.PENDING,
+    ];
+    const owed = (row: Advance | Loan) =>
+      !pending.includes(row.status) && isHandedOver(row);
+    const totalDebt = [
+      ...activeAdvances.filter(owed).map(advanceOutstanding),
+      ...activeLoans.filter(owed).map(loanOutstanding),
+    ]
+      .reduce((sum, left) => sum.plus(left), new Decimal(0))
       .toNumber();
 
     return {
@@ -374,14 +431,16 @@ export class ProfileService {
         pendingAdvancesCount: activeAdvances.length,
         activeLoansCount: activeLoans.length,
       },
-      recentAdvances: activeAdvances.map((a) => ({
+      recentAdvances: activeAdvances.slice(0, RECENT_DEBTS).map((a) => ({
         id: a.id,
         amount: a.amount,
         status: a.status,
         requestedAt: a.createdAt,
         repaymentDate: a.repaymentDate,
+        /** استلم المبلغ (المعتمد قبل تسليمه لا يُحسب ديناً) */
+        delivered: owed(a),
       })),
-      recentLoans: activeLoans.map((l) => ({
+      recentLoans: activeLoans.slice(0, RECENT_DEBTS).map((l) => ({
         id: l.id,
         totalAmount: l.totalAmount,
         monthlyInstallment: l.monthlyInstallment,
@@ -393,6 +452,7 @@ export class ProfileService {
         ),
         status: l.status,
         startDate: l.startDate,
+        delivered: owed(l),
       })),
     };
   }

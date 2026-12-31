@@ -16,11 +16,16 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { advanceOutstanding } from '../hr-settings/employment-rules.service';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { DisburseDto } from '../../common/dto/disburse.dto';
+import { requestStateText } from '../../common/utils/request-state.util';
+import { PAYOUT_PAYMENT_LABEL } from '../../common/enums/payout.enums';
 import {
+  CancelDebtDto,
   CancelDebtPaymentDto,
   CollectDebtDto,
   RepaymentMethodDto,
 } from '../hr-settings/dto/debt-payment.dto';
+import type { Advance } from './entities/advance.entity';
 import { AdvancesService } from './advances.service';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
 import { DecideRequestDto } from '../approvals/dto/approvals.dto';
@@ -48,6 +53,19 @@ import {
 } from '../../common/utils/format.util';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 
+/** سُلّم المبلغ: متى وكيف */
+const handoverText = (debt: Advance): string => {
+  if (!debt.isDisbursed) return 'لم يُسلَّم';
+  const how = PAYOUT_PAYMENT_LABEL[debt.payoutPaymentMethod ?? ''];
+  return [
+    'سُلّم',
+    debt.disbursedAt ? formatDate(debt.disbursedAt) : null,
+    how ?? null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+};
+
 @ApiTags(apiTag('ADVANCES'))
 @Controller('advances')
 @UseGuards(JwtAuthGuard, SubscriptionGuard) // ✅ تفعيل حراس الاشتراك والمصادقة
@@ -57,18 +75,6 @@ export class AdvancesController {
     private readonly reportService: ReportService,
     private readonly debts: DebtPaymentsService,
   ) {}
-
-  /** تأكيد تسليم السلفة للموظف خارج المسير (السداد يبقى خصماً من الراتب) */
-  @Patch(':id/disburse')
-  @Permissions(PERMS.ADVANCE_APPROVE)
-  @RequiresFeature(FEATURES.ADVANCES_MODULE)
-  @UseGuards(PermissionsGuard)
-  async disburse(
-    @Param('id') id: string,
-    @CurrentUser() user: CurrentUserData,
-  ) {
-    return this.advancesService.disburseAdvance(id, user.tenantId, user.id);
-  }
 
   /** طلب سلفة للموظف الحالي */
   @Post('my-advances')
@@ -128,6 +134,7 @@ export class AdvancesController {
       { header: 'السبب', key: 'reason', note: true },
       { header: 'تاريخ السداد', key: 'repaymentDate' },
       { header: 'الحالة', key: 'status' },
+      { header: 'تسليم المبلغ', key: 'handover' },
       { header: 'تاريخ الطلب', key: 'createdAt' },
     ];
 
@@ -142,16 +149,8 @@ export class AdvancesController {
       reason: adv.reason || '-',
       repaymentDate: adv.repaymentDate ? formatDate(adv.repaymentDate) : '-',
       // ✅ الإصلاح: استخدام String() لتجنب خطأ enum comparison
-      status:
-        String(adv.status) === 'pending'
-          ? 'معلقة'
-          : String(adv.status) === 'approved'
-            ? 'معتمدة'
-            : String(adv.status) === 'rejected'
-              ? 'مرفوضة'
-              : String(adv.status) === 'paid'
-                ? 'مدفوعة'
-                : '-',
+      status: requestStateText(adv),
+      handover: handoverText(adv),
       createdAt: formatDate(adv.createdAt),
     }));
 
@@ -206,16 +205,11 @@ export class AdvancesController {
       },
       {
         label: 'الحالة',
-        value:
-          String(advance.status) === 'pending'
-            ? 'معلقة'
-            : String(advance.status) === 'approved'
-              ? 'معتمدة'
-              : String(advance.status) === 'rejected'
-                ? 'مرفوضة'
-                : String(advance.status) === 'paid'
-                  ? 'مدفوعة'
-                  : '-',
+        value: requestStateText(advance),
+      },
+      {
+        label: 'تسليم المبلغ',
+        value: handoverText(advance),
       },
       {
         label: 'تاريخ الطلب',
@@ -254,6 +248,37 @@ export class AdvancesController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.advancesService.updateStatus(id, dto, { ...user, tenantId });
+  }
+
+  /** تسجيل تسليم مبلغ السلفة للموظف (نقداً أو تحويلاً) بقيده */
+  @Patch(':id/disburse')
+  @Permissions(PERMS.ADVANCE_APPROVE)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  disburse(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DisburseDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.advancesService.disburse(id, dto?.paymentMethod, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** إلغاء سلفة معتمدة لم يُسدَّد منها شيء (إن سُلّم المبلغ فقد أعاده الموظف) */
+  @Patch(':id/cancel')
+  @Permissions(PERMS.ADVANCE_APPROVE)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDebtDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.advancesService.cancel(id, dto, { ...user, tenantId });
   }
 
   /** ما حُصّل من الموظف مباشرة لهذه السلفة (والملغى بسببه) */

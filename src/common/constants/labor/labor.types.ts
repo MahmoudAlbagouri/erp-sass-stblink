@@ -293,6 +293,13 @@ export interface LaborProfile {
   overtime?: OvertimeLaw;
   /** أقصى ما يُخصم لاسترداد قروض صاحب العمل بالقانون (للتنبيه) */
   loanDeduction?: { percent: number; of: WageBase; law: string };
+  /** أقصى ما يُخصم جزاءاتٍ في الشهر: أجر أيام أو نسبة (للتنبيه؛ غيابه = لم يُؤكَّد) */
+  penalties?: { law: string; of: 'basic' | 'total' } & (
+    | { days: number }
+    | { percent: number }
+  );
+  /** أقصى مجموع لما يُخصم من الأجر في الشهر (للتنبيه؛ غيابه = لم يُؤكَّد) */
+  deductionsTotal?: { percent: number; of: 'basic' | 'total'; law: string };
   bank: BankAccountRule;
   /** آخر مراجعة لأرقامها (YYYY-MM): تُذكَّر الشركة بمراجعتها بعد سنة */
   reviewedOn: string;

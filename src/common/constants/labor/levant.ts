@@ -63,6 +63,11 @@ export const JO: LaborProfile = {
     of: 'total',
     law: 'قانون العمل 8 لسنة 1996، المادة 47: القسط لا يتجاوز 10% من الأجر',
   },
+  penalties: {
+    days: 3,
+    of: 'total',
+    law: 'قانون العمل 8 لسنة 1996، المادة 48',
+  },
   bank: { iban: true, length: 30 },
   reviewedOn: REVIEWED,
 };
@@ -261,6 +266,16 @@ export const SY: LaborProfile = {
     ],
   },
   overtimePercent: 125,
+  loanDeduction: {
+    percent: 20,
+    of: 'total',
+    law: 'قانون العمل 17 لسنة 2010، المادة 83: لا يتجاوز 20% من الأجر',
+  },
+  penalties: {
+    days: 5,
+    of: 'basic',
+    law: 'قانون العمل 17 لسنة 2010، المادة 98',
+  },
   bank: {
     iban: false,
     label: 'رقم الحساب البنكي',
@@ -310,6 +325,11 @@ export const YE: LaborProfile = {
   salaryTax: true,
   annualLeave: { days: 30 },
   overtimePercent: 150,
+  penalties: {
+    percent: 20,
+    of: 'basic',
+    law: 'قانون العمل 5 لسنة 1995، المادة 93',
+  },
   bank: { iban: true, length: 30 },
   reviewedOn: REVIEWED,
 };
@@ -343,6 +363,16 @@ export const PS: LaborProfile = {
     percent: 10,
     of: 'basic',
     law: 'قانون العمل 7 لسنة 2000، المادة 83: الحسم لا يتجاوز 10% من الأساسي',
+  },
+  penalties: {
+    days: 3,
+    of: 'total',
+    law: 'قانون العمل 7 لسنة 2000، المادة 84',
+  },
+  deductionsTotal: {
+    percent: 15,
+    of: 'basic',
+    law: 'قانون العمل 7 لسنة 2000، المادة 83',
   },
   bank: { iban: true, length: 29 },
   reviewedOn: REVIEWED,

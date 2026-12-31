@@ -147,6 +147,16 @@ export const EG: LaborProfile = {
     nightTo: '06:00',
     law: 'قانون العمل 14/2025: +35% نهاراً و+70% ليلاً، والراحة والعطلة الرسمية أجر مضاعف',
   },
+  loanDeduction: {
+    percent: 10,
+    of: 'total',
+    law: 'قانون العمل 14 لسنة 2025، المادة 113: لا يتجاوز 10% من الأجر',
+  },
+  penalties: {
+    days: 5,
+    of: 'basic',
+    law: 'قانون العمل 14 لسنة 2025، المادة 143',
+  },
   bank: { iban: true, length: 29 },
   reviewedOn: REVIEWED,
 };

@@ -19,6 +19,7 @@ export type FollowupKind =
   | 'no_bank_account'
   | 'incomplete_file'
   | 'unpaid_advance'
+  | 'undelivered_loan'
   | 'loan_collection'
   | 'advance_collection'
   | 'unpaid_bonus'
@@ -191,6 +192,18 @@ const RULES: Rule[] = [
       `r."status" = 'approved' AND $2::date IS NOT NULL`,
     ),
   },
+  // قرض معتمد لم يُسلَّم مبلغه: لا يُخصم منه قسط حتى يُسجَّل تسليمه
+  {
+    kind: 'undelivered_loan',
+    permission: PERMS.LOAN_VIEW,
+    feature: FEATURES.LOANS_MODULE,
+    sql: paymentRule(
+      'loans',
+      'approvedAt',
+      'totalAmount',
+      `r."status" = 'approved' AND $2::date IS NOT NULL`,
+    ),
+  },
   // أقساط وسلف تُحصَّل مباشرة حلّ موعدها ولم تُسجَّل
   {
     kind: 'loan_collection',
@@ -201,7 +214,7 @@ const RULES: Rule[] = [
                    FLOOR(r."paid_amount" / NULLIF(r."monthlyInstallment", 0))::int))::date AS due,
                  ${LOAN_DUE} AS amount, NULL::text[] AS missing
             FROM loans r JOIN employees e ON e."id" = r."employee_id"
-           WHERE ${VISIBLE} AND r."status" = 'approved'
+           WHERE ${VISIBLE} AND r."status" = 'approved' AND r."is_disbursed"
              AND r."repayment_method" = 'direct' AND r."startDate" <= $2::date
              AND ${LOAN_DUE} > 0`,
   },

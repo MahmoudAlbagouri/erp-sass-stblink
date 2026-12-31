@@ -37,7 +37,10 @@ export class CreateDeductionDto {
   @IsOptional()
   notes?: string;
 
-  // ✅ السماح بتحديد الحالة عند الإنشاء (اختياري)
+  /**
+   * pending (الافتراضي) أو active لمن يملك صلاحية الاعتماد. في التعديل لا
+   * تتغير: للاعتماد والإلغاء مسارهما
+   */
   @IsEnum(DeductionStatus)
   @IsOptional()
   status?: DeductionStatus;

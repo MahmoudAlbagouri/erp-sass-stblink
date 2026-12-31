@@ -6,6 +6,8 @@ import {
   Body,
   Patch,
   Param,
+  ParseUUIDPipe,
+  Query,
   Delete,
   UseGuards,
   Res,
@@ -15,11 +17,15 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { DeductionsService } from './deduction.service';
 import { CreateDeductionDto } from './dto/create-deduction.dto';
+import { DeductionLimitsQueryDto } from './dto/deduction-limits.dto';
 import { UpdateDeductionDto } from './dto/update-deduction.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SubscriptionGuard } from '../../common/guards/subscription.guard'; // ✅ استيراد الحارس
-import { Permissions } from '../../common/decorators/permissions.decorator';
+import {
+  AnyPermission,
+  Permissions,
+} from '../../common/decorators/permissions.decorator';
 import { RequiresFeature } from '../../common/decorators/requires-feature.decorator'; // ✅ استيراد ديكوراتور الميزة
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { CurrentCurrency } from '../../common/decorators/current-currency.decorator';
@@ -34,12 +40,19 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
-import { DeductionStatus } from './entities/deduction.entity';
+import { DecideDeductionDto } from '../approvals/dto/money-decision.dto';
+import { requestStateText } from '../../common/utils/request-state.util';
 import {
   formatAmount,
   formatDate,
   formatMoney,
 } from '../../common/utils/format.util';
+
+/** يملك صلاحية الاعتماد (أو مدير الشركة) */
+const mayApprove = (user: CurrentUserData): boolean =>
+  user.isSuperAdmin ||
+  user.isSystemAdmin ||
+  !!user.permissions?.includes(PERMS.DEDUCTION_APPROVE.name);
 
 @ApiTags(apiTag('DEDUCTIONS'))
 @Controller('deductions')
@@ -60,7 +73,9 @@ export class DeductionsController {
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.deductionsService.create(dto, tenantId, user.id);
+    return this.deductionsService.create(dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
   }
 
   // ✅ مسار التصدير الجماعي للخصومات
@@ -91,7 +106,7 @@ export class DeductionsController {
     const formattedData = data.map((d) => ({
       employeeName: d.employee?.fullName || '-',
       name: d.name,
-      status: this.getStatusLabel(d.status),
+      status: requestStateText(d),
       totalAmount: formatAmount(d.totalAmount),
       monthlyAmount: formatAmount(d.monthlyAmount),
       installmentsCount: d.installmentsCount,
@@ -128,7 +143,7 @@ export class DeductionsController {
       { label: 'كود الموظف', value: deduction.employee?.employeeCode || '-' },
       { label: 'المسمى الوظيفي', value: deduction.employee?.jobTitle || '-' },
       { label: 'نوع الخصم', value: deduction.name },
-      { label: 'الحالة', value: this.getStatusLabel(deduction.status) },
+      { label: 'الحالة', value: requestStateText(deduction) },
       {
         label: 'إجمالي المبلغ',
         value: formatMoney(deduction.totalAmount, currency),
@@ -169,6 +184,24 @@ export class DeductionsController {
     return this.deductionsService.findAll(tenantId);
   }
 
+  /** حد الجزاءات في قانون الدولة لموظف في شهر، وما عليه فيه (للتنبيه) */
+  @Get('limits/:employeeId')
+  @AnyPermission(PERMS.DEDUCTION_CREATE, PERMS.DEDUCTION_UPDATE)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  limits(
+    @Param('employeeId', ParseUUIDPipe) employeeId: string,
+    @Query() query: DeductionLimitsQueryDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.deductionsService.limits(
+      tenantId,
+      employeeId,
+      query.date,
+      query.excludeId,
+    );
+  }
+
   /** خصم واحد */
   @Get(':id')
   @Permissions(PERMS.DEDUCTION_VIEW)
@@ -189,22 +222,24 @@ export class DeductionsController {
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.deductionsService.update(id, dto, tenantId, user.id);
+    return this.deductionsService.update(id, dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
   }
 
   // ✅ Endpoint جديد لتغيير حالة الخصم
   /** تغيير حالة خصم (نشط، مكتمل، ملغي) */
   @Patch(':id/status')
-  @Permissions(PERMS.DEDUCTION_UPDATE)
+  @Permissions(PERMS.DEDUCTION_APPROVE)
   @RequiresFeature(FEATURES.DEDUCTIONS_MODULE) // ✅ حماية تغيير الحالة
   @UseGuards(PermissionsGuard)
   updateStatus(
     @Param('id') id: string,
-    @Body('status') status: DeductionStatus,
+    @Body() dto: DecideDeductionDto,
     @CurrentTenantId() tenantId: string,
     @CurrentUser() user: CurrentUserData,
   ) {
-    return this.deductionsService.updateStatus(id, status, tenantId, user.id);
+    return this.deductionsService.updateStatus(id, dto, tenantId, user.id);
   }
 
   /** حذف خصم */
@@ -214,21 +249,5 @@ export class DeductionsController {
   @UseGuards(PermissionsGuard)
   remove(@Param('id') id: string, @CurrentTenantId() tenantId: string) {
     return this.deductionsService.remove(id, tenantId);
-  }
-
-  // ✅ دالة مساعدة لترجمة الحالة
-  private getStatusLabel(status: DeductionStatus): string {
-    switch (status) {
-      case DeductionStatus.PENDING:
-        return 'معلق';
-      case DeductionStatus.ACTIVE:
-        return 'نشط';
-      case DeductionStatus.COMPLETED:
-        return 'مكتمل';
-      case DeductionStatus.CANCELLED:
-        return 'ملغي';
-      default:
-        return status;
-    }
   }
 }

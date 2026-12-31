@@ -49,6 +49,10 @@ export interface HrPolicy {
   /** لم تضبطها الشركة: حُسمت من دولتها */
   incomeTaxAuto: boolean;
   debtDeductionPercent: number;
+  /** لم تحدده الشركة: يتبع قانون دولتها */
+  debtDeductionAuto: boolean;
+  /** النسبة من إجمالي الراتب، أو من الأساسي حيث نص القانون على ذلك */
+  debtDeductionOf: 'basic' | 'total';
   /** ما ضبطته الشركة لأقل قرض (null = minLoan الدولة) */
   minLoanAmount: number | null;
   /** أقل قرض ساري: ما ضبطته، وإلا أقل قرض في دولتها (0 = بلا حد) */
@@ -91,7 +95,7 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   insuranceMaxBase: null,
   incomeTaxEnabled: null,
   minLoanAmount: null,
-  debtDeductionPercent: 25,
+  debtDeductionPercent: null,
   loanEosLimit: true,
   requestEligibilityDays: 5,
   approvalMode: 'single',
@@ -105,6 +109,9 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   wpsRoutingCode: null,
   wpsReference: null,
 };
+
+/** حد خصم السلف والقروض حيث لا حد في قانون الدولة */
+const DEFAULT_DEBT_PERCENT = 25;
 
 const num = (value: unknown): number => Number(value);
 const numOrNull = (value: unknown): number | null =>
@@ -126,6 +133,8 @@ export class HrSettingsService {
     const registered = await this.registeredCountry(tenantId, manager);
     const country = getCountry(registered).code;
     const saved = row ?? DEFAULTS;
+    // شركة بلا دولة مسجلة لا يُفترض لها قانون
+    const legalDebt = registered ? getLabor(country).loanDeduction : undefined;
     return {
       country,
       // أرقام غير مؤكدة، أو شركة بلا دولة: لا يُخصم من راتب أحد حتى تفعّلها الشركة
@@ -147,7 +156,16 @@ export class HrSettingsService {
       incomeTaxAuto: saved.incomeTaxEnabled === null,
       minLoanAmount: numOrNull(saved.minLoanAmount),
       minLoan: numOrNull(saved.minLoanAmount) ?? getLabor(country).minLoan ?? 0,
-      debtDeductionPercent: num(saved.debtDeductionPercent),
+      debtDeductionPercent: num(
+        saved.debtDeductionPercent ??
+          legalDebt?.percent ??
+          DEFAULT_DEBT_PERCENT,
+      ),
+      debtDeductionAuto: saved.debtDeductionPercent === null,
+      debtDeductionOf:
+        saved.debtDeductionPercent === null && legalDebt?.of === 'basic'
+          ? 'basic'
+          : 'total',
       loanEosLimit: saved.loanEosLimit,
       requestEligibilityDays: saved.requestEligibilityDays,
       approvalMode: saved.approvalMode,
@@ -188,6 +206,8 @@ export class HrSettingsService {
       insuranceAuto,
       incomeTaxEnabled,
       incomeTaxAuto,
+      debtDeductionPercent,
+      debtDeductionAuto,
       country,
       ...current
     } = await this.get(tenantId);
@@ -227,6 +247,12 @@ export class HrSettingsService {
           dto.insuranceEnabled ?? (insuranceAuto ? null : insuranceEnabled),
         incomeTaxEnabled:
           dto.incomeTaxEnabled ?? (incomeTaxAuto ? null : incomeTaxEnabled),
+        debtDeductionPercent:
+          dto.debtDeductionPercent === undefined
+            ? debtDeductionAuto
+              ? null
+              : debtDeductionPercent
+            : dto.debtDeductionPercent,
       }),
     );
     // «رئيس القسم يعتمد» يدخل في تعريف فريق المدير: تتجدد صلاحيات النطاق فوراً

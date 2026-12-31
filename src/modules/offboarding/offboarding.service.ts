@@ -34,6 +34,7 @@ import {
 import { EndOfService } from '../eos/entities/eos.entity';
 import {
   advanceOutstanding,
+  isHandedOver,
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
@@ -401,8 +402,8 @@ export class OffboardingService {
         }),
       ]);
     const debt = [
-      ...loans.map((l) => loanOutstanding(l)),
-      ...advances.map((a) => advanceOutstanding(a)),
+      ...loans.filter(isHandedOver).map((l) => loanOutstanding(l)),
+      ...advances.filter(isHandedOver).map((a) => advanceOutstanding(a)),
     ].reduce((sum, value) => sum + Number(value), 0);
     const pending = pendingLeaves + pendingAdvances + pendingLoans;
     const openCustody = await manager.count(EmployeeCustody, {

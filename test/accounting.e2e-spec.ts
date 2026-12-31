@@ -555,6 +555,10 @@ describe('Accounting (e2e)', () => {
     expect((await status(`/loans/${loanId}/status`, 'approved')).status).toBe(
       200,
     );
+    // القيد عند تسليم المبلغ لا عند الاعتماد
+    expect(
+      (await api().patch(`/loans/${loanId}/disburse`).set(auth(as))).status,
+    ).toBe(200);
     // لا رجوع ولا إكمال يدوي
     expect((await status(`/loans/${loanId}/status`, 'pending')).status).toBe(
       400,
@@ -613,6 +617,34 @@ describe('Accounting (e2e)', () => {
     expect(await closing('allowances')).toBe(1000);
     // من الصندوق: القرض 3000 + السلفة 500 + الصافي (6000 − 1000 − 500)
     expect(await closing('cash')).toBe(-8000);
+
+    // قرض سُلّم بتحويل ثم أُلغي وأعاد الموظف مبلغه نقداً: تُعكس الذمة
+    const cancelled = data<{ id: string }>(
+      await post(
+        `/loans/admin/${employeeId}`,
+        { totalAmount: 900, installmentsCount: 3, startDate: firstOfMonth },
+        as,
+      ),
+    ).id;
+    const act = async (path: string, body: object) =>
+      expect(
+        (
+          await api()
+            .patch(`/loans/${cancelled}/${path}`)
+            .set(auth(as))
+            .send(body)
+        ).status,
+      ).toBe(200);
+    await act('status', { status: 'approved' });
+    await act('disburse', { paymentMethod: 'bank_transfer' });
+    await post('/accounting/sync', {}, as);
+    expect(await closing('employee_loans')).toBe(2900);
+    expect(await closing('bank')).toBe(-900);
+    await act('cancel', { reasonCode: 'withdrawn', refundMethod: 'cash' });
+    await post('/accounting/sync', {}, as);
+    expect(await closing('employee_loans')).toBe(2000);
+    expect(await closing('bank')).toBe(-900);
+    expect(await closing('cash')).toBe(-7100);
 
     const trial = data<{ totals: { debit: number; credit: number } }>(
       await get(

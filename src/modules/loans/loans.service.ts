@@ -24,6 +24,8 @@ import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockEmployee, lockRequest } from '../approvals/request-lock';
 import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
 import { type EosEstimate, EOSService } from '../eos/eos.service';
+import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import type { CancelDebtDto } from '../hr-settings/dto/debt-payment.dto';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { monthsToRepay } from '../hr-settings/debt-cap.util';
@@ -67,6 +69,7 @@ export class LoansService {
     private readonly rules: EmploymentRulesService,
     private readonly settings: HrSettingsService,
     private readonly eos: EOSService,
+    private readonly debts: DebtPaymentsService,
   ) {}
 
   /** سقف قرض الموظف (نهاية خدمته) وما يتسع له راتبه شهرياً */
@@ -108,8 +111,8 @@ export class LoansService {
 
   /**
    * قواعد القرض: لا يتجاوز مع قروضه القائمة مكافأة نهاية خدمته المستحقة (إلا
-   * بصلاحية التجاوز)، وقسطه مع أقساطه لا يتجاوز نسبة الخصم من راتبه (بلا
-   * استثناء). تُراجع عند الطلب وعند الاعتماد: الأرقام تتغير بينهما.
+   * بصلاحية التجاوز). تُراجع عند الطلب وعند الاعتماد: الأرقام تتغير بينهما.
+   * قسط فوق حد الخصم من راتبه تنبيه (`notice`) لا يمنع: قرار صاحب العمل.
    */
   private async assertWithinLimits(
     user: CurrentUserData,
@@ -125,7 +128,7 @@ export class LoansService {
       eos: EosEstimate;
       manager: EntityManager;
     },
-  ): Promise<{ limits: LoanLimits; exceeds: boolean }> {
+  ): Promise<{ limits: LoanLimits; exceeds: boolean; notice: string | null }> {
     const limits = await this.limits(user.tenantId, loan.employeeId, options);
     if (limits.totalSalary <= 0) {
       throw new BadRequestException(
@@ -137,15 +140,13 @@ export class LoansService {
         `أقل قيمة لقرض في شركتك ${limits.minAmount}`,
       );
     }
+    let notice: string | null = null;
     if (!loan.direct && loan.installment.gt(limits.monthlyRoom)) {
       const months = monthsToRepay(loan.total, limits.monthlyRoom);
-      throw new BadRequestException(
-        `القسط ${loan.installment.toFixed(2)} يتجاوز المتاح للخصم شهرياً ${limits.monthlyRoom.toFixed(2)} ` +
-          `(${limits.debtPercent}% من الراتب = ${limits.monthlyCap.toFixed(2)} ناقص الأقساط القائمة). ` +
-          (months
-            ? `اجعلها ${months} قسطاً على الأقل`
-            : 'لا يتسع راتبه لأقساط جديدة الآن'),
-      );
+      notice =
+        `القسط ${loan.installment.toFixed(2)} أعلى من المتاح للخصم شهرياً ${limits.monthlyRoom.toFixed(2)}: ` +
+        'ما زاد يُرحَّل لشهور تالية' +
+        (months ? `، ويناسب راتبه ${months} قسطاً` : '');
     }
 
     const exceeds = limits.enforced && loan.total.gt(limits.available);
@@ -160,7 +161,7 @@ export class LoansService {
           `ناقص قروض قائمة ${limits.outstanding.toFixed(2)}. التجاوز يحتاج صلاحيته`,
       );
     }
-    return { limits, exceeds };
+    return { limits, exceeds, notice };
   }
 
   async create(
@@ -183,10 +184,11 @@ export class LoansService {
       .toDecimalPlaces(decimals, Decimal.ROUND_UP);
     const eos = await this.eos.estimate(tenantId, employeeId);
 
+    let notice: string | null = null;
     const saved = await this.repo.manager.transaction(async (manager) => {
       // طلبان معاً لا يمرّان من سقف يتسع لواحد
       await lockEmployee(manager, tenantId, employeeId);
-      const { exceeds } = await this.assertWithinLimits(
+      const checked = await this.assertWithinLimits(
         user,
         {
           employeeId,
@@ -196,6 +198,7 @@ export class LoansService {
         },
         { eos, manager },
       );
+      notice = checked.notice;
       const loan = await manager.save(
         this.repo.create({
           ...dto,
@@ -207,7 +210,7 @@ export class LoansService {
           paidInstallments: 0, // تهيئة القيمة افتراضياً
           paidAmount: 0,
           eosAtRequest: eos.accrues ? eos.amount : null,
-          exceedsEos: exceeds,
+          exceedsEos: checked.exceeds,
         }),
       );
       await this.approvals.open(
@@ -225,13 +228,14 @@ export class LoansService {
       amount: Number(dto.totalAmount),
       installments: Number(dto.installmentsCount),
     });
-    return saved;
+    /** تنبيه للعرض (ليس عموداً): سُجّل القرض مع قسط فوق حد الخصم */
+    return { ...saved, notice };
   }
 
   async findAll(tenantId: string) {
     const rows = await this.repo.find({
       where: { tenantId, ...scopedEmployeeWhere() },
-      relations: ['employee'],
+      relations: ['employee', 'disbursedBy'],
       order: { createdAt: 'DESC' },
     });
     return attachDeletedEmployees(this.repo.manager, tenantId, rows);
@@ -240,7 +244,7 @@ export class LoansService {
   async findOne(id: string, tenantId: string) {
     const loan = await this.repo.findOne({
       where: { id, tenantId },
-      relations: ['employee'],
+      relations: ['employee', 'disbursedBy'],
     });
     if (!loan) throw new NotFoundException('القرض غير موجود');
     await attachDeletedEmployees(this.repo.manager, tenantId, [loan]);
@@ -249,8 +253,8 @@ export class LoansService {
   }
 
   /**
-   * اعتماد أو رفض قرض معلّق فقط. "مكتمل" يضعه المسير عند آخر قسط. وقت
-   * الاعتماد يُحفظ: به يُقيَّد تسليم مبلغ القرض في المحاسبة.
+   * اعتماد أو رفض قرض معلّق فقط. "مكتمل" يضعه المسير عند آخر قسط.
+   * الاعتماد قرار لا تسليم: مبلغه يُسجَّل تسليمه وحده (`disburse`).
    */
   async updateStatus(id: string, dto: DecideRequestDto, user: CurrentUserData) {
     const { tenantId } = user;
@@ -321,6 +325,72 @@ export class LoansService {
       status,
       amount: Number(saved.totalAmount),
       monthlyInstallment: Number(saved.monthlyInstallment),
+    });
+    return saved;
+  }
+
+  /**
+   * المبلغ سُلّم للموظف: يُقيَّد ذمة عليه، ومنه يبدأ خصم السداد من رواتبه في
+   * موعده.
+   */
+  async disburse(
+    id: string,
+    paymentMethod: string | undefined,
+    user: CurrentUserData,
+  ): Promise<Loan> {
+    const saved = (await this.debts.deliver(
+      'loan',
+      id,
+      paymentMethod,
+      user,
+    )) as Loan;
+    this.events.emit('loan.disbursed', {
+      tenantId: user.tenantId,
+      actorUserId: user.id,
+      loanId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.totalAmount),
+    });
+    return saved;
+  }
+
+  /** إلغاء قرض معتمد لم يُسدَّد منه شيء، بسببه في مسار الاعتماد */
+  async cancel(
+    id: string,
+    dto: CancelDebtDto,
+    user: CurrentUserData,
+  ): Promise<Loan> {
+    const saved = (await this.debts.cancelDebt(
+      'loan',
+      id,
+      dto.refundMethod,
+      user.tenantId,
+      async (manager, debt) => {
+        await this.approvals.decide(
+          {
+            tenantId: user.tenantId,
+            type: 'loan',
+            requestId: debt.id,
+            employeeId: debt.employeeId,
+          },
+          actorOf(user),
+          PERMS.LOAN_APPROVE.name,
+          {
+            status: 'rejected',
+            notes: dto.notes,
+            reasonCode: dto.reasonCode,
+            reopen: true,
+          },
+          manager,
+        );
+      },
+    )) as Loan;
+    this.events.emit('loan.cancelled', {
+      tenantId: user.tenantId,
+      actorUserId: user.id,
+      loanId: saved.id,
+      employeeId: saved.employeeId,
+      amount: Number(saved.totalAmount),
     });
     return saved;
   }

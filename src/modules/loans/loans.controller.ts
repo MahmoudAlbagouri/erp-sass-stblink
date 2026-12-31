@@ -16,11 +16,16 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { loanOutstanding } from '../hr-settings/employment-rules.service';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { DisburseDto } from '../../common/dto/disburse.dto';
+import { requestStateText } from '../../common/utils/request-state.util';
+import { PAYOUT_PAYMENT_LABEL } from '../../common/enums/payout.enums';
 import {
+  CancelDebtDto,
   CancelDebtPaymentDto,
   CollectDebtDto,
   RepaymentMethodDto,
 } from '../hr-settings/dto/debt-payment.dto';
+import type { Loan } from './entities/loan.entity';
 import { LoansService } from './loans.service';
 import { CreateLoanDto } from './dto/create-loan.dto';
 import { DecideRequestDto } from '../approvals/dto/approvals.dto';
@@ -47,6 +52,19 @@ import {
   formatMoney,
 } from '../../common/utils/format.util';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
+
+/** سُلّم المبلغ: متى وكيف */
+const handoverText = (debt: Loan): string => {
+  if (!debt.isDisbursed) return 'لم يُسلَّم';
+  const how = PAYOUT_PAYMENT_LABEL[debt.payoutPaymentMethod ?? ''];
+  return [
+    'سُلّم',
+    debt.disbursedAt ? formatDate(debt.disbursedAt) : null,
+    how ?? null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+};
 
 @ApiTags(apiTag('LOANS'))
 @Controller('loans')
@@ -144,6 +162,7 @@ export class LoansController {
       { header: 'المتبقي', key: 'remainingAmount' },
       { header: 'طريقة السداد', key: 'repaymentMethod' },
       { header: 'الحالة', key: 'status' },
+      { header: 'تسليم المبلغ', key: 'handover' },
       { header: 'تاريخ البداية', key: 'startDate' },
       { header: 'السبب', key: 'reason', note: true },
     ];
@@ -155,14 +174,8 @@ export class LoansController {
       installmentsCount: l.installmentsCount,
       paidInstallments: l.paidInstallments || 0,
       remainingInstallments: l.installmentsCount - (l.paidInstallments || 0),
-      status:
-        String(l.status) === 'pending'
-          ? 'معلق'
-          : String(l.status) === 'approved'
-            ? 'معتمد'
-            : String(l.status) === 'rejected'
-              ? 'مرفوض'
-              : 'مكتمل',
+      status: requestStateText(l),
+      handover: handoverText(l),
       remainingAmount: formatAmount(loanOutstanding(l).toNumber()),
       repaymentMethod:
         String(l.repaymentMethod) === 'direct'
@@ -230,14 +243,11 @@ export class LoansController {
       },
       {
         label: 'الحالة',
-        value:
-          String(loan.status) === 'pending'
-            ? 'معلق'
-            : String(loan.status) === 'approved'
-              ? 'معتمد'
-              : String(loan.status) === 'rejected'
-                ? 'مرفوض'
-                : 'مكتمل',
+        value: requestStateText(loan),
+      },
+      {
+        label: 'تسليم المبلغ',
+        value: handoverText(loan),
       },
       {
         label: 'تاريخ بداية السداد',
@@ -277,6 +287,37 @@ export class LoansController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.loansService.updateStatus(id, dto, { ...user, tenantId });
+  }
+
+  /** تسجيل تسليم مبلغ القرض للموظف (نقداً أو تحويلاً) بقيده */
+  @Patch(':id/disburse')
+  @Permissions(PERMS.LOAN_APPROVE)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  disburse(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DisburseDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.loansService.disburse(id, dto?.paymentMethod, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** إلغاء قرض معتمد لم يُسدَّد منه شيء (إن سُلّم المبلغ فقد أعاده الموظف) */
+  @Patch(':id/cancel')
+  @Permissions(PERMS.LOAN_APPROVE)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelDebtDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.loansService.cancel(id, dto, { ...user, tenantId });
   }
 
   /** ما حُصّل من الموظف مباشرة لهذا القرض (والملغى بسببه) */

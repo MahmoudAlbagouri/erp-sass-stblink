@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import Decimal from 'decimal.js';
+import { In, LessThanOrEqual, Repository } from 'typeorm';
 import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
@@ -19,7 +21,24 @@ import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
+import type { DecideDeductionDto } from '../approvals/dto/money-decision.dto';
+import type { ApproveOptions } from '../bonuses/bonuses.service';
+import { Salary } from '../salaries/entities/salary.entity';
+import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { tenantCalendarOf } from '../../common/utils/timezone.util';
+import { deductionDue } from './deduction-due';
+import { type LegalLimit, penaltyLimitOf } from './deduction-limits';
 import { ApprovalsService } from '../approvals/approvals.service';
+
+/** ما يلزم لتنبيه مُدخل الخصم بحد قانون دولته */
+export interface DeductionLimitsView {
+  /** الشهر الذي يبدأ فيه الخصم (YYYY-MM) */
+  month: string;
+  /** ما عليه من خصومات في الشهر نفسه (المعلّق والمعتمد) */
+  current: number;
+  /** حد الجزاءات في الشهر؛ null = لا حد مؤكد في قانون الدولة */
+  penalty: LegalLimit | null;
+}
 
 const DEDUCTION_STATUS_LABEL: Record<DeductionStatus, string> = {
   [DeductionStatus.PENDING]: 'معلّق',
@@ -35,13 +54,24 @@ export class DeductionsService {
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
     private readonly events: DomainEvents,
     private readonly approvals: ApprovalsService,
+    private readonly settings: HrSettingsService,
   ) {}
 
   async create(
     dto: CreateDeductionDto,
     tenantId: string,
     actorUserId?: string,
+    { mayApprove = true }: ApproveOptions = {},
   ): Promise<Deduction> {
+    const status = dto.status ?? DeductionStatus.PENDING;
+    if (![DeductionStatus.PENDING, DeductionStatus.ACTIVE].includes(status)) {
+      throw new BadRequestException('الخصم الجديد معلّق أو معتمد فقط');
+    }
+    if (status === DeductionStatus.ACTIVE && !mayApprove) {
+      throw new ForbiddenException(
+        'اعتماد الخصم يحتاج صلاحيته: سجّله بانتظار الاعتماد',
+      );
+    }
     assertSingleIfDirect(dto.payoutMethod, dto.installmentsCount);
     const employee = await this.empRepo.findOne({
       where: { id: dto.employeeId, tenantId },
@@ -61,8 +91,7 @@ export class DeductionsService {
       startDate: new Date(dto.startDate),
       monthlyAmount,
       paidInstallments: 0,
-      // ✅ تعيين الحالة الافتراضية
-      status: dto.status || DeductionStatus.PENDING,
+      status,
       tenantId,
     });
 
@@ -159,17 +188,33 @@ export class DeductionsService {
     dto: UpdateDeductionDto,
     tenantId: string,
     actorUserId?: string,
+    { mayApprove = true }: ApproveOptions = {},
   ): Promise<Deduction> {
     const deduction = await this.findOne(id, tenantId);
     if (deduction.isDisbursed) {
       throw new BadRequestException('حُصّل هذا الخصم: لا يُعدَّل');
     }
-    if (
-      dto.payoutMethod === PayoutMethod.DIRECT &&
-      deduction.paidInstallments > 0
-    ) {
+    // ما خُصم في رواتب صُرفت لا يتغير موظفه ولا مبلغه من تحته
+    if (deduction.paidInstallments > 0) {
       throw new BadRequestException(
-        'خُصم جزء من هذا الخصم في المسير: لا يُحوَّل لتحصيل مباشر',
+        'خُصم جزء من هذا الخصم في المسير: لا يُعدَّل، ويمكن إلغاء ما بقي منه',
+      );
+    }
+    if (
+      ![DeductionStatus.PENDING, DeductionStatus.ACTIVE].includes(
+        deduction.status,
+      )
+    ) {
+      throw new BadRequestException('الخصم المكتمل أو الملغي لا يُعدَّل');
+    }
+    if (deduction.status === DeductionStatus.ACTIVE && !mayApprove) {
+      throw new ForbiddenException('الخصم معتمد: تعديله يحتاج صلاحية الاعتماد');
+    }
+    // الحالة تتغير بالاعتماد والإلغاء وحدهما: لهما مسارهما وسجلهما
+    const { status, ...changes } = dto;
+    if (status && status !== deduction.status) {
+      throw new BadRequestException(
+        'حالة الخصم لا تتغير من التعديل: استخدم الاعتماد أو الإلغاء',
       );
     }
     assertSingleIfDirect(
@@ -184,7 +229,7 @@ export class DeductionsService {
       if (!emp) throw new NotFoundException('الموظف الجديد غير موجود');
     }
 
-    Object.assign(deduction, dto);
+    Object.assign(deduction, changes);
     if (dto.startDate) deduction.startDate = new Date(dto.startDate);
 
     // ✅ إعادة حساب المبلغ الشهري إذا تغير المبلغ الكلي أو عدد الدفعات
@@ -206,10 +251,11 @@ export class DeductionsService {
   // ✅ دالة جديدة لتحديث حالة الخصم يدوياً
   async updateStatus(
     id: string,
-    status: DeductionStatus,
+    decision: DecideDeductionDto,
     tenantId: string,
     actorUserId?: string,
   ): Promise<Deduction> {
+    const status = decision.status as DeductionStatus;
     const deduction = await this.findOne(id, tenantId);
     // "مكتمل" يضعه المسير مع آخر دفعة، والملغي والمكتمل لا يعودان
     assertStatusTransition(
@@ -227,17 +273,56 @@ export class DeductionsService {
 
     const wasActive = deduction.status === DeductionStatus.ACTIVE;
     deduction.status = status;
+    if (wasActive) deduction.cancelledAt = new Date();
     const saved = await this.deductionRepo.save(deduction);
     await this.approvals.record(
       this.refOf(saved),
       actorUserId,
       status === DeductionStatus.ACTIVE ? 'approved' : 'rejected',
+      decision,
     );
     if (!wasActive && status === DeductionStatus.ACTIVE) {
       this.emitActivated(saved);
       return this.collectIfDue(saved, actorUserId ?? null);
     }
     return saved;
+  }
+
+  /** حد الجزاءات لموظف في شهر، وما عليه فيه (تنبيه لمُدخل الخصم، لا يمنعه) */
+  async limits(
+    tenantId: string,
+    employeeId: string,
+    date?: string,
+    excludeId?: string,
+  ): Promise<DeductionLimitsView> {
+    const manager = this.deductionRepo.manager;
+    assertEmployeeInTeam(employeeId, 'الموظف غير موجود');
+    const { today } = await tenantCalendarOf(manager, tenantId);
+    const month = (date || today).slice(0, 7);
+    const [year, mon] = month.split('-').map(Number);
+    const monthEnd = new Date(Date.UTC(year, mon, 0));
+    const [salary, rows, decimals, country] = await Promise.all([
+      manager.findOne(Salary, { where: { employeeId, tenantId } }),
+      this.deductionRepo.find({
+        where: {
+          tenantId,
+          employeeId,
+          status: In([DeductionStatus.PENDING, DeductionStatus.ACTIVE]),
+          payoutMethod: PayoutMethod.PAYROLL,
+          startDate: LessThanOrEqual(monthEnd),
+        },
+      }),
+      moneyDecimalsOf(manager, tenantId),
+      this.settings.countryOf(tenantId),
+    ]);
+    const current = rows
+      .filter((row) => row.id !== excludeId)
+      .reduce((sum, row) => sum.plus(deductionDue(row)), new Decimal(0));
+    return {
+      month,
+      current: roundMoney(current, decimals),
+      penalty: salary ? penaltyLimitOf(country, salary, decimals) : null,
+    };
   }
 
   async remove(id: string, tenantId: string): Promise<void> {

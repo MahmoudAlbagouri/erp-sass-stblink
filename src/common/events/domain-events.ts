@@ -51,6 +51,21 @@ export interface DomainEventMap {
     status: string;
     amount: number;
   };
+  'loan.disbursed': TenantEvent & {
+    loanId: string;
+    employeeId: string;
+    amount: number;
+  };
+  'loan.cancelled': TenantEvent & {
+    loanId: string;
+    employeeId: string;
+    amount: number;
+  };
+  'advance.cancelled': TenantEvent & {
+    advanceId: string;
+    employeeId: string;
+    amount: number;
+  };
   'advance.disbursed': TenantEvent & {
     advanceId: string;
     employeeId: string;

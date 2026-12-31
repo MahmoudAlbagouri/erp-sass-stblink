@@ -23,6 +23,8 @@ const policy = (country: string, over: Partial<HrPolicy> = {}): HrPolicy => ({
   minLoanAmount: null,
   minLoan: 0,
   debtDeductionPercent: 25,
+  debtDeductionAuto: true,
+  debtDeductionOf: 'total',
   loanEosLimit: true,
   requestEligibilityDays: 5,
   approvalMode: 'single',

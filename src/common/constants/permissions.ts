@@ -326,12 +326,20 @@ export const PERMS = {
   BONUS_CREATE: { name: 'create_bonus', labelAr: 'إضافة مكافأة' },
   BONUS_VIEW: { name: 'view_bonuses', labelAr: 'عرض المكافآت' },
   BONUS_UPDATE: { name: 'update_bonus', labelAr: 'تعديل مكافأة' },
+  BONUS_APPROVE: {
+    name: 'approve_bonus',
+    labelAr: 'اعتماد المكافآت وصرفها',
+  },
   BONUS_DELETE: { name: 'delete_bonus', labelAr: 'حذف مكافأة' },
 
   // ─── Deductions (الخصومات) ──────────────────────────
   DEDUCTION_CREATE: { name: 'create_deduction', labelAr: 'إضافة خصم' },
   DEDUCTION_VIEW: { name: 'view_deductions', labelAr: 'عرض الخصومات' },
   DEDUCTION_UPDATE: { name: 'update_deduction', labelAr: 'تعديل خصم' },
+  DEDUCTION_APPROVE: {
+    name: 'approve_deduction',
+    labelAr: 'اعتماد الخصومات وإلغاؤها',
+  },
   DEDUCTION_DELETE: { name: 'delete_deduction', labelAr: 'حذف خصم' },
 
   // ─── Settlements (مستحقات بدل الإجازة) ──────────────

@@ -1121,32 +1121,34 @@ describe('HR governance (e2e)', () => {
         .expect(200);
     });
 
-    it('keeps the monthly deduction within 25% of the salary', async () => {
+    it('only notices an installment above the monthly deduction cap', async () => {
       const worker = await person({ permissions: perms, hiredDaysAgo: 3000 });
-      const tooBig = await api()
-        .post('/loans/my-loans')
-        .set(auth(worker.token))
-        .send(loan(9000, 3))
-        .expect(400);
-      expect(message(tooBig)).toContain('4 قسطاً');
-      await api()
-        .post('/loans/my-loans')
-        .set(auth(worker.token))
-        .send(loan(9000, 4))
-        .expect(201);
+      const request = async (total: number, count: number) =>
+        data<{ notice: string | null }>(
+          await api()
+            .post('/loans/my-loans')
+            .set(auth(worker.token))
+            .send(loan(total, count))
+            .expect(201),
+        ).notice;
+      // تنبيه لا يمنع: القرار لصاحب العمل
+      expect(await request(9000, 3)).toContain('4 قسطاً');
+      await dataSource.query(`DELETE FROM loans WHERE employee_id = $1`, [
+        worker.employee.id,
+      ]);
+      expect(await request(9000, 4)).toBeNull();
       // بقي 250 شهرياً من 2500
-      await api()
-        .post('/loans/my-loans')
-        .set(auth(worker.token))
-        .send(loan(2000, 4))
-        .expect(400);
+      expect(await request(2000, 4)).toContain('المتاح للخصم شهرياً 250.00');
 
       await settings({ debtDeductionPercent: 40 });
       await api()
         .post('/loans/my-loans')
         .set(auth(worker.token))
-        .send(loan(2000, 4))
-        .expect(201);
+        .send(loan(1000, 4))
+        .expect(201)
+        .expect((res) =>
+          expect(data<{ notice: string | null }>(res).notice).toBeNull(),
+        );
     });
 
     it('does not let simultaneous requests share the same room', async () => {
@@ -1160,10 +1162,10 @@ describe('HR governance (e2e)', () => {
             api()
               .post('/loans/my-loans')
               .set(auth(worker.token))
-              .send(loan(9000, 4)),
+              .send(loan(40_000, 40)),
           ),
         );
-        expect(results.map((r) => r.status).sort()).toEqual([201, 400, 400]);
+        expect(results.map((r) => r.status).sort()).toEqual([201, 403, 403]);
       }
     });
   });

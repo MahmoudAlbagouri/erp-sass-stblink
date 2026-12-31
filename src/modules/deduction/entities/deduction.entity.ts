@@ -95,6 +95,10 @@ export class Deduction {
   @Column({ name: 'disbursed_at', type: 'timestamptz', nullable: true })
   disbursedAt?: Date | null;
 
+  /** أُلغي بعد اعتماده (الرفض قبل الاعتماد لا يضعه) */
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt?: Date | null;
+
   @Column({ type: 'text', nullable: true })
   notes?: string;
 

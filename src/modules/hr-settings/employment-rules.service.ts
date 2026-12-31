@@ -125,7 +125,13 @@ export class EmploymentRulesService {
       .filter((l) => l.repaymentMethod !== PayoutMethod.DIRECT)
       .reduce((sum, l) => sum.plus(l.monthlyInstallment), new Decimal(0));
     const totalSalary = Number(salary?.totalSalary ?? 0);
-    const cap = debtCapOf(totalSalary, policy.debtDeductionPercent, decimals);
+    const cap = debtCapOf(
+      policy.debtDeductionOf === 'basic'
+        ? Number(salary?.basicSalary ?? 0)
+        : totalSalary,
+      policy.debtDeductionPercent,
+      decimals,
+    );
     return {
       totalSalary,
       percent: policy.debtDeductionPercent,
@@ -149,6 +155,14 @@ export class EmploymentRulesService {
     };
   }
 }
+
+/**
+ * سُلّم المبلغ للموظف، فيُسترد منه. دين اعتُمد قبل حفظ وقت الاعتماد
+ * (`approvedAt` فارغ) يُعامل كالمُسلَّم كما كان.
+ */
+export const isHandedOver = (
+  debt: Pick<Loan | Advance, 'isDisbursed' | 'approvedAt'>,
+): boolean => debt.isDisbursed || !debt.approvedAt;
 
 /** المتبقي على قرض */
 export const loanOutstanding = (

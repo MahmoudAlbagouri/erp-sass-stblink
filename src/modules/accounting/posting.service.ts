@@ -31,7 +31,7 @@ import {
 } from '../inventory/entities/stock-transfer.entity';
 import { Warehouse } from '../inventory/entities/warehouse.entity';
 import { EmployeeDebtPayment } from '../hr-settings/entities/employee-debt-payment.entity';
-import { Loan, LoanStatus } from '../loans/entities/loan.entity';
+import { Loan } from '../loans/entities/loan.entity';
 import { PayrollItem } from '../payroll/entities/payroll-item.entity';
 import { Payroll } from '../payroll/entities/payroll.entity';
 import {
@@ -177,6 +177,7 @@ export class PostingService {
       this.eosPayouts(),
       this.deductionCollections(),
       ...this.debtCollections(),
+      ...this.debtCancellations(),
       this.leaveSettlements(),
       this.customerOpenings(),
       this.supplierOpenings(),
@@ -1445,12 +1446,16 @@ export class PostingService {
           at: a.disbursedAt ?? new Date(),
           debit: SystemAccount.EMPLOYEE_ADVANCES,
           description: 'تسليم سلفة لموظف',
+          method: a.payoutPaymentMethod,
         };
       },
     });
   }
 
-  /** اعتماد قرض موظف: يُسلَّم مبلغه ويصير ذمة تُسترد أقساطاً */
+  /**
+   * تسليم مبلغ قرض: يصير ذمة تُسترد أقساطاً. الحدث `approve` باسمه القديم: قرض
+   * رُحّل يوم اعتماده قبل خطوة التسليم لا يُرحَّل مرتين.
+   */
   private loans(): SourceHandler {
     return this.employeeCash({
       type: JournalSource.LOAN,
@@ -1458,12 +1463,10 @@ export class PostingService {
       event: 'approve',
       where: (qb) =>
         qb
-          .andWhere('x.status IN (:...loanStatuses)', {
-            loanStatuses: [LoanStatus.APPROVED, LoanStatus.COMPLETED],
-          })
+          .andWhere('x.isDisbursed = true')
           .andWhere('x.totalAmount > 0')
-          .andWhere('x.approvedAt >= :activatedAt')
-          .orderBy('x.approvedAt', 'ASC'),
+          .andWhere('x.disbursedAt >= :activatedAt')
+          .orderBy('x.disbursedAt', 'ASC'),
       load: async (manager, id, tenantId) => {
         const loan = await manager.findOneOrFail(Loan, {
           where: { id, tenantId },
@@ -1471,11 +1474,49 @@ export class PostingService {
         return {
           employeeId: loan.employeeId,
           amount: loan.totalAmount,
-          at: loan.approvedAt ?? new Date(),
+          at: loan.disbursedAt ?? new Date(),
           debit: SystemAccount.EMPLOYEE_LOANS,
           description: `قرض موظف على ${loan.installmentsCount} قسط`,
+          method: loan.payoutPaymentMethod,
         };
       },
+    });
+  }
+
+  /** قرض أو سلفة أُلغيا بعد التسليم: أعاد الموظف المبلغ، فتُعكس ذمته */
+  private debtCancellations(): SourceHandler[] {
+    return [Loan, Advance].map((entity) => {
+      const isLoan = entity === Loan;
+      return this.employeeCash({
+        type: isLoan ? JournalSource.LOAN : JournalSource.ADVANCE,
+        entity,
+        event: 'cancel',
+        where: (qb) =>
+          qb
+            .andWhere('x.isDisbursed = true')
+            .andWhere('x.cancelledAt >= :activatedAt')
+            .orderBy('x.cancelledAt', 'ASC'),
+        load: async (manager, id, tenantId) => {
+          const debt = await manager.findOneOrFail<Loan | Advance>(entity, {
+            where: { id, tenantId },
+          });
+          return {
+            employeeId: debt.employeeId,
+            // سالب: مدين النقدية، دائن ذمة الموظف
+            amount: -Number(
+              debt instanceof Loan ? debt.totalAmount : debt.amount,
+            ),
+            at: debt.cancelledAt!,
+            debit: isLoan
+              ? SystemAccount.EMPLOYEE_LOANS
+              : SystemAccount.EMPLOYEE_ADVANCES,
+            description: isLoan
+              ? 'إلغاء قرض أعاد الموظف مبلغه'
+              : 'إلغاء سلفة أعاد الموظف مبلغها',
+            method: debt.refundMethod,
+          };
+        },
+      });
     });
   }
 

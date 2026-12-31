@@ -1,0 +1,483 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types';
+import { DataSource } from 'typeorm';
+import { AppModule } from '../src/app.module';
+import { Advance } from '../src/modules/advances/entities/advance.entity';
+import {
+  Contract,
+  ContractType,
+} from '../src/modules/contracts/entities/contract.entity';
+import { Deduction } from '../src/modules/deduction/entities/deduction.entity';
+import { Employee } from '../src/modules/employees/entities/employee.entity';
+import { HrSettings } from '../src/modules/hr-settings/entities/hr-settings.entity';
+import { Loan } from '../src/modules/loans/entities/loan.entity';
+import { PayrollItem } from '../src/modules/payroll/entities/payroll-item.entity';
+import { Salary } from '../src/modules/salaries/entities/salary.entity';
+import { Settlement } from '../src/modules/settlements/entities/settlement.entity';
+import { Tenant } from '../src/modules/tenants/entities/tenant.entity';
+import { createTenantFixture, TenantFixture } from './utils/fixtures';
+import { truncateAllTables } from './utils/test-database';
+
+/**
+ * قرارات المكافآت والخصومات والسلف والقروض: من يعتمد، وما لا يُعدَّل، وتسليم
+ * المبلغ وإلغاؤه، وحدود القانون تنبيهاً لا منعاً.
+ */
+describe('HR money decisions (e2e)', () => {
+  let app: INestApplication<App>;
+  let dataSource: DataSource;
+  let tenant: TenantFixture;
+  let sequence = 0;
+
+  let as: string | null = null;
+  const auth = () => ({ Authorization: `Bearer ${as ?? tenant.adminToken}` });
+  const data = <T>(res: request.Response): T => (res.body as { data: T }).data;
+  const message = (res: request.Response): string =>
+    String((res.body as { message: unknown }).message);
+  const call = async <T>(
+    method: 'get' | 'post' | 'patch' | 'delete',
+    url: string,
+    body?: object,
+    status = method === 'post' ? 201 : 200,
+  ): Promise<T> => {
+    const res = await request(app.getHttpServer())
+      [method](url)
+      .set(auth())
+      .send(body);
+    if (res.status !== status) {
+      throw new Error(`${method} ${url} → ${res.status}: ${message(res)}`);
+    }
+    return status >= 400 ? (message(res) as T) : data<T>(res);
+  };
+
+  // شهران مضيا: المسير لا يُعدّ لشهر قادم
+  const now = new Date();
+  const monthOf = (back: number) => {
+    const d = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back),
+    );
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+  };
+  const first = monthOf(2);
+  const second = monthOf(1);
+  const day = ({ year, month }: { year: number; month: number }, d = 5) =>
+    `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const generate = async (when: { year: number; month: number }) =>
+    (
+      await call<{ id: string }>(
+        'post',
+        `/payroll/generate/${when.month}/${when.year}`,
+      )
+    ).id;
+  const disburse = (id: string, status = 200) =>
+    call<string>('patch', `/payroll/${id}/disburse`, undefined, status);
+  const itemOf = (payrollId: string, employeeId: string) =>
+    dataSource
+      .getRepository(PayrollItem)
+      .findOneByOrFail({ payrollId, employeeId });
+
+  const person = async () => {
+    sequence += 1;
+    const employee = await dataSource.getRepository(Employee).save({
+      tenantId: tenant.tenantId,
+      fullName: `موظف ${sequence}`,
+      employeeCode: `PP${Date.now()}${sequence}`,
+      nationalityType: 'saudi',
+      status: 'active',
+    } as Partial<Employee>);
+    await dataSource.getRepository(Contract).save({
+      employeeId: employee.id,
+      tenantId: tenant.tenantId,
+      contractType: ContractType.PERMANENT,
+      startDate: new Date(Date.now() - 800 * 86_400_000),
+      annualLeaveDays: 30,
+    });
+    await dataSource.getRepository(Salary).save({
+      employeeId: employee.id,
+      tenantId: tenant.tenantId,
+      basicSalary: 8000,
+      housingAllowance: 2000,
+      transportAllowance: 0,
+      otherAllowances: 0,
+      totalSalary: 10_000,
+    });
+    return employee;
+  };
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+    dataSource = app.get(DataSource);
+  });
+
+  afterAll(() => app.close());
+
+  beforeEach(async () => {
+    as = null;
+    for (let attempt = 1; ; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+      try {
+        await truncateAllTables(dataSource);
+        break;
+      } catch (error) {
+        if (attempt === 5) throw error;
+      }
+    }
+    tenant = await createTenantFixture(dataSource, {
+      features: [
+        'employees_module',
+        'leaves_module',
+        'advances_module',
+        'loans_module',
+        'bonuses_module',
+        'deductions_module',
+        'settlements_module',
+        'payroll_module',
+        'accounting_module',
+        'reports_export',
+      ],
+    });
+    await dataSource
+      .getRepository(Tenant)
+      .update(tenant.tenantId, { timezone: 'Etc/UTC' });
+  });
+
+  const country = (code: string) =>
+    dataSource.getRepository(Tenant).update(tenant.tenantId, { country: code });
+
+  describe('approval is its own permission', () => {
+    it('lets whoever registers a bonus not approve it, pay it or change it after', async () => {
+      const worker = await person();
+      const body = {
+        employeeId: worker.id,
+        amount: 500,
+        payoutDate: day(first),
+      };
+      const clerk = await tenant.tokenWith([
+        'create_bonus',
+        'view_bonuses',
+        'update_bonus',
+      ]);
+      const approver = await tenant.tokenWith([
+        'view_bonuses',
+        'approve_bonus',
+      ]);
+      as = clerk;
+      expect(
+        await call('post', '/bonuses', { ...body, status: 'approved' }, 403),
+      ).toContain('صلاحيته');
+      expect(
+        await call('post', '/bonuses', { ...body, status: 'paid' }, 400),
+      ).toContain('معلّقة أو معتمدة');
+      const { id } = await call<{ id: string }>('post', '/bonuses', body);
+      await call('patch', `/bonuses/${id}/status`, { status: 'approved' }, 403);
+      // المعلّقة يعدّلها من سجّلها، والحالة لا تتغير من التعديل
+      await call('patch', `/bonuses/${id}`, { amount: 600 });
+      expect(
+        await call('patch', `/bonuses/${id}`, { status: 'approved' }, 400),
+      ).toContain('لا تتغير من التعديل');
+      as = approver;
+      await call('patch', `/bonuses/${id}/status`, { status: 'approved' });
+      as = clerk;
+      expect(
+        await call('patch', `/bonuses/${id}`, { amount: 9000 }, 403),
+      ).toContain('صلاحية الاعتماد');
+      await call('patch', `/bonuses/${id}/disburse`, {}, 403);
+    });
+
+    it('records why a bonus was cancelled after approval, and locks it', async () => {
+      const worker = await person();
+      const { id } = await call<{ id: string }>('post', '/bonuses', {
+        employeeId: worker.id,
+        amount: 500,
+        payoutDate: day(first),
+        status: 'approved',
+      });
+      await call('patch', `/bonuses/${id}/status`, {
+        status: 'rejected',
+        reasonCode: 'mistake',
+      });
+      const row = await call<{ status: string; cancelledAt: string | null }>(
+        'get',
+        `/bonuses/${id}`,
+      );
+      expect(row.status).toBe('rejected');
+      expect(row.cancelledAt).not.toBeNull();
+      const detail = await call<{ steps: { reasonCode: string | null }[] }>(
+        'get',
+        `/requests/bonus/${id}`,
+      );
+      expect(detail.steps.map((s) => s.reasonCode)).toContain('mistake');
+      await call('patch', `/bonuses/${id}`, { amount: 1 }, 400);
+    });
+  });
+
+  it('never edits a deduction once a payroll took part of it, or once closed', async () => {
+    const worker = await person();
+    const other = await person();
+    const { id } = await call<{ id: string }>('post', '/deductions', {
+      employeeId: worker.id,
+      name: 'تلفيات',
+      totalAmount: 600,
+      installmentsCount: 2,
+      startDate: day(first),
+      status: 'active',
+    });
+    expect(
+      await call('patch', `/deductions/${id}`, { status: 'completed' }, 400),
+    ).toContain('لا تتغير من التعديل');
+    await disburse(await generate(first));
+    expect(
+      await call('patch', `/deductions/${id}`, { employeeId: other.id }, 400),
+    ).toContain('خُصم جزء');
+    // ما بقي يُلغى
+    await call('patch', `/deductions/${id}/status`, { status: 'cancelled' });
+    await call('patch', `/deductions/${id}`, { totalAmount: 1 }, 400);
+  });
+
+  describe('handing over the money', () => {
+    const loanOf = async (employeeId: string, totalAmount = 3000) => {
+      const { id } = await call<{ id: string }>(
+        'post',
+        `/loans/admin/${employeeId}`,
+        { totalAmount, installmentsCount: 3, startDate: day(first, 1) },
+      );
+      await call('patch', `/loans/${id}/status`, { status: 'approved' });
+      return id;
+    };
+
+    it('starts deducting a loan only after its amount is delivered', async () => {
+      const worker = await person();
+      const id = await loanOf(worker.id);
+      const before = await generate(first);
+      expect(Number((await itemOf(before, worker.id)).loanDeduction)).toBe(0);
+      const review = await call<{
+        issues: { kind: string; severity: string }[];
+      }>('get', `/payroll/${before}/review`);
+      expect(review.issues).toContainEqual(
+        expect.objectContaining({ kind: 'undelivered_debt', severity: 'info' }),
+      );
+      const followup = await call<{ groups: { kind: string }[] }>(
+        'get',
+        '/dashboard/hr-followup',
+      );
+      expect(followup.groups.map((g) => g.kind)).toContain('undelivered_loan');
+      expect(await call('post', `/loans/${id}/collections`, {}, 400)).toContain(
+        'لم يُسلَّم',
+      );
+      await disburse(before);
+
+      await call('patch', `/loans/${id}/disburse`, {
+        paymentMethod: 'bank_transfer',
+      });
+      await call('patch', `/loans/${id}/disburse`, {}, 400);
+      const after = await itemOf(await generate(second), worker.id);
+      expect(Number(after.loanDeduction)).toBe(1000);
+    });
+
+    it('carries an advance delivered late to the next payroll, and keeps old ones as they were', async () => {
+      const worker = await person();
+      const old = await person();
+      const { id } = await call<{ id: string }>(
+        'post',
+        `/advances/admin/${worker.id}`,
+        { amount: 500, repaymentDate: day(first) },
+      );
+      await call('patch', `/advances/${id}/status`, { status: 'approved' });
+      // اعتُمدت قبل حفظ وقت الاعتماد: تُخصم كما كانت
+      await dataSource.getRepository(Advance).save({
+        tenantId: tenant.tenantId,
+        employeeId: old.id,
+        amount: 400,
+        repaymentDate: new Date(day(first)),
+        status: 'approved' as Advance['status'],
+        reason: '',
+      });
+      const payroll = await generate(first);
+      expect(Number((await itemOf(payroll, worker.id)).advanceDeduction)).toBe(
+        0,
+      );
+      expect(Number((await itemOf(payroll, old.id)).advanceDeduction)).toBe(
+        400,
+      );
+      await disburse(payroll);
+      await call('patch', `/advances/${id}/disburse`, {});
+      const current = await itemOf(await generate(monthOf(0)), worker.id);
+      expect(Number(current.advanceDeduction)).toBe(500);
+    });
+
+    it('cancels a delivered loan nobody repaid and reverses its entry', async () => {
+      await call('post', '/accounting/activate', {
+        startDate: `${now.getUTCFullYear()}-01-01`,
+      }).catch(() => undefined);
+      const worker = await person();
+      const id = await loanOf(worker.id);
+      await call('patch', `/loans/${id}/disburse`, {});
+      await call('patch', `/loans/${id}/cancel`, {}, 400);
+      await call('patch', `/loans/${id}/cancel`, { reasonCode: 'mistake' });
+      const row = await dataSource.getRepository(Loan).findOneByOrFail({ id });
+      expect(row).toMatchObject({ status: 'rejected', refundMethod: 'cash' });
+      expect(row.cancelledAt).toBeTruthy();
+      expect(
+        Number((await itemOf(await generate(first), worker.id)).loanDeduction),
+      ).toBe(0);
+      // من سدّد جزءاً لا يُلغى قرضه
+      const paid = await loanOf(worker.id);
+      await call('patch', `/loans/${paid}/disburse`, {});
+      await call('post', `/loans/${paid}/collections`, { amount: 100 });
+      expect(
+        await call(
+          'patch',
+          `/loans/${paid}/cancel`,
+          { reasonCode: 'mistake' },
+          400,
+        ),
+      ).toContain('سدّد الموظف جزءاً');
+    });
+  });
+
+  it('counts as debt in the profile only what the employee received', async () => {
+    const worker = await person();
+    await dataSource
+      .getRepository(Employee)
+      .update(worker.id, { user: { id: tenant.adminUserId } });
+    const debt = async () =>
+      (
+        await call<{
+          financial: { stats: { summary: { totalDebt: number } } };
+        }>('get', '/profile/me')
+      ).financial.stats.summary.totalDebt;
+    const { id } = await call<{ id: string }>(
+      'post',
+      `/loans/admin/${worker.id}`,
+      { totalAmount: 3000, installmentsCount: 3, startDate: day(first, 1) },
+    );
+    expect(await debt()).toBe(0);
+    await call('patch', `/loans/${id}/status`, { status: 'approved' });
+    expect(await debt()).toBe(0);
+    await call('patch', `/loans/${id}/disburse`, {});
+    expect(await debt()).toBe(3000);
+    expect(
+      (await call<{ state: string }>('get', `/requests/loan/${id}`)).state,
+    ).toBe('approved');
+  });
+
+  describe('legal limits are notices', () => {
+    it('follows the country cap for a new company and keeps the chosen one', async () => {
+      type Settings = {
+        debtDeductionPercent: number;
+        debtDeductionAuto: boolean;
+      };
+      const read = () => call<Settings>('get', '/hr-settings');
+      expect(await read()).toMatchObject({ debtDeductionPercent: 25 });
+      await country('SA');
+      expect(await read()).toMatchObject({
+        debtDeductionPercent: 10,
+        debtDeductionAuto: true,
+      });
+      // حفظ إعداد آخر لا يثبّتها
+      await call('patch', '/hr-settings', { notifyLate: false });
+      await country('SY');
+      expect(await read()).toMatchObject({ debtDeductionPercent: 20 });
+      await call('patch', '/hr-settings', { debtDeductionPercent: 30 });
+      await country('SA');
+      expect(await read()).toMatchObject({
+        debtDeductionPercent: 30,
+        debtDeductionAuto: false,
+      });
+      await call('patch', '/hr-settings', { debtDeductionPercent: null });
+      expect(await read()).toMatchObject({ debtDeductionPercent: 10 });
+      expect(
+        await dataSource
+          .getRepository(HrSettings)
+          .findOneByOrFail({ tenantId: tenant.tenantId }),
+      ).toMatchObject({ debtDeductionPercent: null });
+    });
+
+    it('notices penalties above five days, and still saves and pays them', async () => {
+      await country('SA');
+      const worker = await person();
+      const limits = () =>
+        call<{ current: number; penalty: { amount: number; text: string } }>(
+          'get',
+          `/deductions/limits/${worker.id}?date=${day(first)}`,
+        );
+      expect(await limits()).toMatchObject({
+        current: 0,
+        penalty: { amount: 1666.67, text: 'أجر 5 أيام' },
+      });
+      await call('post', '/deductions', {
+        employeeId: worker.id,
+        name: 'غرامة',
+        totalAmount: 6000,
+        installmentsCount: 1,
+        startDate: day(first),
+        status: 'active',
+      });
+      expect((await limits()).current).toBe(6000);
+      const id = await generate(first);
+      const review = await call<{
+        issues: { kind: string; severity: string; detail: string }[];
+      }>('get', `/payroll/${id}/review`);
+      expect(
+        review.issues.filter((i) => i.kind.endsWith('_limit')),
+      ).toMatchObject([
+        { kind: 'penalty_limit', severity: 'info' },
+        { kind: 'deductions_limit', severity: 'info' },
+      ]);
+      await disburse(id);
+      const [row] = await dataSource.getRepository(Deduction).find();
+      expect(row.status).toBe('completed');
+    });
+  });
+
+  it('shows the paid leave settlements in the profile, not the waiting ones', async () => {
+    const worker = await person();
+    await dataSource
+      .getRepository(Employee)
+      .update(worker.id, { user: { id: tenant.adminUserId } });
+    const save = (extra: Partial<Settlement>) =>
+      dataSource.getRepository(Settlement).save({
+        tenantId: tenant.tenantId,
+        employeeId: worker.id,
+        settlementType: 'PARTIAL',
+        unusedLeaveDays: 3,
+        dailyRate: 300,
+        totalAmount: 900,
+        settlementDate: new Date(day(first)),
+        ...extra,
+      } as Partial<Settlement>);
+    await save({});
+    await disburse(await generate(first));
+    await save({
+      totalAmount: 600,
+      settlementDate: new Date(day(second)),
+      payoutMethod: 'direct' as Settlement['payoutMethod'],
+      payoutPaymentMethod: 'cash',
+      isDisbursed: true,
+      disbursedAt: new Date(`${day(second)}T10:00:00Z`),
+    });
+    await save({ totalAmount: 111, settlementDate: new Date(day(monthOf(0))) });
+    const { financial } = await call<{
+      financial: { settlements: { total: number; items: object[] } };
+    }>('get', '/profile/me');
+    expect(financial.settlements).toMatchObject({
+      total: 1500,
+      items: [
+        { amount: 600, paidOn: day(second), payroll: null },
+        { amount: 900, days: 3, payroll: first },
+      ],
+    });
+  });
+});

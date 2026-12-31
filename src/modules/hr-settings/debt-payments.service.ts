@@ -27,6 +27,7 @@ import {
 } from './entities/employee-debt-payment.entity';
 import {
   advanceOutstanding,
+  isHandedOver,
   loanOutstanding,
 } from './employment-rules.service';
 
@@ -72,9 +73,11 @@ export class DebtPaymentsService {
             : 'التحصيل لسلفة معتمدة لم يكتمل سدادها',
         );
       }
-      if (debt instanceof Advance && !debt.isDisbursed) {
+      if (debt instanceof Loan ? !isHandedOver(debt) : !debt.isDisbursed) {
         throw new BadRequestException(
-          'لم تُسلَّم السلفة للموظف بعد: سجّل صرفها أولاً ثم حصّلها',
+          kind === 'loan'
+            ? 'لم يُسلَّم مبلغ القرض للموظف بعد: سجّل تسليمه أولاً ثم حصّله'
+            : 'لم تُسلَّم السلفة للموظف بعد: سجّل صرفها أولاً ثم حصّلها',
         );
       }
       const decimals = await moneyDecimalsOf(manager, tenantId);
@@ -163,6 +166,83 @@ export class DebtPaymentsService {
       debt.repaymentMethod = method;
       const saved = await manager.save(debt);
       return this.returnToPayroll(manager, saved);
+    });
+  }
+
+  /**
+   * يسجّل تسليم المبلغ للموظف (نقداً أو تحويلاً) فيصير ذمة عليه بقيدها. ما فات
+   * موعد خصمه قبل التسليم يدخل مسير هذا الشهر وما بعده.
+   */
+  async deliver(
+    kind: DebtKind,
+    debtId: string,
+    paymentMethod: string | undefined,
+    user: Pick<CurrentUserData, 'id' | 'tenantId'>,
+  ): Promise<Loan | Advance> {
+    return this.dataSource.transaction(async (manager) => {
+      const debt = await this.load(manager, kind, debtId, user.tenantId, true);
+      const loan = debt instanceof Loan;
+      if (
+        debt.status !== LoanStatus.APPROVED &&
+        debt.status !== AdvanceStatus.APPROVED
+      ) {
+        throw new BadRequestException(
+          loan
+            ? 'لا يُسلَّم قرض غير معتمد: اعتمده أولاً'
+            : 'لا يمكن صرف سلفة غير معتمدة (يجب اعتمادها أولاً)',
+        );
+      }
+      if (debt.isDisbursed) {
+        throw new BadRequestException(
+          loan ? 'سُلّم مبلغ هذا القرض من قبل' : 'تم صرف هذه السلفة مسبقاً',
+        );
+      }
+      debt.isDisbursed = true;
+      debt.disbursedById = user.id;
+      debt.disbursedAt = new Date();
+      debt.payoutPaymentMethod = paymentMethod ?? 'cash';
+      const saved = await manager.save(debt);
+      return debt.approvedAt ? this.returnToPayroll(manager, saved) : saved;
+    });
+  }
+
+  /**
+   * يلغي قرضاً أو سلفة معتمدة لم يُسدَّد منها شيء. إن سُلّم المبلغ فقد أعاده
+   * الموظف كله، ويُعكس قيده.
+   */
+  async cancelDebt(
+    kind: DebtKind,
+    debtId: string,
+    refundMethod: string | undefined,
+    tenantId: string,
+    record: (manager: EntityManager, debt: Loan | Advance) => Promise<void>,
+  ): Promise<Loan | Advance> {
+    return this.dataSource.transaction(async (manager) => {
+      const debt = await this.load(manager, kind, debtId, tenantId, true);
+      const paid = debt instanceof Loan ? debt.paidAmount : debt.repaidAmount;
+      if (Number(paid) > 0) {
+        throw new BadRequestException(
+          'سدّد الموظف جزءاً منه: لا يُلغى، ويمكن تحصيل الباقي مرة واحدة',
+        );
+      }
+      if (debt instanceof Loan && debt.status === LoanStatus.APPROVED) {
+        debt.status = LoanStatus.REJECTED;
+      } else if (
+        debt instanceof Advance &&
+        debt.status === AdvanceStatus.APPROVED
+      ) {
+        debt.status = AdvanceStatus.REJECTED;
+      } else {
+        throw new BadRequestException(
+          'الإلغاء للمعتمد الذي لم يُسدَّد منه شيء',
+        );
+      }
+      debt.cancelledAt = new Date();
+      debt.refundMethod = debt.isDisbursed
+        ? (refundMethod ?? debt.payoutPaymentMethod ?? 'cash')
+        : null;
+      await record(manager, debt);
+      return manager.save(debt);
     });
   }
 

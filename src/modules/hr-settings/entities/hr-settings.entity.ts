@@ -90,9 +90,12 @@ export class HrSettings {
   @Column({ ...money })
   minLoanAmount!: number | null;
 
-  /** أقصى ما يُخصم شهرياً للسلف والقروض معاً % من إجمالي الراتب */
-  @Column({ type: 'decimal', precision: 5, scale: 2, default: 25 })
-  debtDeductionPercent!: number;
+  /**
+   * أقصى ما يُخصم شهرياً للسلف والقروض معاً % من إجمالي الراتب (فارغ = حد قانون
+   * دولة الشركة، أو 25% حيث لا حد)
+   */
+  @Column({ type: 'decimal', precision: 5, scale: 2, nullable: true })
+  debtDeductionPercent!: number | null;
 
   /** القرض لا يتجاوز مكافأة نهاية الخدمة المستحقة (إلا بصلاحية التجاوز) */
   @Column({ default: true })
