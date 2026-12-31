@@ -13,6 +13,7 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
+import { payoutStatusText } from '../../common/utils/payroll-payout.util';
 import { SettlementsService } from './settlements.service';
 import { ConfirmSettlementDto } from './dto/confirm-settlement.dto';
 import { CalculateSettlementDto } from './dto/calculate-settlement.dto';
@@ -110,11 +111,11 @@ export class SettlementsController {
       { header: 'الموظف', key: 'employeeName' },
       { header: 'كود الموظف', key: 'employeeCode' },
       { header: 'تاريخ التسوية', key: 'settlementDate' },
-      { header: 'عدد الأيام', key: 'unusedLeaveDays' },
+      { header: 'أيام بدل الإجازة', key: 'unusedLeaveDays' },
       { header: 'إجمالي المبلغ', key: 'totalAmount' },
       { header: 'حالة الصرف', key: 'disbursementStatus' },
       { header: 'صرف بواسطة', key: 'disbursedBy' },
-      { header: 'ملاحظات', key: 'notes' },
+      { header: 'ملاحظات', key: 'notes', note: true },
     ];
 
     const formattedData = data.map((s) => ({
@@ -125,10 +126,8 @@ export class SettlementsController {
       totalAmount: Number(s.totalAmount).toLocaleString(DISPLAY_LOCALE, {
         minimumFractionDigits: 2,
       }),
-      disbursementStatus: s.isDisbursed ? 'تم الصرف ✅' : 'غير مصروف',
-      disbursedBy: s.isDisbursed
-        ? `${s.disbursedBy?.id || '-'} (${formatDate(s.disbursedAt!)})`
-        : '-',
+      disbursementStatus: payoutStatusText(s),
+      disbursedBy: s.isDisbursed ? (s.disbursedBy?.username ?? 'النظام') : '-',
       notes: s.notes || '-',
     }));
 

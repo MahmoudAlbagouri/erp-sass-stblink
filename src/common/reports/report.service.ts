@@ -7,7 +7,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { DataSource } from 'typeorm';
-import { DISPLAY_LOCALE } from '../utils/format.util';
 import { currentTenantId } from '../context/tenant-context';
 
 export type ReportFormat = 'excel' | 'pdf';
@@ -15,6 +14,10 @@ export type ReportFormat = 'excel' | 'pdf';
 export interface ReportColumn {
   header: string;
   key: string;
+  /** في الـ PDF: يُحذف العمود إن كان فارغاً أو صفراً في كل الصفوف */
+  hideEmpty?: boolean;
+  /** في الـ PDF: نص طويل يُكتب سطراً كاملاً تحت صفه بدل عمود ضيق */
+  note?: boolean;
 }
 
 export type ReportCell = string | number | boolean | null | undefined;
@@ -23,6 +26,8 @@ export type ReportRow = Record<string, ReportCell>;
 export interface ReportDefinition {
   rows: ReportRow[];
   columns: ReportColumn[];
+  /** صفوف الإجمالي: آخر الجدول بخط بارز، ولا تُعدّ من السجلات */
+  totals?: ReportRow[];
   /** عنوان التقرير (يظهر في الـ PDF) */
   title: string;
 }
@@ -78,6 +83,21 @@ export function sendReportBuffer(
   res.send(buffer);
 }
 
+const EMPTY_CELL = /^(?:0(?:\.0+)?|-|—|)$/;
+const isEmptyCell = (value: ReportCell): boolean =>
+  value === null ||
+  value === undefined ||
+  EMPTY_CELL.test(String(value).trim());
+
+/** رقم أو تاريخ أو كود: لا ينكسر على سطرين، واتجاهه من اليسار */
+const isPlainCell = (text: string): boolean =>
+  text.length <= 28 && !/[\u0600-\u06FF]/.test(text);
+
+/** عرض A4 بالبكسل (96 نقطة للبوصة) */
+const PAGE_WIDTH = { portrait: 794, landscape: 1123 } as const;
+/** أكثر من هذا عدداً يبدأ بالعرض مباشرة */
+const PORTRAIT_COLUMNS = 8;
+
 @Injectable()
 export class ReportService {
   private readonly logger = new Logger(ReportService.name);
@@ -88,8 +108,13 @@ export class ReportService {
   async generate(format: string, report: ReportDefinition): Promise<Buffer> {
     assertReportFormat(format);
     return format === 'excel'
-      ? this.generateExcel(report.rows, report.columns)
-      : this.generatePdf(report.rows, report.columns, report.title);
+      ? this.generateExcel(report.rows, report.columns, report.totals)
+      : this.generatePdf(
+          report.rows,
+          report.columns,
+          report.title,
+          report.totals,
+        );
   }
 
   /**
@@ -170,11 +195,24 @@ export class ReportService {
     }
   }
 
+  /** أعمدة الجدول في الـ PDF: بلا الملاحظات (سطر تحت صفها) والفارغ كله */
+  private visibleColumns(
+    data: ReportRow[],
+    columns: ReportColumn[],
+  ): ReportColumn[] {
+    return columns.filter(
+      (c) =>
+        !c.note &&
+        !(c.hideEmpty && data.every((row) => isEmptyCell(row[c.key]))),
+    );
+  }
+
   private buildHtmlTemplate(
     data: ReportRow[],
     columns: ReportColumn[],
     title: string,
     company: { companyName: string; logo: string | null } | null = null,
+    totals: ReportRow[] = [],
   ): string {
     const b = this.brand;
     const logoBase64 = this.getLogoBase64();
@@ -192,20 +230,40 @@ export class ReportService {
       ? 'تقرير صادر عبر نظام STB ERP'
       : 'نظام إدارة المؤسسات';
 
-    const tableHeaders = columns
+    const shown = this.visibleColumns(data, columns);
+    const noteColumns = columns.filter((c) => c.note);
+    const tableHeaders = shown
       .map((c) => `<th>${escapeHtml(c.header)}</th>`)
       .join('');
-
+    const cellsOf = (row: ReportRow) =>
+      shown
+        .map((c) => {
+          const text = String(row[c.key] ?? '—');
+          return isPlainCell(text)
+            ? `<td class="plain"><bdi dir="ltr">${escapeHtml(text)}</bdi></td>`
+            : `<td>${escapeHtml(text)}</td>`;
+        })
+        .join('');
+    // كل سجل في tbody: لا ينفصل سطر ملاحظاته عنه عند آخر الصفحة
     const tableRows = data
       .map((row, i) => {
-        const cells = columns
-          .map((c) => `<td>${escapeHtml(row[c.key] ?? '—')}</td>`)
+        const notes = noteColumns
+          .filter((c) => !isEmptyCell(row[c.key]))
+          .map(
+            (c) =>
+              `<tr class="note"><td colspan="${shown.length}"><b>${escapeHtml(c.header)}:</b> ${escapeHtml(row[c.key])}</td></tr>`,
+          )
           .join('');
-        return `<tr data-index="${i}">${cells}</tr>`;
+        return `<tbody class="record${i % 2 ? ' record--alt' : ''}"><tr>${cellsOf(row)}</tr>${notes}</tbody>`;
       })
       .join('');
+    const totalRows = totals.length
+      ? `<tbody class="totals">${totals
+          .map((row) => `<tr>${cellsOf(row)}</tr>`)
+          .join('')}</tbody>`
+      : '';
 
-    const issueDate = new Date().toLocaleDateString(DISPLAY_LOCALE, {
+    const issueDate = new Date().toLocaleDateString('ar-EG-u-nu-latn', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -232,6 +290,17 @@ export class ReportService {
             --text-secondary: ${b.textSecondary};
             --text-muted: ${b.textMuted};
           }
+
+          /* الهوامش من هنا لا من المتصفح: الرأس يملأ أول صفحة، وما بعدها بهامش */
+          @page {
+            margin: 12mm 0 13mm;
+            @bottom-center {
+              content: "صفحة " counter(page) " من " counter(pages);
+              font: 9px Arial, sans-serif;
+              color: #7a9cc4;
+            }
+          }
+          @page :first { margin-top: 0; }
 
           * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -384,45 +453,56 @@ export class ReportService {
 
           /* ===== Table Card ===== */
           .report-card {
-            margin: 0 34px 30px;
+            margin: 0 24px 24px;
             border: 1px solid #dbe6f2;
-            border-radius: 14px;
-            overflow: hidden;
-            box-shadow: 0 2px 14px rgba(10, 79, 168, 0.08);
           }
 
+          /* --cell: حجم خط الجدول، يصغّره fitTable حتى يسع عرض الصفحة */
           table {
+            --cell: 12.5px;
             width: 100%;
             border-collapse: collapse;
-            font-size: 12.5px;
+            font-size: var(--cell);
           }
 
+          thead { display: table-header-group; }
+
           th {
-            background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+            background: var(--primary-dark);
             color: #fff;
-            padding: 12px 14px;
+            padding: 0.8em 0.55em;
             text-align: center;
+            vertical-align: middle;
             font-weight: 700;
-            font-size: 11.5px;
-            letter-spacing: 0.3px;
+            font-size: 0.95em;
+            line-height: 1.35;
             border-bottom: 2px solid var(--accent-glow);
           }
 
           td {
-            padding: 10px 14px;
+            padding: 0.7em 0.55em;
             text-align: center;
+            vertical-align: middle;
+            line-height: 1.45;
             color: #2a3b4d;
             border-bottom: 1px solid #eaf1f8;
           }
+          td.plain { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-          tbody tr {
-            page-break-inside: avoid;
+          tbody { break-inside: avoid; }
+          .record--alt td { background-color: #f4f8fd; }
+          tr:has(+ .note) td { border-bottom: none; padding-bottom: 0.3em; }
+          .note td {
+            padding-top: 0;
+            text-align: right;
+            font-size: 0.92em;
+            color: #5b6f86;
           }
-          tbody tr:nth-child(even) td {
-            background-color: #f4f8fd;
-          }
-          tbody tr:last-child td {
-            border-bottom: none;
+          .totals td {
+            font-weight: 800;
+            color: var(--primary-dark);
+            background: #e3eefb;
+            border-top: 1.5px solid var(--primary);
           }
 
           /* ===== Footer ===== */
@@ -486,7 +566,7 @@ export class ReportService {
         <div class="report-card">
           <table>
             <thead><tr>${tableHeaders}</tr></thead>
-            <tbody>${tableRows}</tbody>
+            ${tableRows}${totalRows}
           </table>
         </div>
 
@@ -503,6 +583,7 @@ export class ReportService {
   async generateExcel(
     data: ReportRow[],
     columns: ReportColumn[],
+    totals: ReportRow[] = [],
   ): Promise<Buffer> {
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Report');
@@ -553,6 +634,24 @@ export class ReportService {
       });
     });
 
+    for (const row of worksheet.addRows(totals)) {
+      row.eachCell((cell) => {
+        cell.font = {
+          name: 'Cairo',
+          size: 10,
+          bold: true,
+          color: { argb: 'FF062D6B' },
+        };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = { top: { style: 'medium', color: { argb: 'FF0A4FA8' } } };
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFE3EEFB' },
+        };
+      });
+    }
+
     return (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
   }
 
@@ -560,12 +659,14 @@ export class ReportService {
     data: ReportRow[],
     columns: ReportColumn[],
     title: string,
+    totals: ReportRow[] = [],
   ): Promise<Buffer> {
     const html = this.buildHtmlTemplate(
       data,
       columns,
       title,
       await this.companyBranding(),
+      totals,
     );
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'puppeteer-'));
@@ -586,10 +687,16 @@ export class ReportService {
       // ✅ networkidle0 يضمن تحميل صور Base64 بالكامل قبل التوليد
       await page.setContent(html, { waitUntil: 'load' });
 
+      await page.emulateMediaType('print');
+      const landscape = await this.fitTable(
+        page,
+        this.visibleColumns(data, columns).length > PORTRAIT_COLUMNS,
+      );
+
       const pdfBuffer = await page.pdf({
         format: 'A4',
+        landscape,
         printBackground: true,
-        margin: { top: '0px', bottom: '0px', left: '0px', right: '0px' },
       });
 
       return Buffer.from(pdfBuffer);
@@ -599,5 +706,37 @@ export class ReportService {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     }
+  }
+
+  /**
+   * يصغّر خط الجدول حتى يسع عرض الصفحة: لا عمود يُقصّ أبداً. ما لا يسعه الطول
+   * بخط مقروء يُطبع بالعرض. يعيد true إن كانت الصفحة بالعرض.
+   */
+  private async fitTable(
+    page: puppeteer.Page,
+    startLandscape: boolean,
+  ): Promise<boolean> {
+    const fits = async (width: number, smallest: number) => {
+      await page.setViewport({ width, height: 1000 });
+      return page.evaluate(async (min: number) => {
+        await document.fonts.ready;
+        const table = document.querySelector('table')!;
+        const room = table.parentElement!.clientWidth;
+        const set = (name: string, value: string) =>
+          table.style.setProperty(name, value);
+        set('zoom', '1');
+        for (let size = 12.5; size >= min; size -= 0.5) {
+          set('--cell', `${size}px`);
+          if (table.scrollWidth <= room + 1 && table.offsetWidth <= room + 1)
+            return true;
+        }
+        // آخر حل: يُصغَّر الجدول كله بنسبة ما زاد
+        set('zoom', String((room / table.offsetWidth) * 0.99));
+        return false;
+      }, smallest);
+    };
+    if (!startLandscape && (await fits(PAGE_WIDTH.portrait, 9))) return false;
+    await fits(PAGE_WIDTH.landscape, 7);
+    return true;
   }
 }

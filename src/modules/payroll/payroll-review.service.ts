@@ -93,10 +93,8 @@ const PARTS: { label: string; of: (item: PayrollItem) => Decimal }[] = [
   { label: 'الغياب', of: (i) => dec(i.absenceDeduction).neg() },
   { label: 'التأخير', of: (i) => dec(i.lateDeduction).neg() },
   { label: 'الإجازات', of: (i) => dec(i.unpaidLeaveDeduction).neg() },
-  {
-    label: 'القروض والسلف',
-    of: (i) => dec(i.loanDeduction).plus(dec(i.advanceDeduction)).neg(),
-  },
+  { label: 'القروض', of: (i) => dec(i.loanDeduction).neg() },
+  { label: 'السلف', of: (i) => dec(i.advanceDeduction).neg() },
   { label: 'خصومات أخرى', of: (i) => dec(i.otherDeductions).neg() },
   {
     label: 'التأمينات والضريبة',

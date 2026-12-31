@@ -121,6 +121,8 @@ export enum JournalSource {
   LEAVE_SETTLEMENT = 'leave_settlement',
   EOS_PAYOUT = 'eos_payout',
   DEDUCTION_COLLECTION = 'deduction_collection',
+  /** سداد قرض أو سلفة دفعه الموظف مباشرة خارج المسير */
+  DEBT_COLLECTION = 'debt_collection',
   CUSTOMER_OPENING = 'customer_opening',
   SUPPLIER_OPENING = 'supplier_opening',
   EXPENSE_VOUCHER = 'expense_voucher',
@@ -153,6 +155,7 @@ export const JOURNAL_SOURCE_LABEL: Record<JournalSource, string> = {
   [JournalSource.LEAVE_SETTLEMENT]: 'بدل إجازة مصروف',
   [JournalSource.EOS_PAYOUT]: 'نهاية خدمة مصروفة',
   [JournalSource.DEDUCTION_COLLECTION]: 'خصم محصَّل من موظف',
+  [JournalSource.DEBT_COLLECTION]: 'سداد قرض أو سلفة مباشرة',
   [JournalSource.CUSTOMER_OPENING]: 'رصيد افتتاحي لعميل',
   [JournalSource.SUPPLIER_OPENING]: 'رصيد افتتاحي لمورد',
   [JournalSource.EXPENSE_VOUCHER]: 'سند صرف',

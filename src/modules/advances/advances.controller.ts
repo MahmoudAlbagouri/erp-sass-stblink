@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   Patch,
+  ParseUUIDPipe,
   UseGuards,
   NotFoundException,
   Res,
@@ -13,6 +14,13 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
+import { advanceOutstanding } from '../hr-settings/employment-rules.service';
+import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import {
+  CancelDebtPaymentDto,
+  CollectDebtDto,
+  RepaymentMethodDto,
+} from '../hr-settings/dto/debt-payment.dto';
 import { AdvancesService } from './advances.service';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
 import { DecideRequestDto } from '../approvals/dto/approvals.dto';
@@ -47,6 +55,7 @@ export class AdvancesController {
   constructor(
     private readonly advancesService: AdvancesService,
     private readonly reportService: ReportService,
+    private readonly debts: DebtPaymentsService,
   ) {}
 
   /** تأكيد تسليم السلفة للموظف خارج المسير (السداد يبقى خصماً من الراتب) */
@@ -114,7 +123,9 @@ export class AdvancesController {
     const columns = [
       { header: 'اسم الموظف', key: 'employeeName' },
       { header: 'المبلغ', key: 'amount' },
-      { header: 'السبب', key: 'reason' },
+      { header: 'المتبقي', key: 'remaining' },
+      { header: 'طريقة السداد', key: 'repaymentMethod' },
+      { header: 'السبب', key: 'reason', note: true },
       { header: 'تاريخ السداد', key: 'repaymentDate' },
       { header: 'الحالة', key: 'status' },
       { header: 'تاريخ الطلب', key: 'createdAt' },
@@ -123,6 +134,11 @@ export class AdvancesController {
     const formattedData = data.map((adv) => ({
       employeeName: adv.employee?.fullName || '-',
       amount: formatAmount(adv.amount),
+      remaining: formatAmount(advanceOutstanding(adv).toNumber()),
+      repaymentMethod:
+        String(adv.repaymentMethod) === 'direct'
+          ? 'تحصيل مباشر'
+          : 'خصم من المسير',
       reason: adv.reason || '-',
       repaymentDate: adv.repaymentDate ? formatDate(adv.repaymentDate) : '-',
       // ✅ الإصلاح: استخدام String() لتجنب خطأ enum comparison
@@ -169,6 +185,17 @@ export class AdvancesController {
       {
         label: 'المبلغ',
         value: formatMoney(advance.amount, currency),
+      },
+      {
+        label: 'المتبقي',
+        value: formatMoney(advanceOutstanding(advance).toNumber(), currency),
+      },
+      {
+        label: 'طريقة السداد',
+        value:
+          String(advance.repaymentMethod) === 'direct'
+            ? 'تحصيل مباشر'
+            : 'خصم من المسير',
       },
       { label: 'السبب', value: advance.reason || '-' },
       {
@@ -227,5 +254,62 @@ export class AdvancesController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.advancesService.updateStatus(id, dto, { ...user, tenantId });
+  }
+
+  /** ما حُصّل من الموظف مباشرة لهذه السلفة (والملغى بسببه) */
+  @Get(':id/collections')
+  @Permissions(PERMS.ADVANCE_VIEW)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  collections(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.debts.list('advance', id, tenantId);
+  }
+
+  /** تسجيل مبلغ دفعه الموظف خارج المسير: ينقص المتبقي عليه بقيد محاسبي */
+  @Post(':id/collections')
+  @Permissions(PERMS.ADVANCE_APPROVE)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  collect(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CollectDebtDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.debts.collect('advance', id, dto, { ...user, tenantId });
+  }
+
+  /** إلغاء تحصيل سُجّل خطأً: يعود المبلغ على الموظف ويُعكس قيده */
+  @Patch(':id/collections/:paymentId/cancel')
+  @Permissions(PERMS.ADVANCE_APPROVE)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancelCollection(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() dto: CancelDebtPaymentDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.debts.cancel('advance', id, paymentId, dto, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** تغيير طريقة سداد ما بقي: خصم من المسير، أو تحصيل مباشر */
+  @Patch(':id/repayment-method')
+  @Permissions(PERMS.ADVANCE_APPROVE)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  setRepaymentMethod(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RepaymentMethodDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.debts.setMethod('advance', id, dto.repaymentMethod, tenantId);
   }
 }

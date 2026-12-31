@@ -19,6 +19,8 @@ export type FollowupKind =
   | 'no_bank_account'
   | 'incomplete_file'
   | 'unpaid_advance'
+  | 'loan_collection'
+  | 'advance_collection'
   | 'unpaid_bonus'
   | 'unpaid_settlement'
   | 'unpaid_eos';
@@ -83,6 +85,21 @@ const paymentRule = (
           NULL::text[] AS missing
      FROM ${table} r JOIN employees e ON e."id" = r."employee_id"
     WHERE ${VISIBLE} AND r."is_disbursed" = false AND ${where}`;
+
+/**
+ * مباشر حان تاريخه، أو مع المسير وفاته مسير شهره (سُجّل بعد صرفه، أو لم يُعدّ
+ * مسير للشهر) فلم يُصرف بعد.
+ */
+const dueOrMissed = (due: string) =>
+  `((r."payout_method" = 'direct' AND r."${due}" <= $2::date)
+    OR (r."payout_method" = 'payroll' AND r."paid_payroll_id" IS NULL
+        AND (r."carried_to" IS NOT NULL
+             OR r."${due}" < date_trunc('month', $2::date) - interval '1 month')))`;
+
+/** أقساط قرض مباشر حلّت مواعيدها حتى اليوم */
+const INSTALLMENTS_DUE = `(EXTRACT(YEAR FROM AGE($2::date, r."startDate")) * 12
+  + EXTRACT(MONTH FROM AGE($2::date, r."startDate")) + 1)`;
+const LOAN_DUE = `LEAST(${INSTALLMENTS_DUE} * r."monthlyInstallment", r."totalAmount") - r."paid_amount"`;
 
 const NO_LIST = 'NULL::text[]';
 
@@ -174,7 +191,32 @@ const RULES: Rule[] = [
       `r."status" = 'approved' AND $2::date IS NOT NULL`,
     ),
   },
-  // المباشر وحده: ما يُصرف مع المسير يصرفه المسير
+  // أقساط وسلف تُحصَّل مباشرة حلّ موعدها ولم تُسجَّل
+  {
+    kind: 'loan_collection',
+    permission: PERMS.LOAN_VIEW,
+    feature: FEATURES.LOANS_MODULE,
+    sql: `SELECT r."id" AS id, ${PERSON},
+                 (r."startDate" + make_interval(months =>
+                   FLOOR(r."paid_amount" / NULLIF(r."monthlyInstallment", 0))::int))::date AS due,
+                 ${LOAN_DUE} AS amount, NULL::text[] AS missing
+            FROM loans r JOIN employees e ON e."id" = r."employee_id"
+           WHERE ${VISIBLE} AND r."status" = 'approved'
+             AND r."repayment_method" = 'direct' AND r."startDate" <= $2::date
+             AND ${LOAN_DUE} > 0`,
+  },
+  {
+    kind: 'advance_collection',
+    permission: PERMS.ADVANCE_VIEW,
+    feature: FEATURES.ADVANCES_MODULE,
+    sql: `SELECT r."id" AS id, ${PERSON}, r."repaymentDate"::date AS due,
+                 r."amount" - r."repaid_amount" AS amount, NULL::text[] AS missing
+            FROM advances r JOIN employees e ON e."id" = r."employee_id"
+           WHERE ${VISIBLE} AND r."status" = 'approved' AND r."is_disbursed"
+             AND r."repayment_method" = 'direct'
+             AND r."repaymentDate" <= $2::date`,
+  },
+  // المباشر الذي حان، وما فاته المسير: ما يُصرف مع مسير قادم لا يُعدّ متأخراً
   {
     kind: 'unpaid_bonus',
     permission: PERMS.BONUS_VIEW,
@@ -183,7 +225,7 @@ const RULES: Rule[] = [
       'bonuses',
       'payoutDate',
       'amount',
-      `r."status" = 'approved' AND r."payout_method" = 'direct' AND r."payoutDate" <= $2::date`,
+      `r."status" = 'approved' AND ${dueOrMissed('payoutDate')}`,
     ),
   },
   {
@@ -194,7 +236,7 @@ const RULES: Rule[] = [
       'settlements',
       'settlement_date',
       'total_amount',
-      `r."payout_method" = 'direct' AND r."settlement_date" <= $2::date`,
+      dueOrMissed('settlement_date'),
     ),
   },
   {
@@ -205,7 +247,7 @@ const RULES: Rule[] = [
       'end_of_service',
       'payoutDate',
       'eosAmount',
-      `r."payout_method" = 'direct' AND r."payoutDate" <= $2::date`,
+      dueOrMissed('payoutDate'),
     ),
   },
 ];

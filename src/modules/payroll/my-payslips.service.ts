@@ -104,6 +104,7 @@ export class MyPayslipsService {
         }[column as string] ?? label,
       ]),
     );
+    this.itemise(item, earnings, deductions);
     return {
       ...this.summaryOf(item),
       earnings,
@@ -155,14 +156,46 @@ export class MyPayslipsService {
       rows: [
         ...slip.earnings.map((l) => row(l.label, text(l.amount))),
         ...slip.deductions.map((l) => row(l.label, '', text(l.amount))),
-        row('الإجمالي', text(slip.totalEarnings), text(slip.totalDeductions)),
-        row('صافي الراتب', text(slip.netSalary)),
         ...(employer.gt(0)
           ? [row(`${slip.insuranceName} — على المنشأة`, text(employer))]
           : []),
       ],
+      totals: [
+        row('الإجمالي', text(slip.totalEarnings), text(slip.totalDeductions)),
+        row('صافي الراتب', text(slip.netSalary)),
+      ],
       filename: `payslip_${slip.year}_${slip.month}`,
     };
+  }
+
+  /** «مكافآت» و«خصومات أخرى» بأسمائها بدل مجموعها، حين يطابقه تفصيلها */
+  private itemise(
+    item: PayrollItem,
+    earnings: { label: string; amount: string }[],
+    deductions: { label: string; amount: string }[],
+  ): void {
+    const expand = (
+      lines: { label: string; amount: string }[],
+      column: 'bonusesAmount' | 'otherDeductions',
+      kind: 'bonus' | 'deduction',
+      names: [keyof PayrollItem, string][],
+    ) => {
+      const label = names.find(([key]) => key === column)?.[1];
+      const at = lines.findIndex((line) => line.label === label);
+      const parts = (item.payLines ?? [])
+        .filter((line) => line.kind === kind)
+        .map((line) => ({
+          label: line.installments
+            ? `${line.label} (قسط ${line.installment} من ${line.installments})`
+            : line.label,
+          amount: new Decimal(line.amount).toString(),
+        }));
+      if (at < 0 || !parts.length) return;
+      if (!new Decimal(this.sumOf(parts)).eq(lines[at].amount)) return;
+      lines.splice(at, 1, ...parts);
+    };
+    expand(earnings, 'bonusesAmount', 'bonus', EARNINGS);
+    expand(deductions, 'otherDeductions', 'deduction', DEDUCTIONS);
   }
 
   /** السطور التي لها قيمة فقط: قسيمة الموظف لا تعرض أصفاراً */

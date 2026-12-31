@@ -49,6 +49,26 @@ export interface PayrollDebtLine {
   amount: number;
   /** ما بقي من المستحق هذا الشهر ورُحّل (حد الخصم) */
   deferred: number;
+  /** رقم القسط وعدد الأقساط (القرض) */
+  installment?: number;
+  installments?: number;
+  /** ما بقي عليه بعد هذا الخصم */
+  remaining?: number;
+}
+
+/** سطر في القسيمة بعينه: مكافأة أو بدل إجازة أو نهاية خدمة أو خصم */
+export interface PayrollPayLine {
+  kind: 'bonus' | 'settlement' | 'eos' | 'deduction';
+  id: string;
+  label: string;
+  amount: number;
+  /** تاريخ استحقاقه */
+  date: string;
+  /** صُرف مباشرة: يظهر في المستحق وفي «صُرف مسبقاً»، فلا يدخل الصافي */
+  direct?: boolean;
+  /** رقم القسط وعدد الأقساط (خصم مقسّط) */
+  installment?: number;
+  installments?: number;
 }
 
 @Entity('payroll_items')
@@ -351,6 +371,13 @@ export class PayrollItem {
   /** ما خُصم من كل قرض وسلفة بالتفصيل: به يُرقَّم السداد عند تأكيد الصرف */
   @Column({ type: 'jsonb', nullable: true })
   breakdown?: PayrollDebtLine[] | null;
+
+  /**
+   * كل مكافأة وبدل إجازة ونهاية خدمة وخصم في القسيمة بعينه: للعرض مفصّلاً، وبه
+   * يُعلَّم كل منها مصروفاً مع هذا المسير. فارغ = مسير أقدم من هذا الحقل.
+   */
+  @Column({ name: 'pay_lines', type: 'jsonb', nullable: true })
+  payLines?: PayrollPayLine[] | null;
 
   // ===================== الصافي =====================
   /** أول يوم وآخر يوم صُرف عنهما في الشهر (التحاق أو نهاية خدمة خلاله) */

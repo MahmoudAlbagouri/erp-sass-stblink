@@ -15,6 +15,7 @@ import {
 import { attachDeletedEmployees } from '../employees/deleted-employees';
 import { Loan, LoanStatus } from './entities/loan.entity';
 import { CreateLoanDto, MIN_LOAN_INSTALLMENTS } from './dto/create-loan.dto';
+import { PayoutMethod } from '../../common/enums/payout.enums';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { PERMS } from '../../common/constants/permissions';
@@ -112,7 +113,13 @@ export class LoansService {
    */
   private async assertWithinLimits(
     user: CurrentUserData,
-    loan: { employeeId: string; total: Decimal; installment: Decimal },
+    loan: {
+      employeeId: string;
+      total: Decimal;
+      installment: Decimal;
+      /** يُحصَّل مباشرة: حد الخصم من الراتب لا يخصه */
+      direct: boolean;
+    },
     options: {
       excludeLoanId?: string;
       eos: EosEstimate;
@@ -130,7 +137,7 @@ export class LoansService {
         `أقل قيمة لقرض في شركتك ${limits.minAmount}`,
       );
     }
-    if (loan.installment.gt(limits.monthlyRoom)) {
+    if (!loan.direct && loan.installment.gt(limits.monthlyRoom)) {
       const months = monthsToRepay(loan.total, limits.monthlyRoom);
       throw new BadRequestException(
         `القسط ${loan.installment.toFixed(2)} يتجاوز المتاح للخصم شهرياً ${limits.monthlyRoom.toFixed(2)} ` +
@@ -164,6 +171,10 @@ export class LoansService {
   ) {
     const { tenantId } = user;
     if (options.self) await this.rules.assertCanRequest(tenantId, employeeId);
+    // الموظف يطلب، والإدارة وحدها تختار التحصيل خارج المسير
+    const repaymentMethod = options.self
+      ? PayoutMethod.PAYROLL
+      : (dto.repaymentMethod ?? PayoutMethod.PAYROLL);
     const decimals = await moneyDecimalsOf(this.repo.manager, tenantId);
     const total = new Decimal(dto.totalAmount);
     // لأعلى: آخر قسط يأخذ الباقي فقط (المسير لا يخصم أكثر من المتبقي)
@@ -177,12 +188,18 @@ export class LoansService {
       await lockEmployee(manager, tenantId, employeeId);
       const { exceeds } = await this.assertWithinLimits(
         user,
-        { employeeId, total, installment },
+        {
+          employeeId,
+          total,
+          installment,
+          direct: repaymentMethod === PayoutMethod.DIRECT,
+        },
         { eos, manager },
       );
       const loan = await manager.save(
         this.repo.create({
           ...dto,
+          repaymentMethod,
           employeeId,
           tenantId,
           monthlyInstallment: roundMoney(installment, decimals),
@@ -261,6 +278,7 @@ export class LoansService {
               employeeId: loan.employeeId,
               total: new Decimal(loan.totalAmount),
               installment: new Decimal(loan.monthlyInstallment),
+              direct: loan.repaymentMethod === PayoutMethod.DIRECT,
             },
             { excludeLoanId: loan.id, eos, manager },
           );

@@ -3,6 +3,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import Decimal from 'decimal.js';
 import { DataSource, EntityManager } from 'typeorm';
+import { PayoutMethod } from '../../common/enums/payout.enums';
 import { moneyDecimalsOf, roundMoney } from '../../common/utils/money.util';
 import {
   dayKeyInZone,
@@ -119,10 +120,10 @@ export class EmploymentRulesService {
     const active = loans
       .filter((l) => l.id !== options.excludeLoanId)
       .filter((l) => loanOutstanding(l).gt(0));
-    const loanInstallments = active.reduce(
-      (sum, l) => sum.plus(l.monthlyInstallment),
-      new Decimal(0),
-    );
+    // ما يُحصَّل مباشرة لا يأخذ من حد الخصم من الراتب
+    const loanInstallments = active
+      .filter((l) => l.repaymentMethod !== PayoutMethod.DIRECT)
+      .reduce((sum, l) => sum.plus(l.monthlyInstallment), new Decimal(0));
     const totalSalary = Number(salary?.totalSalary ?? 0);
     const cap = debtCapOf(totalSalary, policy.debtDeductionPercent, decimals);
     return {

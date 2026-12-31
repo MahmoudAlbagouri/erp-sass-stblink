@@ -81,7 +81,7 @@ export class PayrollTaxController {
         { header: 'الإيراد الخاضع', key: 'taxable' },
         { header: 'حصة التأمينات', key: 'insurance' },
         { header: 'الوعاء', key: 'base' },
-        { header: 'خُصم قبل النظام', key: 'openingTax' },
+        { header: 'خُصم قبل النظام', key: 'openingTax', hideEmpty: true },
         { header: 'المخصوم', key: 'tax' },
         { header: 'المستحق فعلاً', key: 'due' },
         { header: 'الفرق', key: 'difference' },
@@ -105,6 +105,8 @@ export class PayrollTaxController {
           difference: money(row.difference),
           levies: money(row.levies),
         })),
+      ],
+      totals: [
         {
           code: '',
           nationalId: '',

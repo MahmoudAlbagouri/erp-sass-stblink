@@ -38,6 +38,11 @@ import {
   scopedBranchIds,
   scopedEmployeeIds,
 } from '../branches/branch-scope';
+import {
+  attachPaidPayrolls,
+  type PaidPayrollRef,
+  paidWithPayrollText,
+} from '../../common/utils/payroll-payout.util';
 import { Bonus } from '../bonuses/entities/bonus.entity';
 import { Deduction } from '../deduction/entities/deduction.entity';
 import { Employee } from '../employees/entities/employee.entity';
@@ -673,10 +678,11 @@ export class RequestsService {
               format: 'date',
             },
             {
-              label: 'خُصم حتى الآن',
+              label: 'سُدد حتى الآن',
               value: Number(advance.repaidAmount),
               format: 'money',
             },
+            repaymentField(advance.repaymentMethod),
             ...(advance.isDisbursed
               ? [
                   {
@@ -719,7 +725,7 @@ export class RequestsService {
               format: 'money',
             },
             {
-              label: 'بداية الخصم',
+              label: 'بداية السداد',
               value: day(loan.startDate),
               format: 'date',
             },
@@ -728,6 +734,7 @@ export class RequestsService {
               value: Number(loan.paidAmount),
               format: 'money',
             },
+            repaymentField(loan.repaymentMethod),
             ...(loan.eosAtRequest !== null && loan.eosAtRequest !== undefined
               ? [
                   {
@@ -856,6 +863,7 @@ export class RequestsService {
           relations: ['disbursedBy'],
         });
         if (!bonus) throw missing();
+        await attachPaidPayrolls(manager, bonus.tenantId, [bonus]);
         return {
           ...NOTHING,
           employeeId: bonus.employeeId,
@@ -937,8 +945,14 @@ const day = (value: Date | string | null | undefined): string | null =>
       : value.toISOString().slice(0, 10)
     : null;
 
+const repaymentField = (method: string): RequestField => ({
+  label: 'طريقة السداد',
+  value: method === 'direct' ? 'يدفعها الموظف مباشرة' : 'خصم من مسير الرواتب',
+});
+
 const payoutFields = (
   item: {
+    paidPayroll?: PaidPayrollRef | null;
     payoutMethod: string;
     isDisbursed: boolean;
     disbursedAt?: Date | null;
@@ -953,6 +967,9 @@ const payoutFields = (
     value:
       item.payoutMethod === 'direct' ? 'مباشرة بتاريخها' : 'مع مسير الرواتب',
   },
+  ...(item.paidPayroll
+    ? [{ label: 'تم الصرف', value: paidWithPayrollText(item.paidPayroll) }]
+    : []),
   ...(item.isDisbursed
     ? [
         {

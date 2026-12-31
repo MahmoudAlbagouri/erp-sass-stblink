@@ -146,7 +146,7 @@ export class ResignationsController {
         { header: 'تاريخ الطلب', key: 'requestDate' },
         { header: 'آخر يوم عمل', key: 'lastWorkingDay' },
         { header: 'الحالة', key: 'status' },
-        { header: 'السبب', key: 'reason' },
+        { header: 'السبب', key: 'reason', note: true },
         { header: 'ملاحظات الإدارة', key: 'managerNotes' },
       ],
       title: 'تقرير الاستقالات',

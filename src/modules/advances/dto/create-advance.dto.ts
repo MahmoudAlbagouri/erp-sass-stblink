@@ -6,7 +6,9 @@ import {
   IsOptional,
   Min,
   IsDateString,
+  IsEnum,
 } from 'class-validator';
+import { PayoutMethod } from '../../../common/enums/payout.enums';
 
 export class CreateAdvanceDto {
   @IsNumber()
@@ -22,4 +24,12 @@ export class CreateAdvanceDto {
   @IsDateString()
   @IsNotEmpty()
   repaymentDate!: string;
+
+  /**
+   * كيف يُسدَّد: payroll خصم من المسير (الافتراضي)، direct يُحصَّل من الموظف خارجه.
+   * تحدده الإدارة: طلب الموظف لنفسه من المسير دائماً.
+   */
+  @IsOptional()
+  @IsEnum(PayoutMethod, { message: 'طريقة السداد غير صالحة' })
+  repaymentMethod?: PayoutMethod;
 }

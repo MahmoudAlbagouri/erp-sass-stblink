@@ -6,6 +6,7 @@ import {
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
+import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
 
@@ -47,6 +48,15 @@ export class Advance {
   /** باقيها رُحّل لمسير شهر هذا التاريخ أو ما بعده (بعد مسير لم يتسع لها) */
   @Column({ name: 'carried_to', type: 'date', nullable: true })
   carriedTo?: string | null;
+
+  /** كيف يُسدَّد: خصم من المسير، أو يُحصَّل من الموظف مباشرة خارجه */
+  @Column({
+    name: 'repayment_method',
+    type: 'varchar',
+    length: 10,
+    default: PayoutMethod.PAYROLL,
+  })
+  repaymentMethod!: PayoutMethod;
 
   @Column({ name: 'employee_id' })
   employeeId!: string;

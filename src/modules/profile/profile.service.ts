@@ -18,11 +18,14 @@ import {
 } from '../leaves/entities/leave-request.entity';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
 import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
-import { PayrollItem } from '../payroll/entities/payroll-item.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import Decimal from 'decimal.js';
-import { PayoutMethod } from '../../common/enums/payout.enums';
+import { isPaidOut } from '../../common/utils/payroll-payout.util';
+import {
+  advanceOutstanding,
+  loanOutstanding,
+} from '../hr-settings/employment-rules.service';
 import { calculateDurationDays, dayKeyOf } from '../../common/utils/date.utils';
 
 export interface LeaveAnalysis {
@@ -221,38 +224,14 @@ export class ProfileService {
       },
       order: { payoutDate: 'DESC', createdAt: 'DESC' },
     });
-    const paidMonths = rows.length
-      ? await this.bonusRepo.manager
-          .createQueryBuilder(PayrollItem, 'item')
-          .innerJoin('item.payroll', 'payroll')
-          .select('payroll.year', 'year')
-          .addSelect('payroll.month', 'month')
-          .addSelect('MAX(payroll.generatedAt)', 'at')
-          .where('item.employeeId = :employeeId', { employeeId })
-          .andWhere('payroll.tenantId = :tenantId', { tenantId })
-          .andWhere('payroll.isDisbursed = true')
-          .groupBy('payroll.year')
-          .addGroupBy('payroll.month')
-          .getRawMany<{ year: number; month: number; at: Date }>()
-      : [];
-    const paidAt = new Map(
-      paidMonths.map((row) => [`${row.year}-${row.month}`, row.at]),
-    );
     const items = rows.map((bonus) => {
       const date = dayKeyOf(bonus.payoutDate);
-      const [year, month] = date.split('-').map(Number);
-      const payroll = paidAt.get(`${year}-${month}`);
       return {
         id: bonus.id,
         amount: Number(bonus.amount),
         payoutDate: date,
         notes: bonus.notes ?? null,
-        isPaid:
-          bonus.isDisbursed ||
-          bonus.status === BonusStatus.PAID ||
-          (bonus.payoutMethod === PayoutMethod.PAYROLL &&
-            !!payroll &&
-            payroll >= bonus.createdAt),
+        isPaid: isPaidOut(bonus) || bonus.status === BonusStatus.PAID,
       };
     });
     return {
@@ -378,24 +357,14 @@ export class ProfileService {
     });
 
     const totalPendingAdvances = activeAdvances.reduce(
-      (sum, a) => sum + Number(a.amount),
-      0,
+      (sum, a) => sum.plus(advanceOutstanding(a)),
+      new Decimal(0),
     );
 
-    // ✅ المتبقي = الأقساط غير المسددة فقط (كان يُحسب كامل القرض)
-    const remainingLoanAmount = (l: Loan) =>
-      Number(l.monthlyInstallment) *
-      Math.max(
-        Number(l.installmentsCount) - Number(l.paidInstallments || 0),
-        0,
-      );
-
-    const totalRemainingLoans = activeLoans.reduce(
-      (sum, l) => sum + remainingLoanAmount(l),
-      0,
-    );
-
-    const totalDebt = totalPendingAdvances + totalRemainingLoans;
+    // المتبقي بما سُدد فعلاً: من المسير أو بالتحصيل المباشر
+    const totalDebt = activeLoans
+      .reduce((sum, l) => sum.plus(loanOutstanding(l)), totalPendingAdvances)
+      .toNumber();
 
     return {
       summary: {
@@ -417,7 +386,7 @@ export class ProfileService {
         totalAmount: l.totalAmount,
         monthlyInstallment: l.monthlyInstallment,
         installmentsCount: l.installmentsCount,
-        remainingAmount: remainingLoanAmount(l),
+        remainingAmount: loanOutstanding(l).toNumber(),
         remainingInstallments: Math.max(
           Number(l.installmentsCount) - Number(l.paidInstallments || 0),
           0,

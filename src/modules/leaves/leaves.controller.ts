@@ -226,7 +226,7 @@ export class LeavesController {
       { header: 'تاريخ النهاية', key: 'endDate' },
       { header: 'عدد الأيام', key: 'daysCount' },
       { header: 'الحالة', key: 'status' },
-      { header: 'السبب', key: 'reason' },
+      { header: 'السبب', key: 'reason', note: true },
       { header: 'تاريخ الطلب', key: 'createdAt' },
     ];
 

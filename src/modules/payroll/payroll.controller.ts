@@ -31,7 +31,11 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { CurrentTenantId } from '../../common/decorators/current-tenant-id.decorator';
 import { PayrollReviewService } from './payroll-review.service';
-import { ReportService } from '../../common/reports/report.service';
+import {
+  type ReportColumn,
+  ReportService,
+} from '../../common/reports/report.service';
+import { formatAmount } from '../../common/utils/format.util';
 import { getLabor } from '../../common/constants/labor';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { PERMS } from '../../common/constants/permissions';
@@ -207,128 +211,154 @@ export class PayrollController {
     month: number,
     year: number,
   ) {
-    const payroll = { items };
-    if (!payroll.items.length) {
+    if (!items.length) {
       throw new BadRequestException('لم يتم العثور على بيانات للتصدير');
     }
 
     const labor = getLabor(await this.hrSettings.countryOf(tenantId));
     const insuranceName = labor.insurance?.name ?? 'التأمينات';
-    const taxName = payroll.items.find((i) => i.incomeTaxCalc)?.incomeTaxCalc
-      ?.name;
-    const columns = [
-      { header: 'الرقم الوظيفي', key: 'employeeCode' },
-      { header: labor.nationalIdLabel, key: 'nationalId' },
-      { header: 'اسم الموظف', key: 'fullName' },
-      { header: 'الراتب الأساسي', key: 'basicSalary' },
-      { header: 'بدل السكن', key: 'housingAllowance' },
-      { header: 'بدلات أخرى', key: 'otherAllowances' },
-      { header: 'إضافي ومكافآت', key: 'additions' },
-      { header: 'إجمالي المستحق', key: 'totalGross' },
-      { header: insuranceName, key: 'insurance' },
+    const taxName = items.find((i) => i.incomeTaxCalc)?.incomeTaxCalc?.name;
+    // من بنود المسير نفسها (لا من الراتب الحالي): مسير شهر مضى لا يتغير
+    // بتعديل الراتب بعده. كل بدل وخصم بعموده، والفارغ لا يُطبع في الـ PDF
+    const dec = (value: unknown) => new Decimal((value as Decimal.Value) || 0);
+    const figures: {
+      key: string;
+      header: string;
+      of: (item: PayrollItem) => Decimal;
+      always?: boolean;
+    }[] = [
+      {
+        key: 'basicSalary',
+        header: 'الراتب الأساسي',
+        of: (i) => dec(i.basicSalary),
+        always: true,
+      },
+      {
+        key: 'housing',
+        header: 'بدل السكن',
+        of: (i) => dec(i.housingAllowance),
+      },
+      {
+        key: 'transport',
+        header: 'بدل النقل',
+        of: (i) => dec(i.transportAllowance),
+      },
+      {
+        key: 'otherAllowances',
+        header: 'بدلات أخرى',
+        of: (i) => dec(i.otherAllowances),
+      },
+      { key: 'overtime', header: 'إضافي', of: (i) => dec(i.overtimeAmount) },
+      { key: 'bonuses', header: 'مكافآت', of: (i) => dec(i.bonusesAmount) },
+      {
+        key: 'leavePay',
+        header: 'بدل إجازة',
+        of: (i) => dec(i.settlementsAmount),
+      },
+      { key: 'eos', header: 'نهاية خدمة', of: (i) => dec(i.eosAmount) },
+      {
+        key: 'totalGross',
+        header: 'إجمالي المستحق',
+        always: true,
+        of: (i) =>
+          dec(i.basicSalary)
+            .plus(dec(i.housingAllowance))
+            .plus(dec(i.transportAllowance))
+            .plus(dec(i.otherAllowances))
+            .plus(dec(i.overtimeAmount))
+            .plus(dec(i.bonusesAmount))
+            .plus(dec(i.settlementsAmount))
+            .plus(dec(i.eosAmount)),
+      },
+      {
+        key: 'insurance',
+        header: insuranceName,
+        of: (i) => dec(i.insuranceDeduction),
+      },
       ...(taxName
         ? [
-            { header: taxName, key: 'incomeTax' },
-            { header: 'استقطاعات قانونية', key: 'levies' },
+            {
+              key: 'incomeTax',
+              header: taxName,
+              of: (i: PayrollItem) => dec(i.incomeTax),
+            },
+            {
+              key: 'levies',
+              header: 'استقطاعات قانونية',
+              of: (i: PayrollItem) => dec(i.leviesDeduction),
+            },
           ]
         : []),
-      { header: 'القروض والسلف', key: 'debt' },
-      { header: 'خصومات أخرى', key: 'deductions' },
-      { header: 'صُرف مسبقاً', key: 'prepaid' },
-      { header: 'الصافي', key: 'netSalary' },
-      { header: `${insuranceName} — المنشأة`, key: 'insuranceEmployer' },
-      { header: 'ملاحظات', key: 'notes' },
+      { key: 'loans', header: 'قروض', of: (i) => dec(i.loanDeduction) },
+      { key: 'advances', header: 'سلف', of: (i) => dec(i.advanceDeduction) },
+      {
+        key: 'deductions',
+        header: 'خصومات',
+        of: (i) => dec(i.otherDeductions),
+      },
+      { key: 'absence', header: 'غياب', of: (i) => dec(i.absenceDeduction) },
+      { key: 'late', header: 'تأخير', of: (i) => dec(i.lateDeduction) },
+      {
+        key: 'unpaidLeave',
+        header: 'إجازة بلا أجر',
+        of: (i) => dec(i.unpaidLeaveDeduction),
+      },
+      {
+        key: 'prepaid',
+        header: 'صُرف مسبقاً',
+        of: (i) =>
+          dec(i.prepaidBonuses)
+            .plus(dec(i.prepaidSettlements))
+            .plus(dec(i.prepaidEos))
+            .plus(dec(i.prepaidAllowances)),
+      },
+      {
+        key: 'netSalary',
+        header: 'الصافي',
+        of: (i) => dec(i.netSalary),
+        always: true,
+      },
+      {
+        key: 'insuranceEmployer',
+        header: `${insuranceName} — المنشأة`,
+        of: (i) => dec(i.insuranceEmployer),
+      },
     ];
-
-    // من بنود المسير نفسها (لا من الراتب الحالي): مسير شهر مضى لا يتغير
-    // بتعديل الراتب بعده
-    const sum = (...values: unknown[]) =>
-      values.reduce<Decimal>(
-        (total, value) => total.plus(Number(value) || 0),
-        new Decimal(0),
+    const columns: ReportColumn[] = [
+      { header: 'الرقم الوظيفي', key: 'employeeCode' },
+      { header: labor.nationalIdLabel, key: 'nationalId', hideEmpty: true },
+      { header: 'اسم الموظف', key: 'fullName' },
+      ...figures.map(({ key, header, always }) => ({
+        key,
+        header,
+        hideEmpty: !always,
+      })),
+      { header: 'ملاحظات', key: 'notes', note: true },
+    ];
+    const amounts = (pick: (of: (item: PayrollItem) => Decimal) => Decimal) =>
+      Object.fromEntries(
+        figures.map((f) => [f.key, formatAmount(pick(f.of).toNumber())]),
       );
-    const figures = payroll.items.map((item) => ({
-      item,
-      basic: sum(item.basicSalary),
-      housing: sum(item.housingAllowance),
-      other: sum(item.transportAllowance, item.otherAllowances),
-      additions: sum(
-        item.overtimeAmount,
-        item.bonusesAmount,
-        item.settlementsAmount,
-        item.eosAmount,
-      ),
-      insurance: sum(item.insuranceDeduction),
-      incomeTax: sum(item.incomeTax),
-      levies: sum(item.leviesDeduction),
-      debt: sum(item.loanDeduction, item.advanceDeduction),
-      deductions: sum(
-        item.unpaidLeaveDeduction,
-        item.absenceDeduction,
-        item.lateDeduction,
-        item.otherDeductions,
-      ),
-      prepaid: sum(
-        item.prepaidBonuses,
-        item.prepaidSettlements,
-        item.prepaidEos,
-        item.prepaidAllowances,
-      ),
-      net: sum(item.netSalary),
-      employer: sum(item.insuranceEmployer),
-    }));
-    const money = (value: Decimal) => value.toNumber().toLocaleString('en-US');
-    const rowOf = (f: Omit<(typeof figures)[number], 'item'>) => ({
-      basicSalary: money(f.basic),
-      housingAllowance: money(f.housing),
-      otherAllowances: money(f.other),
-      additions: money(f.additions),
-      totalGross: money(
-        f.basic.plus(f.housing).plus(f.other).plus(f.additions),
-      ),
-      insurance: money(f.insurance),
-      incomeTax: money(f.incomeTax),
-      levies: money(f.levies),
-      debt: money(f.debt),
-      deductions: money(f.deductions),
-      prepaid: money(f.prepaid),
-      netSalary: money(f.net),
-      insuranceEmployer: money(f.employer),
-    });
-
-    const data = figures.map((f) => ({
-      employeeCode: f.item.employee?.employeeCode || '-',
-      nationalId: f.item.employee?.nationalId || '-',
-      fullName: f.item.employee?.fullName || '-',
-      ...rowOf(f),
-      notes: f.item.notes?.replace(/\n/g, ' | ') ?? '',
-    }));
-
-    const total = (pick: (f: (typeof figures)[number]) => Decimal) =>
-      figures.reduce((acc, f) => acc.plus(pick(f)), new Decimal(0));
-    data.push({
-      employeeCode: '',
-      nationalId: '',
-      fullName: 'الإجمالي',
-      ...rowOf({
-        basic: total((f) => f.basic),
-        housing: total((f) => f.housing),
-        other: total((f) => f.other),
-        additions: total((f) => f.additions),
-        insurance: total((f) => f.insurance),
-        incomeTax: total((f) => f.incomeTax),
-        levies: total((f) => f.levies),
-        debt: total((f) => f.debt),
-        deductions: total((f) => f.deductions),
-        prepaid: total((f) => f.prepaid),
-        net: total((f) => f.net),
-        employer: total((f) => f.employer),
-      }),
-      notes: '',
-    });
 
     return this.reportService.sendReport(res, type, {
-      rows: data,
+      rows: items.map((item) => ({
+        employeeCode: item.employee?.employeeCode || '-',
+        nationalId: item.employee?.nationalId || '-',
+        fullName: item.employee?.fullName || '-',
+        ...amounts((of) => of(item)),
+        notes: item.notes?.replace(/\n/g, ' | ') ?? '',
+      })),
+      totals: [
+        {
+          employeeCode: '',
+          nationalId: '',
+          fullName: 'الإجمالي',
+          ...amounts((of) =>
+            items.reduce((sum, item) => sum.plus(of(item)), new Decimal(0)),
+          ),
+          notes: '',
+        },
+      ],
       columns,
       title: `كشف رواتب شهر ${month}/${year}`,
       filename: `payroll_${year}_${month}`,

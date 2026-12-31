@@ -14,6 +14,13 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
+import { loanOutstanding } from '../hr-settings/employment-rules.service';
+import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import {
+  CancelDebtPaymentDto,
+  CollectDebtDto,
+  RepaymentMethodDto,
+} from '../hr-settings/dto/debt-payment.dto';
 import { LoansService } from './loans.service';
 import { CreateLoanDto } from './dto/create-loan.dto';
 import { DecideRequestDto } from '../approvals/dto/approvals.dto';
@@ -48,6 +55,7 @@ export class LoansController {
   constructor(
     private readonly loansService: LoansService,
     private readonly reportService: ReportService,
+    private readonly debts: DebtPaymentsService,
   ) {}
 
   /** سقف قرضي: نهاية خدمتي المستحقة، وما يتسع له راتبي شهرياً */
@@ -133,9 +141,11 @@ export class LoansController {
       { header: 'عدد الأقساط الكلي', key: 'installmentsCount' },
       { header: 'الأقساط المسددة', key: 'paidInstallments' },
       { header: 'الأقساط المتبقية', key: 'remainingInstallments' },
+      { header: 'المتبقي', key: 'remainingAmount' },
+      { header: 'طريقة السداد', key: 'repaymentMethod' },
       { header: 'الحالة', key: 'status' },
       { header: 'تاريخ البداية', key: 'startDate' },
-      { header: 'السبب', key: 'reason' },
+      { header: 'السبب', key: 'reason', note: true },
     ];
 
     const formattedData = data.map((l) => ({
@@ -153,6 +163,11 @@ export class LoansController {
             : String(l.status) === 'rejected'
               ? 'مرفوض'
               : 'مكتمل',
+      remainingAmount: formatAmount(loanOutstanding(l).toNumber()),
+      repaymentMethod:
+        String(l.repaymentMethod) === 'direct'
+          ? 'تحصيل مباشر'
+          : 'خصم من المسير',
       startDate: formatDate(l.startDate),
       reason: l.reason || '-',
     }));
@@ -199,8 +214,19 @@ export class LoansController {
       { label: 'الأقساط المسددة', value: paid },
       { label: 'الأقساط المتبقية', value: remaining },
       {
+        label: 'المبلغ المتبقي',
+        value: formatMoney(loanOutstanding(loan).toNumber(), currency),
+      },
+      {
+        label: 'طريقة السداد',
+        value:
+          String(loan.repaymentMethod) === 'direct'
+            ? 'تحصيل مباشر'
+            : 'خصم من المسير',
+      },
+      {
         label: 'نسبة السداد',
-        value: `${Math.round((paid / loan.installmentsCount) * 100)}%`,
+        value: `${Math.round((Number(loan.paidAmount) / Number(loan.totalAmount)) * 100)}%`,
       },
       {
         label: 'الحالة',
@@ -251,5 +277,62 @@ export class LoansController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.loansService.updateStatus(id, dto, { ...user, tenantId });
+  }
+
+  /** ما حُصّل من الموظف مباشرة لهذا القرض (والملغى بسببه) */
+  @Get(':id/collections')
+  @Permissions(PERMS.LOAN_VIEW)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  collections(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.debts.list('loan', id, tenantId);
+  }
+
+  /** تسجيل مبلغ دفعه الموظف خارج المسير: ينقص المتبقي عليه بقيد محاسبي */
+  @Post(':id/collections')
+  @Permissions(PERMS.LOAN_APPROVE)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  collect(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CollectDebtDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.debts.collect('loan', id, dto, { ...user, tenantId });
+  }
+
+  /** إلغاء تحصيل سُجّل خطأً: يعود المبلغ على الموظف ويُعكس قيده */
+  @Patch(':id/collections/:paymentId/cancel')
+  @Permissions(PERMS.LOAN_APPROVE)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancelCollection(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() dto: CancelDebtPaymentDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.debts.cancel('loan', id, paymentId, dto, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** تغيير طريقة سداد ما بقي: خصم من المسير، أو تحصيل مباشر */
+  @Patch(':id/repayment-method')
+  @Permissions(PERMS.LOAN_APPROVE)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  setRepaymentMethod(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RepaymentMethodDto,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.debts.setMethod('loan', id, dto.repaymentMethod, tenantId);
   }
 }

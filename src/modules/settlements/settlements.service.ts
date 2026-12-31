@@ -61,7 +61,11 @@ import { PERMS } from '../../common/constants/permissions';
 import { LeavePolicyService } from '../leaves/config/leave-policy.config';
 import { dayKeyOf } from '../../common/utils/date.utils';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
-import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
+import {
+  attachPaidPayrolls,
+  carriedToOf,
+  payDirectly,
+} from '../../common/utils/payroll-payout.util';
 import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
@@ -389,6 +393,7 @@ export class SettlementsService {
     );
     // حُذف الموظف وعقده بعدها: كشف ما صُرف له يبقى مقروءاً
     const day = dayKeyOf(settlement.settlementDate);
+    await attachPaidPayrolls(this.dataSource.manager, tenantId, [settlement]);
     return {
       ...(await this.statementHeader(contract, settlement, day, user)),
       settlementDate: day,
@@ -397,6 +402,7 @@ export class SettlementsService {
         settlementType: settlement.settlementType,
         isDisbursed: settlement.isDisbursed,
         disbursedAt: settlement.disbursedAt ?? null,
+        paidPayroll: settlement.paidPayroll ?? null,
         notes: settlement.notes ?? null,
       },
       statement:
@@ -574,6 +580,12 @@ export class SettlementsService {
         payoutPaymentMethod: dto.payoutPaymentMethod ?? null,
         payoutDate: dto.payoutDate?.slice(0, 10) ?? null,
       });
+      // تسوية بتاريخ شهر صُرف مسيره (نهاية عقد سابقة مثلاً): تدخل المسير التالي
+      settlement.carriedTo = await carriedToOf(
+        queryRunner.manager,
+        settlement,
+        settlementDate,
+      );
       const saved = await queryRunner.manager.save(Settlement, settlement);
 
       const remainingAfter = Decimal.max(availableDays.minus(daysToDeduct), 0);
@@ -633,10 +645,11 @@ export class SettlementsService {
     actorUserId: string | null,
     at: Date,
   ): Promise<Settlement> {
-    settlement.isDisbursed = true;
-    settlement.disbursedById = actorUserId ?? undefined;
-    settlement.disbursedAt = at;
-    const saved = await this.repo.save(settlement);
+    const saved = await payDirectly(this.repo.manager, Settlement, settlement, {
+      isDisbursed: true,
+      disbursedById: actorUserId ?? undefined,
+      disbursedAt: at,
+    });
     this.events.emit('settlement.disbursed', {
       tenantId: saved.tenantId,
       actorUserId,
@@ -672,16 +685,7 @@ export class SettlementsService {
 
     // ✅ منع الصرف الاستثنائي لتسوية سبق ودخلت ضمن مسير رواتب تم صرفه
     // بالفعل — عندها تكون قد صُرفت ماليًا مسبقاً عبر المسير نفسه
-    const alreadyPaid =
-      settlement.payoutMethod === PayoutMethod.PAYROLL &&
-      (await isPaidViaDisbursedPayroll(
-        this.dataSource,
-        settlement.employeeId,
-        tenantId,
-        new Date(settlement.settlementDate),
-        settlement.createdAt,
-      ));
-    if (alreadyPaid) {
+    if (settlement.paidPayrollId) {
       throw new BadRequestException(
         'تم صرف هذا المبلغ بالفعل ضمن مسير رواتب مصروف لنفس الشهر — لا يمكن تسجيله كصرف استثنائي مباشر',
       );
@@ -700,6 +704,7 @@ export class SettlementsService {
     restrictToScopedEmployeeRows(qb, 'employee');
 
     const rows = await qb.orderBy('s.createdAt', 'DESC').getMany();
+    await attachPaidPayrolls(this.repo.manager, tenantId, rows);
     return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 

@@ -14,6 +14,7 @@ import { assertStatusTransition } from '../../common/utils/status-transition.uti
 import { Advance, AdvanceStatus } from './entities/advance.entity';
 import { CreateAdvanceDto } from './dto/create-advance.dto';
 import { SalariesService } from '../salaries/salaries.service';
+import { PayoutMethod } from '../../common/enums/payout.enums';
 import { DomainEvents } from '../../common/events/domain-events';
 import type { CurrentUserData } from '../../common/types/auth.types';
 import { PERMS } from '../../common/constants/permissions';
@@ -84,6 +85,10 @@ export class AdvancesService {
 
     const advance = this.repo.create({
       ...dto,
+      // الموظف يطلب، والإدارة وحدها تختار التحصيل خارج المسير
+      repaymentMethod: options.self
+        ? PayoutMethod.PAYROLL
+        : (dto.repaymentMethod ?? PayoutMethod.PAYROLL),
       employeeId,
       tenantId,
       repaymentDate: new Date(dto.repaymentDate),

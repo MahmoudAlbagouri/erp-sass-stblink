@@ -3,8 +3,8 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Between, DataSource, Repository } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
@@ -15,7 +15,12 @@ import { Bonus, BonusStatus } from './entities/bonus.entity';
 import { CreateBonusDto } from './dto/create-bonus.dto';
 import { UpdateBonusDto } from './dto/update-bonus.dto';
 import { Employee } from '../employees/entities/employee.entity';
-import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
+import {
+  attachPaidPayrolls,
+  carriedToOf,
+  isPaidOut,
+  payDirectly,
+} from '../../common/utils/payroll-payout.util';
 import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
@@ -33,7 +38,6 @@ export class BonusesService {
   constructor(
     @InjectRepository(Bonus) private bonusRepo: Repository<Bonus>,
     @InjectRepository(Employee) private empRepo: Repository<Employee>,
-    @InjectDataSource() private readonly dataSource: DataSource,
     private readonly events: DomainEvents,
     private readonly approvals: ApprovalsService,
   ) {}
@@ -57,6 +61,7 @@ export class BonusesService {
       status: dto.status || BonusStatus.PENDING,
       tenantId,
     });
+    await this.setCarry(bonus);
 
     const saved = await this.bonusRepo.save(bonus);
     const ref = this.refOf(saved);
@@ -104,10 +109,11 @@ export class BonusesService {
     actorUserId: string | null,
     at: Date,
   ): Promise<Bonus> {
-    bonus.isDisbursed = true;
-    bonus.disbursedById = actorUserId ?? undefined;
-    bonus.disbursedAt = at;
-    const saved = await this.bonusRepo.save(bonus);
+    const saved = await payDirectly(this.bonusRepo.manager, Bonus, bonus, {
+      isDisbursed: true,
+      disbursedById: actorUserId ?? undefined,
+      disbursedAt: at,
+    });
     this.events.emit('bonus.disbursed', {
       tenantId: saved.tenantId,
       actorUserId,
@@ -124,17 +130,13 @@ export class BonusesService {
     if (bonus) await this.payIfDue(bonus, null);
   }
 
-  /** دخلت مسيراً صُرف: دُفعت معه */
-  private paidInPayroll(bonus: Bonus): Promise<boolean> {
-    if (bonus.payoutMethod === PayoutMethod.DIRECT) {
-      return Promise.resolve(false);
-    }
-    return isPaidViaDisbursedPayroll(
-      this.dataSource,
-      bonus.employeeId,
-      bonus.tenantId,
-      new Date(bonus.payoutDate),
-      bonus.createdAt,
+  /** معتمدة مع المسير ومسير شهرها صُرف قبلها: تدخل المسير التالي بدل أن تضيع */
+  private async setCarry(bonus: Bonus): Promise<void> {
+    if (bonus.status !== BonusStatus.APPROVED || isPaidOut(bonus)) return;
+    bonus.carriedTo = await carriedToOf(
+      this.bonusRepo.manager,
+      bonus,
+      bonus.payoutDate,
     );
   }
 
@@ -156,6 +158,7 @@ export class BonusesService {
       relations: ['employee', 'disbursedBy'],
       order: { payoutDate: 'DESC', createdAt: 'DESC' },
     });
+    await attachPaidPayrolls(this.bonusRepo.manager, tenantId, rows);
     return attachDeletedEmployees(this.bonusRepo.manager, tenantId, rows);
   }
 
@@ -166,6 +169,7 @@ export class BonusesService {
     });
     if (!bonus) throw new NotFoundException('المكافأة غير موجودة');
     await attachDeletedEmployees(this.bonusRepo.manager, tenantId, [bonus]);
+    await attachPaidPayrolls(this.bonusRepo.manager, tenantId, [bonus]);
     assertEmployeeInTeam(bonus.employeeId, 'المكافأة غير موجودة');
     return bonus;
   }
@@ -180,10 +184,7 @@ export class BonusesService {
     if (bonus.isDisbursed) {
       throw new BadRequestException('صُرفت هذه المكافأة: لا تُعدَّل');
     }
-    if (
-      bonus.status === BonusStatus.APPROVED &&
-      (await this.paidInPayroll(bonus))
-    ) {
+    if (bonus.paidPayrollId) {
       throw new BadRequestException(
         'دُفعت هذه المكافأة ضمن مسير رواتب مصروف: لا تُعدَّل',
       );
@@ -198,6 +199,7 @@ export class BonusesService {
 
     Object.assign(bonus, dto);
     if (dto.payoutDate) bonus.payoutDate = new Date(dto.payoutDate);
+    await this.setCarry(bonus);
 
     return this.payIfDue(await this.bonusRepo.save(bonus), actorUserId ?? null);
   }
@@ -216,13 +218,14 @@ export class BonusesService {
       status,
       {
         [BonusStatus.PENDING]: [BonusStatus.APPROVED, BonusStatus.REJECTED],
-        [BonusStatus.APPROVED]: bonus.isDisbursed ? [] : [BonusStatus.REJECTED],
+        [BonusStatus.APPROVED]: isPaidOut(bonus) ? [] : [BonusStatus.REJECTED],
       },
       BONUS_STATUS_LABEL,
     );
 
     const wasApproved = bonus.status === BonusStatus.APPROVED;
     bonus.status = status;
+    await this.setCarry(bonus);
     const saved = await this.bonusRepo.save(bonus);
     await this.approvals.record(
       this.refOf(saved),
@@ -265,7 +268,7 @@ export class BonusesService {
 
     // ✅ منع الصرف الاستثنائي لمكافأة سبق ودخلت ضمن مسير رواتب تم
     // صرفه بالفعل — عندها تكون قد صُرفت ماليًا مسبقاً عبر المسير نفسه
-    if (await this.paidInPayroll(bonus)) {
+    if (bonus.paidPayrollId) {
       throw new BadRequestException(
         'تم صرف هذا المبلغ بالفعل ضمن مسير رواتب مصروف لنفس الشهر — لا يمكن تسجيله كصرف استثنائي مباشر',
       );
@@ -277,27 +280,9 @@ export class BonusesService {
 
   async remove(id: string, tenantId: string): Promise<void> {
     const bonus = await this.findOne(id, tenantId);
-    if (bonus.isDisbursed) {
+    if (isPaidOut(bonus)) {
       throw new BadRequestException('صُرفت هذه المكافأة: لا تُحذف');
     }
     await this.bonusRepo.remove(bonus);
-  }
-
-  // ✅ دالة مساعدة لـ PayrollService لجلب مكافآت شهر معين
-  async findByMonthAndYear(
-    month: number,
-    year: number,
-    tenantId: string,
-  ): Promise<Bonus[]> {
-    const monthStart = new Date(year, month - 1, 1);
-    const monthEnd = new Date(year, month, 0, 23, 59, 59);
-
-    return this.bonusRepo.find({
-      where: {
-        tenantId,
-        payoutDate: Between(monthStart, monthEnd),
-      },
-      relations: ['employee'],
-    });
   }
 }

@@ -6,13 +6,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import Decimal from 'decimal.js';
-import { DataSource, EntityManager, In, Not } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { getCountry } from '../../common/constants/countries';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
 import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
-import { Payroll } from '../payroll/entities/payroll.entity';
+import {
+  advanceOutstanding,
+  loanOutstanding,
+} from '../hr-settings/employment-rules.service';
 import { dateOnly } from '../sales/utils/payment-recorder';
 import {
   AccountType,
@@ -404,45 +407,20 @@ export class SetupService {
       });
     }
 
-    // ─── سلف سُلّمت ولم يُصرف مسير شهر سدادها بعد ───
+    // ─── باقي السلف التي سُلّمت، وباقي القروض المعتمدة ───
     const advances = await manager.find(Advance, {
-      where: {
-        tenantId,
-        isDisbursed: true,
-        status: Not(AdvanceStatus.REJECTED),
-      },
+      where: { tenantId, isDisbursed: true, status: AdvanceStatus.APPROVED },
     });
-    if (advances.length) {
-      const paid = await manager.find(Payroll, {
-        where: { tenantId, isDisbursed: true },
-        select: ['id', 'month', 'year'],
+    for (const advance of advances) {
+      lines.add(SystemAccount.EMPLOYEE_ADVANCES, advanceOutstanding(advance), {
+        party: { type: PartyType.EMPLOYEE, id: advance.employeeId },
       });
-      const done = new Set(paid.map((p) => `${p.year}-${p.month}`));
-      for (const advance of advances) {
-        const [year, month] = String(advance.repaymentDate)
-          .slice(0, 7)
-          .split('-');
-        if (done.has(`${Number(year)}-${Number(month)}`)) continue;
-        lines.add(SystemAccount.EMPLOYEE_ADVANCES, Number(advance.amount), {
-          party: { type: PartyType.EMPLOYEE, id: advance.employeeId },
-        });
-      }
     }
-
-    // ─── باقي القروض المعتمدة ───
     const loans = await manager.find(Loan, {
       where: { tenantId, status: LoanStatus.APPROVED },
     });
     for (const loan of loans) {
-      const remaining = Decimal.max(
-        new Decimal(Number(loan.totalAmount)).minus(
-          new Decimal(Number(loan.monthlyInstallment)).mul(
-            loan.paidInstallments,
-          ),
-        ),
-        0,
-      );
-      lines.add(SystemAccount.EMPLOYEE_LOANS, remaining, {
+      lines.add(SystemAccount.EMPLOYEE_LOANS, loanOutstanding(loan), {
         party: { type: PartyType.EMPLOYEE, id: loan.employeeId },
       });
     }

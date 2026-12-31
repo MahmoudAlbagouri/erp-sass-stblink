@@ -6,6 +6,7 @@ import {
   JoinColumn,
   CreateDateColumn,
 } from 'typeorm';
+import type { PaidPayrollRef } from '../../../common/utils/payroll-payout.util';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import type { SettlementStatementData } from '../settlement-statement';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -117,6 +118,17 @@ export class Settlement {
   payoutDate?: string | null;
 
   // ✅ حقول الصرف الجديدة
+  /** المسير الذي صُرف معه (فارغ = لم يُصرف مع مسير) */
+  @Column({ name: 'paid_payroll_id', type: 'uuid', nullable: true })
+  paidPayrollId?: string | null;
+
+  /** فاته مسير شهره: يدخل مسير هذا التاريخ أو ما بعده */
+  @Column({ name: 'carried_to', type: 'date', nullable: true })
+  carriedTo?: string | null;
+
+  /** شهر المسير الذي صُرف معه، للعرض (ليس عموداً) */
+  paidPayroll?: PaidPayrollRef | null;
+
   @Column({ name: 'is_disbursed', default: false })
   isDisbursed!: boolean;
 

@@ -85,7 +85,7 @@ export class DeductionsController {
       { header: 'عدد الدفعات', key: 'installmentsCount' },
       { header: 'المدفوع / المتبقي', key: 'paymentsStatus' },
       { header: 'تاريخ البدء', key: 'startDate' },
-      { header: 'ملاحظات', key: 'notes' },
+      { header: 'ملاحظات', key: 'notes', note: true },
     ];
 
     const formattedData = data.map((d) => ({

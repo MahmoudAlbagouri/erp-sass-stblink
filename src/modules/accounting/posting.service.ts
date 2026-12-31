@@ -30,6 +30,7 @@ import {
   StockTransferStatus,
 } from '../inventory/entities/stock-transfer.entity';
 import { Warehouse } from '../inventory/entities/warehouse.entity';
+import { EmployeeDebtPayment } from '../hr-settings/entities/employee-debt-payment.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { PayrollItem } from '../payroll/entities/payroll-item.entity';
 import { Payroll } from '../payroll/entities/payroll.entity';
@@ -175,6 +176,7 @@ export class PostingService {
       this.bonuses(),
       this.eosPayouts(),
       this.deductionCollections(),
+      ...this.debtCollections(),
       this.leaveSettlements(),
       this.customerOpenings(),
       this.supplierOpenings(),
@@ -1624,6 +1626,40 @@ export class PostingService {
 
   // ══════════════════════════ قواعد مشتركة ══════════════════════════
 
+  /**
+   * قسط قرض أو سلفة دفعه الموظف خارج المسير: نقدية واردة تُنقص ذمته، والملغى
+   * يُعكس بيوم إلغائه.
+   */
+  private debtCollections(): SourceHandler[] {
+    return (['collect', 'cancel'] as const).map((event) => {
+      const cancel = event === 'cancel';
+      const at = cancel ? 'x.cancelledAt' : 'x.createdAt';
+      return this.employeeCash({
+        type: JournalSource.DEBT_COLLECTION,
+        entity: EmployeeDebtPayment,
+        event,
+        where: (qb) => qb.andWhere(`${at} >= :activatedAt`).orderBy(at, 'ASC'),
+        load: async (manager, id, tenantId) => {
+          const payment = await manager.findOneOrFail(EmployeeDebtPayment, {
+            where: { id, tenantId },
+          });
+          const loan = payment.kind === 'loan';
+          return {
+            employeeId: payment.employeeId,
+            // سالب: مدين النقدية، دائن ذمة الموظف
+            amount: Number(payment.amount) * (cancel ? 1 : -1),
+            at: cancel ? payment.cancelledAt! : payment.paidOn,
+            debit: loan
+              ? SystemAccount.EMPLOYEE_LOANS
+              : SystemAccount.EMPLOYEE_ADVANCES,
+            description: `${cancel ? 'إلغاء ' : ''}تحصيل ${loan ? 'قسط قرض' : 'سلفة'} من موظف`,
+            method: payment.paymentMethod,
+          };
+        },
+      });
+    });
+  }
+
   private employeeCash(config: {
     type: JournalSource;
     entity: new () => ObjectLiteral;
@@ -1638,7 +1674,7 @@ export class PostingService {
     ) => Promise<{
       employeeId: string;
       amount: number;
-      at: Date;
+      at: Date | string;
       debit: SystemAccount;
       description: string;
       withParty?: boolean;
@@ -1678,7 +1714,10 @@ export class PostingService {
         );
         return {
           ...base(ctx, type, id, event, null),
-          date: dateOnly(doc.at, ctx.timezone),
+          date:
+            typeof doc.at === 'string'
+              ? doc.at.slice(0, 10)
+              : dateOnly(doc.at, ctx.timezone),
           description: `${doc.description}${employee?.fullName ? ` — ${employee.fullName}` : ''}`,
           lines: e.lines(),
         };

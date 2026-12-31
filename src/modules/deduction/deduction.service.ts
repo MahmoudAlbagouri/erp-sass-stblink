@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Repository } from 'typeorm';
 import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
@@ -164,6 +164,14 @@ export class DeductionsService {
     if (deduction.isDisbursed) {
       throw new BadRequestException('حُصّل هذا الخصم: لا يُعدَّل');
     }
+    if (
+      dto.payoutMethod === PayoutMethod.DIRECT &&
+      deduction.paidInstallments > 0
+    ) {
+      throw new BadRequestException(
+        'خُصم جزء من هذا الخصم في المسير: لا يُحوَّل لتحصيل مباشر',
+      );
+    }
     assertSingleIfDirect(
       dto.payoutMethod ?? deduction.payoutMethod,
       dto.installmentsCount ?? deduction.installmentsCount,
@@ -234,37 +242,12 @@ export class DeductionsService {
 
   async remove(id: string, tenantId: string): Promise<void> {
     const deduction = await this.findOne(id, tenantId);
-    await this.deductionRepo.remove(deduction);
-  }
-
-  // ✅ دالة مساعدة لـ PayrollService لجلب الخصومات النشطة لشهر معين
-  async getActiveForMonth(
-    month: number,
-    year: number,
-    tenantId: string,
-  ): Promise<Deduction[]> {
-    // نطاق الشهر الحالي
-    const monthEnd = new Date(year, month, 0, 23, 59, 59);
-
-    // جلب الخصومات التي:
-    // 1. بدأت قبل أو خلال هذا الشهر
-    // 2. حالتها نشطة (أو يمكن الاعتماد على paidInstallments < installmentsCount)
-    // 3. لم تنتهِ دفعاتها بعد
-    return this.deductionRepo
-      .find({
-        where: {
-          tenantId,
-          startDate: Between(new Date(2000, 0, 1), monthEnd),
-          status: DeductionStatus.ACTIVE, // ✅ جلب النشط فقط
-        },
-        relations: ['employee'],
-      })
-      .then((deductions) =>
-        deductions.filter(
-          (d) =>
-            d.paidInstallments < d.installmentsCount && d.startDate <= monthEnd,
-        ),
+    if (deduction.isDisbursed || deduction.paidInstallments > 0) {
+      throw new BadRequestException(
+        'خُصم من الموظف جزء منه أو كله: لا يُحذف، ويمكن إلغاء ما بقي',
       );
+    }
+    await this.deductionRepo.remove(deduction);
   }
 }
 

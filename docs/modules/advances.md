@@ -21,6 +21,14 @@
   تُسترد على أكثر من مسير (`repaidAmount`، و`carriedTo` الشهر المرحَّل إليه)، وتصير
   مدفوعة حين يكتمل استردادها.
 - **سلفة اعتُمدت بعد إعداد مسودة شهرها** تُرحَّل للمسير التالي (كانت تضيع).
+- **طريقتا سداد** (`repaymentMethod`): **من المسير** (الافتراضي)، أو **يدفعه الموظف
+  مباشرة** خارجه. المباشر لا يدخل المسير ولا الحد الشهري. طلب الموظف لنفسه من المسير
+  دائماً، والإدارة تختار عند الإنشاء أو تغيّر لاحقاً لما بقي (`PATCH :id/repayment-method`).
+- **التحصيل المباشر يُسجَّل يدوياً** (`POST :id/collections`: المبلغ واليوم والطريقة)، ولا
+  يُسجَّل وحده في موعده: المال يأتي من الموظف، وتسجيله آلياً يقيّد نقدية لم تُستلم. ما حلّ
+  موعده يظهر في «محتاج متابعة». الخطأ يُلغى بسبب من قائمة ثابتة وقيد عكسي ولا يُحذف
+  (`employee_debt_payments`، و`hr-settings/debt-payments.service.ts` واحد للقروض والسلف).
+  السلفة لا تُحصَّل قبل تسجيل تسليمها.
 - **من يعتمد** و**مهلة الالتحاق**: كالإجازات ([approvals.md](approvals.md)،
   [hr-settings.md](hr-settings.md)).
 
@@ -47,7 +55,7 @@
 |---|---|---|
 | `advances` | `Advance` | `advance.entity.ts` |
 
-### المسارات (7)
+### المسارات (11)
 
 **السلف** — `advances.controller.ts` (القسم في Swagger: «السلف»)
 
@@ -60,5 +68,9 @@
 | GET | `/advances/:id/export/:type` | تصدير سلفة واحدة (excel أو pdf) | عرض السلف `view_advances` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/advances` | قائمة السلف | عرض السلف `view_advances` | موديول السلف `advances_module` |
 | PATCH | `/advances/:id/status` | تغيير حالة سلفة (اعتماد أو رفض) | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
+| GET | `/advances/:id/collections` | ما حُصّل من الموظف مباشرة لهذه السلفة (والملغى بسببه) | عرض السلف `view_advances` | موديول السلف `advances_module` |
+| POST | `/advances/:id/collections` | تسجيل مبلغ دفعه الموظف خارج المسير: ينقص المتبقي عليه بقيد محاسبي | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
+| PATCH | `/advances/:id/collections/:paymentId/cancel` | إلغاء تحصيل سُجّل خطأً: يعود المبلغ على الموظف ويُعكس قيده | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
+| PATCH | `/advances/:id/repayment-method` | تغيير طريقة سداد ما بقي: خصم من المسير، أو تحصيل مباشر | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
 
 <!-- AUTO:END -->

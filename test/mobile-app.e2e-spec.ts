@@ -392,6 +392,8 @@ describe('Mobile app (e2e)', () => {
         { item: 'الراتب الأساسي', earning: '5000.00', deduction: '' },
         { item: 'بدل السكن', earning: '1000.00', deduction: '' },
         { item: 'قسط القرض', earning: '', deduction: '500.00' },
+      ]);
+      expect(report.totals).toEqual([
         { item: 'الإجمالي', earning: '6000.00', deduction: '500.00' },
         { item: 'صافي الراتب', earning: '5500.00', deduction: '' },
       ]);

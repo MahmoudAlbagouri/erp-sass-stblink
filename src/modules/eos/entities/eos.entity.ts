@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import type { MonthFraction, WageBase } from '../../../common/constants/labor';
 import type { ServiceSpan } from '../utils/eos-calculator';
+import type { PaidPayrollRef } from '../../../common/utils/payroll-payout.util';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { User } from '../../users/entities/user.entity';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -122,6 +123,17 @@ export class EndOfService {
     nullable: true,
   })
   payoutPaymentMethod?: string | null;
+
+  /** المسير الذي صُرف معه (فارغ = لم يُصرف مع مسير) */
+  @Column({ name: 'paid_payroll_id', type: 'uuid', nullable: true })
+  paidPayrollId?: string | null;
+
+  /** فاته مسير شهره: يدخل مسير هذا التاريخ أو ما بعده */
+  @Column({ name: 'carried_to', type: 'date', nullable: true })
+  carriedTo?: string | null;
+
+  /** شهر المسير الذي صُرف معه، للعرض (ليس عموداً) */
+  paidPayroll?: PaidPayrollRef | null;
 
   @Column({ name: 'is_disbursed', default: false })
   isDisbursed!: boolean;

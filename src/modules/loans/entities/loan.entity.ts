@@ -7,6 +7,7 @@ import {
   JoinColumn,
   CreateDateColumn,
 } from 'typeorm';
+import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 
 export enum LoanStatus {
@@ -69,6 +70,15 @@ export class Loan {
   /** متى اعتُمد (به يُقيَّد تسليم مبلغه في المحاسبة). null = قبل حفظه */
   @Column({ type: 'timestamptz', nullable: true })
   approvedAt?: Date | null;
+
+  /** كيف يُسدَّد: خصم من المسير، أو يُحصَّل من الموظف مباشرة خارجه */
+  @Column({
+    name: 'repayment_method',
+    type: 'varchar',
+    length: 10,
+    default: PayoutMethod.PAYROLL,
+  })
+  repaymentMethod!: PayoutMethod;
 
   @Column({ name: 'employee_id' })
   employeeId!: string;

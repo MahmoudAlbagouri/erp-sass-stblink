@@ -41,7 +41,7 @@
   أيام الشهر الفعلية؛ الافتراضي الأساسي ÷ 30): به يُخصم الغياب والإجازة بلا راتب،
   ويُحسب جزء الشهر لمن التحق أو أنهى خدمته خلاله، وأجر دقيقة التأخير والإضافي.
 - **حد الخصم** (`debt-cap.util.ts`): القروض أولاً ثم السلف، الأقدم فالأحدث. ما لم
-  يتسع له الحد **يُرحَّل** للمسير التالي ولا يضيع.
+  يتسع له الحد **يُرحَّل** للمسير التالي ولا يضيع. ما يُسدَّد مباشرة خارج هذا الحد.
 - **مهلة الطلبات** (`employment-rules.service.ts`): تُحسب من الالتحاق (أول عقد، وإلا
   إنشاء الملف) بمنطقة الشركة، ولكل موظف مهلة خاصة (`employees.requestEligibilityDays`).
   لا تسري على ما تسجّله الإدارة باسمه.
@@ -65,12 +65,13 @@
 ### الملفات
 
 - المجلد: `src/modules/hr-settings/`
-- الخدمات: `employment-rules.service.ts`، `hr-settings.service.ts`
+- الخدمات: `debt-payments.service.ts`، `employment-rules.service.ts`، `hr-settings.service.ts`
 
 ### جداول قاعدة البيانات
 
 | الجدول | الكيان | الملف |
 |---|---|---|
+| `employee_debt_payments` | `EmployeeDebtPayment` | `employee-debt-payment.entity.ts` |
 | `hr_settings` | `HrSettings` | `hr-settings.entity.ts` |
 
 ### المسارات (5)

@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Repository } from 'typeorm';
 import {
   scopedEmployeeWhere,
   assertEmployeeInTeam,
@@ -36,7 +36,11 @@ import { coveredUntil } from '../contracts/utils/contract-dates.util';
 import { dayKeyOf } from '../../common/utils/date.utils';
 import { SalariesService } from '../salaries/salaries.service';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
-import { isPaidViaDisbursedPayroll } from '../payroll/utils/disbursed-payroll.util';
+import {
+  attachPaidPayrolls,
+  carriedToOf,
+  payDirectly,
+} from '../../common/utils/payroll-payout.util';
 
 export interface EosEstimate {
   /** قانون الدولة يُراكم له مكافأة على المنشأة */
@@ -384,7 +388,18 @@ export class EOSService {
       tenantId,
     });
 
+    await this.setCarry(eos);
+
     return this.payIfDue(await this.eosRepo.save(eos), actorUserId ?? null);
+  }
+
+  /** صُرف مسير شهرها قبل تسجيلها: تدخل المسير التالي */
+  private async setCarry(eos: EndOfService): Promise<void> {
+    eos.carriedTo = await carriedToOf(
+      this.eosRepo.manager,
+      eos,
+      eos.payoutDate,
+    );
   }
 
   /** صرف مباشر حان تاريخه يُصرف فوراً؛ والمستقبلي تصرفه المهمة الدورية في يومه */
@@ -406,11 +421,12 @@ export class EOSService {
     actorUserId: string | null,
     at: Date,
   ): Promise<EndOfService> {
-    eos.payoutMethod = PayoutMethod.DIRECT;
-    eos.isDisbursed = true;
-    eos.disbursedById = actorUserId;
-    eos.disbursedAt = at;
-    const saved = await this.eosRepo.save(eos);
+    const saved = await payDirectly(this.eosRepo.manager, EndOfService, eos, {
+      payoutMethod: PayoutMethod.DIRECT,
+      isDisbursed: true,
+      disbursedById: actorUserId,
+      disbursedAt: at,
+    });
     this.events.emit('eos.disbursed', {
       tenantId: saved.tenantId,
       actorUserId,
@@ -432,24 +448,16 @@ export class EOSService {
     if (eos.isDisbursed) {
       throw new BadRequestException('صُرفت مكافأة نهاية الخدمة من قبل');
     }
-    await this.assertNotInPaidPayroll(eos);
+    this.assertNotInPaidPayroll(eos);
     if (paymentMethod) eos.payoutPaymentMethod = paymentMethod;
     return this.markPaid(eos, actorUserId, new Date());
   }
 
   /** مستحقة ضمن مسير صُرف: دُفعت معه */
-  private async assertNotInPaidPayroll(eos: EndOfService): Promise<void> {
-    if (eos.payoutMethod !== PayoutMethod.PAYROLL) return;
-    const paid = await isPaidViaDisbursedPayroll(
-      this.eosRepo.manager.connection,
-      eos.employeeId,
-      eos.tenantId,
-      new Date(eos.payoutDate),
-      eos.createdAt,
-    );
-    if (paid) {
+  private assertNotInPaidPayroll(eos: EndOfService): void {
+    if (eos.paidPayrollId) {
       throw new BadRequestException(
-        'دُفعت ضمن مسير رواتب مصروف لنفس الشهر — لا تُصرف أو تُعدَّل بعده',
+        'دُفعت ضمن مسير رواتب مصروف — لا تُصرف أو تُعدَّل أو تُحذف بعده',
       );
     }
   }
@@ -466,6 +474,7 @@ export class EOSService {
       relations: ['employee', 'disbursedBy'],
       order: { terminationDate: 'DESC' },
     });
+    await attachPaidPayrolls(this.eosRepo.manager, tenantId, rows);
     return attachDeletedEmployees(this.eosRepo.manager, tenantId, rows);
   }
 
@@ -498,7 +507,7 @@ export class EOSService {
     if (eos.isDisbursed) {
       throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُعدَّل');
     }
-    await this.assertNotInPaidPayroll(eos);
+    this.assertNotInPaidPayroll(eos);
     const { amount, ...rest } = dto;
     const recalculate =
       (dto.terminationDate !== undefined &&
@@ -532,6 +541,7 @@ export class EOSService {
       if (!overridden) eos.eosAmount = eos.calculatedAmount;
     }
     if (amount !== undefined) eos.eosAmount = roundMoney(amount, decimals);
+    await this.setCarry(eos);
 
     return this.payIfDue(await this.eosRepo.save(eos), actorUserId ?? null);
   }
@@ -541,21 +551,8 @@ export class EOSService {
     if (eos.isDisbursed) {
       throw new BadRequestException('صُرفت مكافأة نهاية الخدمة: لا تُحذف');
     }
+    this.assertNotInPaidPayroll(eos);
     await this.assertLatest(eos);
     await this.eosRepo.remove(eos);
-  }
-
-  async findByPayoutMonth(
-    month: number,
-    year: number,
-    tenantId: string,
-  ): Promise<EndOfService[]> {
-    const monthStart = new Date(year, month - 1, 1);
-    const monthEnd = new Date(year, month, 0, 23, 59, 59);
-
-    return this.eosRepo.find({
-      where: { tenantId, payoutDate: Between(monthStart, monthEnd) },
-      relations: ['employee'],
-    });
   }
 }

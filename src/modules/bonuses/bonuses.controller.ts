@@ -13,6 +13,7 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
+import { payoutStatusText } from '../../common/utils/payroll-payout.util';
 import { BonusesService } from './bonuses.service';
 import { CreateBonusDto } from './dto/create-bonus.dto';
 import { UpdateBonusDto } from './dto/update-bonus.dto';
@@ -101,7 +102,8 @@ export class BonusesController {
       { header: 'المبلغ', key: 'amount' },
       { header: 'تاريخ الصرف', key: 'payoutDate' },
       { header: 'الحالة', key: 'status' },
-      { header: 'ملاحظات', key: 'notes' },
+      { header: 'الصرف', key: 'payout' },
+      { header: 'ملاحظات', key: 'notes', note: true },
       { header: 'تاريخ التسجيل', key: 'createdAt' },
     ];
 
@@ -111,6 +113,7 @@ export class BonusesController {
       amount: formatAmount(b.amount),
       payoutDate: formatDate(b.payoutDate),
       status: this.getStatusLabel(b.status),
+      payout: String(b.status) === 'approved' ? payoutStatusText(b) : '-',
       notes: b.notes || '-',
       createdAt: formatDate(b.createdAt),
     }));
