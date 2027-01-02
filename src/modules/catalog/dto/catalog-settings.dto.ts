@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsEnum,
   IsHexColor,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -15,6 +16,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { TAX_EXEMPTIONS } from '../../../common/constants/zatca';
 import { TaxCategory } from '../entities/tax-rate.entity';
 
 // ─── التصنيفات ────────────────────────────────────────────────────────────────
@@ -87,6 +89,11 @@ export class CreateTaxRateDto {
   @IsOptional()
   @IsEnum(TaxCategory)
   category?: TaxCategory;
+
+  /** سبب النسبة الصفرية أو الإعفاء (VATEX-SA-…) — يُطبع في الفاتورة الإلكترونية */
+  @IsOptional()
+  @IsIn(Object.keys(TAX_EXEMPTIONS), { message: 'سبب الإعفاء غير معروف' })
+  exemptionCode?: string | null;
 
   @IsOptional()
   @IsBoolean()

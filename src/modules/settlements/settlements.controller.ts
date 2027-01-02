@@ -13,7 +13,7 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
-import { payoutStatusText } from '../../common/utils/payroll-payout.util';
+import { payoutStatusCells } from './settlement-payout-status';
 import { SettlementsService } from './settlements.service';
 import { ConfirmSettlementDto } from './dto/confirm-settlement.dto';
 import { CalculateSettlementDto } from './dto/calculate-settlement.dto';
@@ -113,7 +113,8 @@ export class SettlementsController {
       { header: 'تاريخ التسوية', key: 'settlementDate' },
       { header: 'أيام بدل الإجازة', key: 'unusedLeaveDays' },
       { header: 'إجمالي المبلغ', key: 'totalAmount' },
-      { header: 'حالة الصرف', key: 'disbursementStatus' },
+      { header: 'الحالة', key: 'payoutStatus' },
+      { header: 'موعد الصرف', key: 'payoutWhen' },
       { header: 'صرف بواسطة', key: 'disbursedBy' },
       { header: 'ملاحظات', key: 'notes', note: true },
     ];
@@ -126,7 +127,8 @@ export class SettlementsController {
       totalAmount: Number(s.totalAmount).toLocaleString(DISPLAY_LOCALE, {
         minimumFractionDigits: 2,
       }),
-      disbursementStatus: payoutStatusText(s),
+      payoutStatus: payoutStatusCells(s).status,
+      payoutWhen: payoutStatusCells(s).when,
       disbursedBy: s.isDisbursed ? (s.disbursedBy?.username ?? 'النظام') : '-',
       notes: s.notes || '-',
     }));

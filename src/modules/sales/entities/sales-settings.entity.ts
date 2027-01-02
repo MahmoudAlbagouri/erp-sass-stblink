@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { NationalAddress } from '../../../common/entities/national-address';
 import {
   DEFAULT_POS_FEATURES,
   PosFeatureKey,
@@ -40,6 +41,14 @@ export class SalesSettings {
 
   @Column({ type: 'varchar', length: 300, nullable: true })
   address?: string | null;
+
+  /** العنوان الوطني مفصّلاً — مطلوب للربط مع هيئة الزكاة والضريبة */
+  @Column({ type: 'jsonb', nullable: true })
+  nationalAddress?: NationalAddress | null;
+
+  /** نشاط المنشأة كما يظهر في شهادة وحداتها لدى الهيئة */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  industry?: string | null;
 
   @Column({ type: 'varchar', length: 30, nullable: true })
   phone?: string | null;

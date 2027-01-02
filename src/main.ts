@@ -55,6 +55,9 @@ async function bootstrap() {
   // شعار الشركة صورةً مصغّرة في جسم الطلب: حد أكبر من الافتراضي (100KB)
   app.use(LOGO_ROUTE, bodyParser.json({ limit: '512kb' }));
 
+  // مزامنة الكاشير: عمليات أوفلاين كثيرة، ومع كل فاتورة مستندها الموقّع للهيئة
+  app.use('/pos/device/sync', bodyParser.json({ limit: '10mb' }));
+
   // ✅ باقي الـ parsers للمسارات العادية
   app.use(bodyParser.json());
   app.use(bodyParser.urlencoded({ extended: true }));

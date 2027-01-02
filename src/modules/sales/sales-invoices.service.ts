@@ -80,6 +80,12 @@ import {
 } from '../../common/utils/settlement-allocation.util';
 import { dateOnly, recordPayment } from './utils/payment-recorder';
 import { buildZatcaQr, computeInvoiceHash } from './utils/zatca.util';
+import { isBusinessCustomer } from '../../common/constants/zatca';
+import { settleTax } from '../zatca/core';
+import {
+  type DeviceSignedDocument,
+  ZatcaService,
+} from '../zatca/zatca.service';
 
 export const SALES_INVOICE_REFERENCE = 'sales_invoice';
 const NUMBER_PREFIX = 'INV-';
@@ -102,6 +108,7 @@ export type ComputedLine = Pick<
   | 'factor'
   | 'quantity'
   | 'unitPrice'
+  | 'exemptionCode'
   | 'listPrice'
   | 'priceReason'
   | 'discount'
@@ -137,6 +144,8 @@ export interface PosSaleInput {
   customerId?: string | null;
   /** بيع توصيل (معه أوردر): رصيد العميل على الحساب لا يُخصم منه */
   delivery?: boolean;
+  /** ما وقّعه الجهاز للهيئة وطبعه (مبسطة من جهاز مربوط) */
+  zatca?: DeviceSignedDocument | null;
   pricesIncludeTax: boolean;
   lines: {
     productId: string;
@@ -212,6 +221,9 @@ interface FinalizeOptions {
    * مكتب مؤرَّخة للخلف: بداية يومها). الافتراضي لحظة الإصدار.
    */
   movementAt?: Date;
+  /** فاتورة مكتب: تُرفض إن نقصها بيان تطلبه الهيئة (المسودة بلا أثر) */
+  strictZatca?: boolean;
+  zatcaSigned?: DeviceSignedDocument | null;
 }
 
 /** سطر فاتورة كاشير مقابل بيانات صنفه في السيرفر (للإبلاغ، لا للرفض) */
@@ -289,6 +301,7 @@ export class SalesInvoicesService {
     private readonly recipes: RecipeConsumptionService,
     private readonly priceLists: PriceListsService,
     private readonly serials: SerialsService,
+    private readonly zatca: ZatcaService,
   ) {}
 
   // ══════════════════════════ القراءة ══════════════════════════
@@ -803,6 +816,9 @@ export class SalesInvoicesService {
     await this.dataSource.transaction((manager) =>
       this.issueWithin(manager, id, dto, tenantId, userId),
     );
+    // بعد الحفظ: الضريبية تعود معتمدة ليسلّمها المستخدم. عطل الهيئة لا يُفشل
+    // الإصدار، والطابور يعيد المحاولة
+    await this.zatca.submitSource('invoice', id);
     return this.findOne(id, tenantId);
   }
 
@@ -900,6 +916,7 @@ export class SalesInvoicesService {
       seller,
       userId,
       movementAt,
+      strictZatca: !options.delivery,
     });
 
     // الموعود لعملاء بأوامر مؤكدة لا يخرج لغيرهم (أمر الفاتورة نفسه مستثنى)
@@ -1021,6 +1038,7 @@ export class SalesInvoicesService {
             // البضاعة خرجت مع العميل: رصيد الشاشة كان قديماً، لا يُرفض البيع
             allowNegativeStock: true,
             delivery: sale.delivery,
+            zatcaSigned: sale.zatca,
           },
         );
         return { id: invoice.id, overdrawn };
@@ -1171,6 +1189,9 @@ export class SalesInvoicesService {
           !vatRegistered && input.taxRate === 0
             ? TaxCategory.OUT_OF_SCOPE
             : (product.taxRate?.category ?? TaxCategory.STANDARD),
+        exemptionCode: vatRegistered
+          ? (product.taxRate?.exemptionCode ?? null)
+          : null,
         subtotal: input.subtotal,
         taxAmount: input.taxAmount,
         total: input.total,
@@ -1467,6 +1488,14 @@ export class SalesInvoicesService {
       });
     }
 
+    // ─── هيئة الزكاة والضريبة: المرحلة الثانية (لشركة مربوطة) ───
+    if (seller.vatRegistered) {
+      await this.zatca.enqueue(manager, tenantId, 'invoice', id, {
+        strict: options.strictZatca,
+        signed: options.zatcaSigned,
+      });
+    }
+
     // ─── ما للعميل على الحساب (دفعة مقدمة) يغطي ما بقي من الفاتورة ───
     if (invoice.customerId && !invoice.isDelivery && !options.delivery) {
       await reallocateParty(
@@ -1500,7 +1529,7 @@ export class SalesInvoicesService {
     }
     const products = new Map(found.map((p) => [p.id, p]));
 
-    return inputs.map((input, index) => {
+    const lines = inputs.map((input, index) => {
       const product = products.get(input.productId)!;
       if (!product.isActive) {
         throw new BadRequestException(`الصنف "${product.name}" موقوف`);
@@ -1559,6 +1588,9 @@ export class SalesInvoicesService {
         taxCategory: vatRegistered
           ? (product.taxRate?.category ?? TaxCategory.STANDARD)
           : TaxCategory.OUT_OF_SCOPE,
+        exemptionCode: vatRegistered
+          ? (product.taxRate?.exemptionCode ?? null)
+          : null,
         subtotal: amounts.subtotal,
         taxAmount: amounts.taxAmount,
         total: amounts.total,
@@ -1567,6 +1599,10 @@ export class SalesInvoicesService {
         serials: serialsOf(product, input.serials),
       };
     });
+    // الهيئة تحسب الضريبة على مجموع الأسطر لا لكل سطر: هللات الفرق تُوزَّع
+    return vatRegistered && (await this.zatca.isConnected(tenantId))
+      ? settleTax(lines, pricesIncludeTax)
+      : lines;
   }
 
   private async replaceLines(
@@ -1633,9 +1669,9 @@ export function totalsOf(lines: ComputedLine[]): Totals {
   };
 }
 
-/** عميل برقم ضريبي ← فاتورة ضريبية، غير ذلك ← مبسطة */
+/** منشأة (برقم ضريبي أو سجل تجاري) ← فاتورة ضريبية، غير ذلك ← مبسطة */
 function invoiceTypeFor(customer: Customer | null): SalesInvoiceType {
-  return customer?.taxNumber
+  return isBusinessCustomer(customer)
     ? SalesInvoiceType.STANDARD
     : SalesInvoiceType.SIMPLIFIED;
 }

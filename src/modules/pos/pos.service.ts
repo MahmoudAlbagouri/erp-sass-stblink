@@ -7,6 +7,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { SalesInvoiceType } from '../sales/entities/sales-invoice.entity';
+import { isBusinessCustomer } from '../../common/constants/zatca';
+import { ZatcaOnboardingService } from '../zatca/zatca-onboarding.service';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
@@ -105,6 +108,9 @@ export interface PosProduct {
   baseUnitName: string;
   allowsFractions: boolean;
   taxRate: number;
+  /** S أساسية · Z صفرية · E معفاة · O خارج النطاق، وسببها إن لم تكن أساسية */
+  taxCategory: string;
+  exemptionCode: string | null;
   salePrice: number;
   priceIncludesTax: boolean;
   minSalePrice: number | null;
@@ -127,6 +133,8 @@ export interface PosCustomer {
   name: string;
   phone: string | null;
   taxNumber: string | null;
+  /** منشأة: فاتورتها ضريبية تعتمدها الهيئة قبل تسليمها */
+  isBusiness: boolean;
   /** أقصى مديونية للبيع الآجل (null = بلا حد) */
   creditLimit: number | null;
   paymentTermsDays: number;
@@ -173,6 +181,8 @@ export interface PosBootstrap {
   delivery: PosDeliveryOptions | null;
   /** المطاعم: الطاولات وإعدادات المطبخ. null = الباقة بلا مطاعم */
   restaurant: PosRestaurantOptions | null;
+  /** الربط مع هيئة الزكاة: ما يحتاجه الجهاز ليوقّع فواتيره المبسطة */
+  zatca: Awaited<ReturnType<ZatcaOnboardingService['deviceState']>>;
 }
 
 export interface PosTenantProfile {
@@ -216,6 +226,8 @@ export interface PosInvoiceLookup {
   total: number;
   paidAmount: number;
   returnedAmount: number;
+  /** ضريبية (B2B): إشعارها الدائن يوقّعه السيرفر ويعتمده، لا الجهاز */
+  standard: boolean;
   lines: {
     /** ترتيب السطر: به يشير المرتجع إليه */
     lineIndex: number;
@@ -226,6 +238,10 @@ export interface PosInvoiceLookup {
     subtotal: number;
     taxAmount: number;
     total: number;
+    /** لتوقيع الإشعار الدائن على الجهاز بلا كتالوج */
+    taxRate: number;
+    taxCategory: string;
+    exemptionCode: string | null;
     /** الصنف يتتبع أرقامه التسلسلية: الشاشة تطلب أرقام ما يرجع */
     tracksSerials: boolean;
     /** ما زال عند العميل من أرقام السطر — يختار الكاشير منها ما رجع */
@@ -294,6 +310,7 @@ export class PosService {
     private readonly customerPayments: CustomerPaymentsService,
     private readonly supplierPayments: SupplierPaymentsService,
     private readonly suppliers: SuppliersService,
+    private readonly zatca: ZatcaOnboardingService,
   ) {}
 
   // ══════════════════════════ الأجهزة ══════════════════════════
@@ -379,6 +396,7 @@ export class PosService {
     const device = await this.findDevice(id, tenantId);
     await this.assertNoOpenShift(id, tenantId, 'حذف');
     await this.devices.softRemove(device);
+    await this.zatca.revokeDevice(id);
   }
 
   // ══════════════════════════ ربط الجهاز بمتصفح ══════════════════════════
@@ -426,6 +444,8 @@ export class PosService {
           attempt + 1,
         );
       }
+      // شاشة جديدة لا تملك مفتاح التوقيع القديم: تُربط بالهيئة من جديد
+      await this.zatca.revokeDevice(id);
     }
     // الشاشة انتقلت لهذا الجهاز: جهازها السابق يصير حراً لشاشة أخرى
     await this.devices.update(
@@ -454,6 +474,7 @@ export class PosService {
       { id, tenantId },
       { installationId: null, boundAt: null, keyHash: null },
     );
+    await this.zatca.revokeDevice(id);
     return this.findDevice(id, tenantId);
   }
 
@@ -560,6 +581,7 @@ export class PosService {
       posOptions,
       delivery,
       restaurant,
+      zatca: await this.zatca.deviceState(device),
     };
   }
 
@@ -872,6 +894,7 @@ export class PosService {
           warehouseId: device.warehouseId,
           customerId: op.customerId ?? null,
           delivery: !!op.delivery,
+          zatca: op.zatca,
           pricesIncludeTax: op.pricesIncludeTax,
           lines: op.lines,
           payments: op.payments,
@@ -1115,6 +1138,7 @@ export class PosService {
         refundAmount: op.refundAmount,
         reason: op.reason,
         reasonCode: op.reasonCode,
+        zatca: op.zatca,
       },
       device.tenantId,
       actor.id,
@@ -1316,8 +1340,12 @@ export class PosService {
       total: invoice.total,
       paidAmount: invoice.paidAmount,
       returnedAmount: invoice.returnedAmount,
+      standard: invoice.invoiceType === SalesInvoiceType.STANDARD,
       lines: (invoice.lines ?? []).map((line) => ({
         lineIndex: line.sortOrder,
+        taxRate: line.taxRate,
+        taxCategory: line.taxCategory,
+        exemptionCode: line.exemptionCode ?? null,
         productName: line.productName,
         unitName: line.unitName,
         quantity: line.quantity,
@@ -1594,6 +1622,8 @@ function toPosProduct(product: Product, decimals: number): PosProduct {
     baseUnitName: product.baseUnit?.name ?? '',
     allowsFractions: product.baseUnit?.allowsFractions ?? false,
     taxRate: product.taxRate?.rate ?? 0,
+    taxCategory: product.taxRate?.category ?? 'S',
+    exemptionCode: product.taxRate?.exemptionCode ?? null,
     salePrice: product.salePrice,
     priceIncludesTax: product.priceIncludesTax,
     minSalePrice: product.minSalePrice ?? null,
@@ -1623,6 +1653,7 @@ function toPosCustomer(customer: Customer): PosCustomer {
     name: customer.name,
     phone: customer.phone ?? null,
     taxNumber: customer.taxNumber ?? null,
+    isBusiness: isBusinessCustomer(customer),
     creditLimit: customer.creditLimit ?? null,
     paymentTermsDays: customer.paymentTermsDays,
     available: !customer.deletedAt && customer.isActive,

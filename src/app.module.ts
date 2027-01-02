@@ -59,6 +59,7 @@ import { ManufacturingModule } from './modules/manufacturing/manufacturing.modul
 import { PosModule } from './modules/pos/pos.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
+import { ZatcaModule } from './modules/zatca/zatca.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
@@ -150,6 +151,7 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     ManufacturingModule,
     FarmsModule,
     SalesModule,
+    ZatcaModule,
     ReportsModule,
     DashboardModule,
     PosModule,

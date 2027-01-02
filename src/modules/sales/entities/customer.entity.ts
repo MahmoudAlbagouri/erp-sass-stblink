@@ -1,5 +1,6 @@
 // src/modules/sales/entities/customer.entity.ts
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import type { NationalAddress } from '../../../common/entities/national-address';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 import { PriceList } from '../../catalog/entities/price-list.entity';
 import { decimalTransformer } from '../../../common/utils/decimal.transformer';
@@ -36,6 +37,20 @@ export class Customer extends TenantOwnedEntity {
 
   @Column({ type: 'varchar', length: 300, nullable: true })
   address?: string | null;
+
+  /** العنوان الوطني مفصّلاً — مطلوب للربط مع هيئة الزكاة والضريبة */
+  @Column({ type: 'jsonb', nullable: true })
+  nationalAddress?: NationalAddress | null;
+
+  /**
+   * هوية المشتري حين لا رقم ضريبياً له (BUYER_ID_SCHEMES: سجل تجاري، 700،
+   * هوية وطنية…). هوية منشأة تجعل فاتورته ضريبية لا مبسطة
+   */
+  @Column({ type: 'varchar', length: 3, nullable: true })
+  idScheme?: string | null;
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  idNumber?: string | null;
 
   /** مهلة السداد بالأيام (0 = نقدي) */
   @Column({ type: 'int', default: 0 })

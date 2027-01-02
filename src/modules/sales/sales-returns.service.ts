@@ -68,6 +68,11 @@ import {
   SALES_INVOICE_REFERENCE,
   SalesInvoicesService,
 } from './sales-invoices.service';
+import { settleTax } from '../zatca/core';
+import {
+  type DeviceSignedDocument,
+  ZatcaService,
+} from '../zatca/zatca.service';
 import { dateOnly, recordPayment } from './utils/payment-recorder';
 
 const REFERENCE_TYPE = 'sales_return';
@@ -95,6 +100,8 @@ export interface PosReturnInput {
   reason?: string | null;
   /** من الجهاز نصاً: ما لا يعرفه السيرفر يُهمل (العملية وقعت) */
   reasonCode?: string | null;
+  /** ما وقّعه الجهاز للهيئة وطبعه */
+  zatca?: DeviceSignedDocument | null;
 }
 
 export interface ShiftRefunds {
@@ -135,6 +142,7 @@ export class SalesReturnsService {
     private readonly stock: StockService,
     private readonly dataSource: DataSource,
     private readonly serials: SerialsService,
+    private readonly zatca: ZatcaService,
   ) {}
 
   async findAll(
@@ -318,7 +326,12 @@ export class SalesReturnsService {
           : {},
         tenantId,
         userId,
-        { issuedAt: input.issuedAt, snapRefund: true },
+        {
+          issuedAt: input.issuedAt,
+          snapRefund: true,
+          fromPos: true,
+          zatcaSigned: input.zatca,
+        },
       );
       return returnId;
     });
@@ -380,7 +393,7 @@ export class SalesReturnsService {
         : {},
       tenantId,
       userId,
-      { snapRefund: true, issuedAt: fields.issuedAt },
+      { snapRefund: true, issuedAt: fields.issuedAt, fromPos: true },
     );
     return returnId;
   }
@@ -442,6 +455,7 @@ export class SalesReturnsService {
     await this.dataSource.transaction((manager) =>
       this.issueWithin(manager, id, dto, tenantId, userId),
     );
+    await this.zatca.submitSource('return', id);
     return this.findOne(id, tenantId);
   }
 
@@ -451,7 +465,13 @@ export class SalesReturnsService {
     dto: IssueSalesReturnDto,
     tenantId: string,
     userId?: string,
-    options: { issuedAt?: Date; snapRefund?: boolean } = {},
+    options: {
+      issuedAt?: Date;
+      snapRefund?: boolean;
+      /** من الكاشير: المرتجع وقع، فلا يُرفض لنقص بيان */
+      fromPos?: boolean;
+      zatcaSigned?: DeviceSignedDocument | null;
+    } = {},
   ): Promise<void> {
     {
       const salesReturn = await this.lock(manager, id, tenantId);
@@ -655,6 +675,14 @@ export class SalesReturnsService {
         },
       );
 
+      // إشعار دائن لدى الهيئة — لفاتورة ضريبية أو مبسطة من منشأة مسجّلة
+      if (invoice.qrCode || invoice.zatcaStatus) {
+        await this.zatca.enqueue(manager, tenantId, 'return', id, {
+          strict: !options.fromPos,
+          signed: options.zatcaSigned,
+        });
+      }
+
       // صافي الفاتورة نقص: ما وُزّع عليها زائداً يعود على الحساب لغيرها
       if (invoice.customerId) {
         await reallocateParty(
@@ -797,7 +825,7 @@ function buildLines(
   }
 
   const invoiceLines = new Map((invoice.lines ?? []).map((l) => [l.id, l]));
-  return inputs.map((input) => {
+  const lines = inputs.map((input): ReturnLineDraft => {
     const source = invoiceLines.get(input.invoiceLineId);
     if (!source) {
       throw new BadRequestException('سطر ليس ضمن هذه الفاتورة');
@@ -821,6 +849,21 @@ function buildLines(
         : null,
     };
   });
+  if (!invoice.zatcaStatus) return lines;
+  // فاتورة لدى الهيئة: ضريبة المرتجع على مجموع أسطره، والمردود لا يتغير
+  const settled = settleTax(
+    lines.map((line) => {
+      const { taxRate, taxCategory } = invoiceLines.get(line.invoiceLineId)!;
+      const { subtotal, taxAmount, total } = line;
+      return { taxRate, taxCategory, subtotal, taxAmount, total };
+    }),
+    true,
+  );
+  return lines.map((line, index) => ({
+    ...line,
+    subtotal: settled[index].subtotal,
+    taxAmount: settled[index].taxAmount,
+  }));
 }
 
 /** سبب من الجهاز نصاً: المعروف يُحفظ، وغيره يُهمل */

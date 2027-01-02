@@ -5,7 +5,9 @@ import { dayKeyOf } from '../../common/utils/date.utils';
 import {
   attachPaidPayrolls,
   isPaidOut,
+  paidWithPayrollText,
 } from '../../common/utils/payroll-payout.util';
+import { formatDate } from '../../common/utils/format.util';
 import { isDirect } from '../../common/utils/payout.util';
 import type { Settlement } from './entities/settlement.entity';
 
@@ -18,6 +20,28 @@ export type PendingSettlementStatus =
   | 'payroll_review'
   | 'scheduled';
 export type SettlementPayoutStatus = 'paid' | PendingSettlementStatus;
+
+/** أسماء الحالات كما تعرضها الواجهة (`utils/settlement-status.ts` في الويب) */
+const PAYOUT_STATUS_LABEL: Record<SettlementPayoutStatus, string> = {
+  paid: 'مصروفة',
+  awaiting_payroll: 'معتمدة، بانتظار الصرف',
+  payroll_review: 'قيد المراجعة مع المسير',
+  scheduled: 'معتمدة، لها موعد صرف',
+};
+
+/** حالة التسوية وموعدها في التقارير (بعد attachPayoutStatus) */
+export const payoutStatusCells = (
+  row: Settlement,
+): { status: string; when: string } => {
+  const payroll = row.paidPayroll ?? row.duePayroll;
+  const day = row.isDisbursed
+    ? row.disbursedAt
+    : (row.payoutDate ?? row.settlementDate);
+  return {
+    status: PAYOUT_STATUS_LABEL[row.payoutStatus ?? 'awaiting_payroll'],
+    when: payroll ? paidWithPayrollText(payroll) : day ? formatDate(day) : '-',
+  };
+};
 
 /** التسويات الداخلة في مسير أُعدّ ولم يُؤكَّد صرفه: شهر المسير بمعرّف التسوية */
 async function draftPayrollsOfSettlements(

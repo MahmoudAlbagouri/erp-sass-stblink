@@ -132,6 +132,17 @@ export class SalesReturn extends TenantOwnedEntity {
   @Column({ type: 'uuid', nullable: true })
   issuedById?: string | null;
 
+  /**
+   * حالة المستند لدى هيئة الزكاة والضريبة (ZatcaDocumentStatus). null = لا
+   * يخضع للربط (صدر قبله أو الشركة غير مربوطة)
+   */
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  zatcaStatus?: string | null;
+
+  /** رمز QR للإشعار الدائن */
+  @Column({ type: 'text', nullable: true })
+  qrCode?: string | null;
+
   @OneToMany(() => SalesReturnLine, (line) => line.salesReturn)
   lines?: SalesReturnLine[];
 

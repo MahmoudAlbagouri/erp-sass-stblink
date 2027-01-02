@@ -1,5 +1,6 @@
 // src/modules/branches/dto/branch.dto.ts
 import { PartialType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsInt,
@@ -10,7 +11,9 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { NationalAddressDto } from '../../../common/entities/national-address';
 
 export class CreateBranchDto {
   @IsString()
@@ -27,6 +30,12 @@ export class CreateBranchDto {
   @IsString()
   @MaxLength(300)
   address?: string | null;
+
+  /** العنوان الوطني مفصّلاً (يلزم للربط مع هيئة الزكاة والضريبة) */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NationalAddressDto)
+  nationalAddress?: NationalAddressDto | null;
 
   @IsOptional()
   @IsString()

@@ -32,6 +32,13 @@ export class TaxRate extends TenantOwnedEntity {
   @Column({ type: 'enum', enum: TaxCategory, default: TaxCategory.STANDARD })
   category!: TaxCategory;
 
+  /**
+   * سبب عدم الخضوع للنسبة الأساسية (TAX_EXEMPTIONS) — إلزامي في الفاتورة
+   * الإلكترونية لتصنيف غير S
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  exemptionCode?: string | null;
+
   /** الضريبة المقترحة تلقائياً للأصناف الجديدة (واحدة فقط لكل شركة) */
   @Column({ default: false })
   isDefault!: boolean;

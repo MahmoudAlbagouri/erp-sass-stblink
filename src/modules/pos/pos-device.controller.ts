@@ -20,6 +20,12 @@ import {
   type PosDeviceContext,
 } from './guards/pos-device.guard';
 import { PosService } from './pos.service';
+import {
+  ActivateDeviceZatcaDto,
+  BeginDeviceZatcaDto,
+} from '../zatca/dto/zatca.dto';
+import { ZatcaService } from '../zatca/zatca.service';
+import { ZatcaOnboardingService } from '../zatca/zatca-onboarding.service';
 import { RestaurantService } from './restaurant.service';
 
 /**
@@ -37,6 +43,8 @@ export class PosDeviceController {
   constructor(
     private readonly pos: PosService,
     private readonly restaurant: RestaurantService,
+    private readonly zatca: ZatcaOnboardingService,
+    private readonly zatcaDocuments: ZatcaService,
   ) {}
 
   /** فحص الاتصال — وهو أيضاً ما يُعلم الشاشة أن اشتراكها ما زال سارياً */
@@ -80,6 +88,46 @@ export class PosDeviceController {
     @PosContext() context: PosDeviceContext,
   ) {
     return this.pos.lookupQuote(number, context.device.tenantId);
+  }
+
+  /** ما يحتاجه الجهاز ليوقّع فواتيره للهيئة بلا إنترنت */
+  @Get('zatca')
+  zatcaState(@PosContext() context: PosDeviceContext) {
+    return this.zatca.deviceState(context.device);
+  }
+
+  /** ربط الجهاز مع الهيئة (1): طلبه ورمز التفعيل ← شهادة اختبار */
+  @Post('zatca/begin')
+  @HttpCode(HttpStatus.OK)
+  beginZatca(
+    @Body() dto: BeginDeviceZatcaDto,
+    @PosContext() context: PosDeviceContext,
+  ) {
+    return this.zatca.beginDevice(context.device, dto.csr, dto.otp);
+  }
+
+  /** ربط الجهاز مع الهيئة (2): مستندات الاختبار الموقّعة ← شهادته الفعلية */
+  @Post('zatca/activate')
+  @HttpCode(HttpStatus.OK)
+  activateZatca(
+    @Body() dto: ActivateDeviceZatcaDto,
+    @PosContext() context: PosDeviceContext,
+  ) {
+    return this.zatca.activateDevice(context.device, dto.unitId, dto.samples);
+  }
+
+  /** حالة اعتماد فاتورة ضريبية باعها الجهاز: لطباعتها بعد الاعتماد */
+  @Get('zatca/documents/:uuid')
+  async zatcaDocument(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @PosContext() context: PosDeviceContext,
+  ) {
+    return {
+      document: await this.zatcaDocuments.deviceDocument(
+        context.device.tenantId,
+        uuid,
+      ),
+    };
   }
 
   /** بونات المطبخ من هذه الشاشة التي لم تُسلَّم: حالتها (للتنبيه بالجاهز) */

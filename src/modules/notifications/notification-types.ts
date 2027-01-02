@@ -108,6 +108,7 @@ export const NOTIFICATION_TYPES = {
   cash_variance: type('فرق في درج الكاشير', 'pos', 'coins'),
 
   // المحاسبة
+  zatca_alerts: type('هيئة الزكاة والضريبة', 'finance', 'landmark'),
   posting_errors: type('تعذّر ترحيل قيود', 'accounting', 'book-x'),
 
   // الاشتراك والمنصة

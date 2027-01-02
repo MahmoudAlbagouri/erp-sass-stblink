@@ -132,6 +132,9 @@ export const AUDIT_IGNORED_TABLES = new Set([
   'landed_cost_allocations',
   'stock_cost_adjustments',
   'serial_events',
+  // مفاتيح وشهادات، ومستندات لها سجلها
+  'zatca_units',
+  'zatca_documents',
 ]);
 
 /** المسار (أول جزء) ← نوع كيانه الرئيسي */

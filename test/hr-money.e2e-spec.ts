@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Workbook } from 'exceljs';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
@@ -693,6 +694,34 @@ describe('HR money decisions (e2e)', () => {
       payoutStatus: 'scheduled',
       duePayroll: null,
     });
+
+    // والتصدير بالحالات نفسها وموعد كل منها
+    const exported = await request(app.getHttpServer())
+      .get('/settlements/export/excel')
+      .set(auth())
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => done(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    const book = new Workbook();
+    await book.xlsx.load(exported.body as never);
+    const lines: string[] = [];
+    book.worksheets[0].eachRow((row) =>
+      lines.push((row.values as unknown[]).map(String).join('|')),
+    );
+    const inMonth = ({ year, month }: { year: number; month: number }) =>
+      `مع مسير ${month}/${year}`;
+    for (const cells of [
+      `مصروفة|${inMonth(first)}`,
+      `قيد المراجعة مع المسير|${inMonth(second)}`,
+      `معتمدة، بانتظار الصرف|${inMonth(thisMonth)}`,
+      `معتمدة، لها موعد صرف|${new Date(later).toLocaleDateString('en-US')}`,
+    ]) {
+      expect(lines.some((line) => line.includes(cells))).toBe(true);
+    }
 
     // المدير يرى الحالات نفسها في ملف الموظف
     const file = await call<{

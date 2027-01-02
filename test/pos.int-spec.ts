@@ -1,3 +1,6 @@
+import { ZatcaOnboardingService } from '../src/modules/zatca/zatca-onboarding.service';
+import { ZatcaApiService } from '../src/modules/zatca/zatca-api.service';
+import { ZatcaService } from '../src/modules/zatca/zatca.service';
 import { SerialsService } from '../src/modules/inventory/serials.service';
 import { ProductSerial } from '../src/modules/inventory/entities/product-serial.entity';
 import { CustomerPaymentsService } from '../src/modules/sales/customer-payments.service';
@@ -267,6 +270,7 @@ describe('pos module', () => {
       warehouses,
       dataSource,
     );
+    const zatca = new ZatcaService(dataSource, new ZatcaApiService());
     invoices = new SalesInvoicesService(
       dataSource.getRepository(SalesInvoice),
       customers,
@@ -287,6 +291,7 @@ describe('pos module', () => {
       ),
       priceLists,
       serialsService,
+      zatca,
     );
     cashiers = new PosCashiersService(dataSource.getRepository(PosCashier));
     quotes = new SalesQuotesService(
@@ -324,6 +329,7 @@ describe('pos module', () => {
         stock,
         dataSource,
         serialsService,
+        zatca,
       ),
       cashiers,
       new PosExtrasService(
@@ -352,6 +358,7 @@ describe('pos module', () => {
         { emit: jest.fn() } as unknown as DomainEvents,
       ),
       new SuppliersService(dataSource.getRepository(Supplier), dataSource),
+      new ZatcaOnboardingService(dataSource, new ZatcaApiService()),
     );
   });
 

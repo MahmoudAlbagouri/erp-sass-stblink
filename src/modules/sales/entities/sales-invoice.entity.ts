@@ -164,6 +164,13 @@ export class SalesInvoice extends TenantOwnedEntity {
   @Column({ type: 'text', nullable: true })
   qrCode?: string | null;
 
+  /**
+   * حالة المستند لدى هيئة الزكاة والضريبة (ZatcaDocumentStatus). null = لا
+   * يخضع للربط (صدر قبله أو الشركة غير مربوطة)
+   */
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  zatcaStatus?: string | null;
+
   /** عدّاد الفواتير الصادرة (ICV): يزيد واحداً مع كل فاتورة بلا فجوات */
   @Column({ type: 'int', nullable: true })
   counter?: number | null;
@@ -390,6 +397,10 @@ export class SalesInvoiceLine {
 
   @Column({ type: 'varchar', length: 1, default: TaxCategory.STANDARD })
   taxCategory!: string;
+
+  /** سبب عدم الخضوع وقت الفاتورة (TAX_EXEMPTIONS) */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  exemptionCode?: string | null;
 
   /** قبل الضريبة */
   @Column(money)

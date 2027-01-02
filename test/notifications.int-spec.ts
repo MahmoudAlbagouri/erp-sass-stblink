@@ -1,3 +1,4 @@
+import { ZatcaScanner } from '../src/modules/notifications/scanners/zatca.scanner';
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { NotificationPreference } from '../src/modules/notifications/entities/notification-preference.entity';
@@ -168,6 +169,7 @@ describe('Notifications (integration)', () => {
         label: 'تنبيهات تأخر الموظفين',
         scanTenant: () => Promise.resolve(),
       } as unknown as AttendanceLateScanner,
+      new ZatcaScanner(dataSource, notifier, alerts),
     );
   });
 
@@ -412,7 +414,7 @@ describe('Notifications (integration)', () => {
   it('runs every periodic check against the real schema without errors', async () => {
     const result = await checks.runForTenant(tenantId);
     expect(result.failed).toEqual([]);
-    expect(result.ran).toHaveLength(7);
+    expect(result.ran).toHaveLength(8);
   });
 
   it('words stages and remaining days naturally', () => {

@@ -2,6 +2,7 @@
 import { Injectable, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { QuotaResolverFor } from '../../common/decorators/quota-resolver.decorator';
+import { ZatcaModule } from '../zatca/zatca.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { ManufacturingModule } from '../manufacturing/manufacturing.module';
 import { InventoryModule } from '../inventory/inventory.module';
@@ -69,6 +70,7 @@ export class SalesInvoicesQuotaResolver implements QuotaResolver {
     InventoryModule, // StockService, WarehousesService
     ManufacturingModule, // RecipeConsumptionService: خصم مكوّنات الأطباق
     SubscriptionsModule, // SubscriptionGuard
+    ZatcaModule, // توقيع الفواتير والمرتجعات وإرسالها للهيئة
   ],
   controllers: [
     // SalesInvoicesController أولاً: مساره الثابت "summary" قبل أي ":id"

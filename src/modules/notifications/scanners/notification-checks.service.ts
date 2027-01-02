@@ -2,6 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AccountingErrorsScanner } from './accounting-errors.scanner';
 import { AttendanceDevicesScanner } from './attendance-devices.scanner';
+import { ZatcaScanner } from './zatca.scanner';
 import { AttendanceLateScanner } from './attendance-late.scanner';
 import { HrExpiryScanner } from './hr-expiry.scanner';
 import { InvoicesDueScanner } from './invoices-due.scanner';
@@ -31,6 +32,7 @@ export class NotificationChecksService {
     accounting: AccountingErrorsScanner,
     invoices: InvoicesDueScanner,
     late: AttendanceLateScanner,
+    zatca: ZatcaScanner,
   ) {
     this.scanners = [
       hrExpiry,
@@ -40,6 +42,7 @@ export class NotificationChecksService {
       accounting,
       invoices,
       late,
+      zatca,
     ];
   }
 

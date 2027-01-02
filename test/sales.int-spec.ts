@@ -1,3 +1,5 @@
+import { ZatcaApiService } from '../src/modules/zatca/zatca-api.service';
+import { ZatcaService } from '../src/modules/zatca/zatca.service';
 import { SerialsService } from '../src/modules/inventory/serials.service';
 import { ProductSerial } from '../src/modules/inventory/entities/product-serial.entity';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -171,6 +173,7 @@ describe('sales module', () => {
       warehouses,
       dataSource,
     );
+    const zatca = new ZatcaService(dataSource, new ZatcaApiService());
     invoices = new SalesInvoicesService(
       dataSource.getRepository(SalesInvoice),
       customers,
@@ -191,6 +194,7 @@ describe('sales module', () => {
       ),
       priceLists,
       serialsService,
+      zatca,
     );
     returns = new SalesReturnsService(
       dataSource.getRepository(SalesReturn),
@@ -198,6 +202,7 @@ describe('sales module', () => {
       stock,
       dataSource,
       serialsService,
+      zatca,
     );
     payments = new CustomerPaymentsService(
       dataSource.getRepository(CustomerPayment),

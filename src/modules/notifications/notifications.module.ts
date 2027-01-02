@@ -28,6 +28,7 @@ import { HrExpiryScanner } from './scanners/hr-expiry.scanner';
 import { SubscriptionExpiryScanner } from './scanners/subscription-expiry.scanner';
 import { LowStockScanner } from './scanners/low-stock.scanner';
 import { AttendanceDevicesScanner } from './scanners/attendance-devices.scanner';
+import { ZatcaScanner } from './scanners/zatca.scanner';
 import { AccountingErrorsScanner } from './scanners/accounting-errors.scanner';
 import { InvoicesDueScanner } from './scanners/invoices-due.scanner';
 import { AttendanceLateScanner } from './scanners/attendance-late.scanner';
@@ -74,6 +75,7 @@ import { NotificationChecksService } from './scanners/notification-checks.servic
     LowStockScanner,
     AttendanceDevicesScanner,
     AccountingErrorsScanner,
+    ZatcaScanner,
     InvoicesDueScanner,
     AttendanceLateScanner,
     NotificationsCleanupScanner,

@@ -1,4 +1,5 @@
 // src/modules/pos/pos.module.ts
+import { ZatcaModule } from '../zatca/zatca.module';
 import { Injectable, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -83,6 +84,7 @@ export class PosDevicesQuotaResolver implements QuotaResolver {
     CatalogModule, // ProductsService, CatalogSettingsService
     InventoryModule, // WarehousesService
     SalesModule, // SalesInvoicesService, CustomersService, SalesSettingsService
+    ZatcaModule, // ربط الأجهزة مع هيئة الزكاة
     PurchasingModule, // SupplierPaymentsService: سداد لمورد من الدرج
     SubscriptionsModule, // SubscriptionGuard
     DeliveryModule, // البيع "توصيل" من الكاشير

@@ -50,6 +50,7 @@ npm run dev
 | `FILES_URL_SECRET` | اختياري: مفتاح توقيع روابط الملفات (الافتراضي مشتق من `JWT_ACCESS_SECRET`) |
 | `FILES_DIR` | اختياري: مجلد تخزين المرفوعات (الافتراضي `uploads/` في مجلد التشغيل) |
 | `TRUST_PROXY` | اختياري: من يُوثق بترويسة `X-Forwarded-For` منه (الافتراضي `loopback` = nginx على نفس السيرفر) — به يُعرف عنوان أجهزة البصمة |
+| `INTEGRATION_SECRET` | مفتاح تشفير أسرار الربط: مفاتيح هيئة الزكاة وواتساب (الافتراضي مشتق من `JWT_ACCESS_SECRET`). احفظ نسخة منه؛ تغييره يستلزم إعادة ربط الشركات ([التفاصيل](modules/zatca.md#قبل-التشغيل-في-الإنتاج)) |
 | `DEVICE_SERVER_URL` | اختياري: عنوان السيرفر لأجهزة ZKTeco (الافتراضي دومين `API_BASE_URL` على HTTP:80) |
 | `BIOMETRIC_SECRET` | اختياري: مفتاح تشفير قوالب البصمات المنسوخة بين الأجهزة (الافتراضي مشتق من `JWT_ACCESS_SECRET`) |
 | `MAIL_HOST` `MAIL_PORT` `MAIL_USER` `MAIL_PASS` | بريد استعادة كلمة المرور |
@@ -181,14 +182,14 @@ scripts/docs-catalog.cjs  مولّد الكتالوج
 قبلها. القائمة والخريطة: [operations-research.md](operations-research.md).
 
 **ما هو خاص بالسعودية حتى الآن:** أسعار الباقات بالريال، فاتورة هيئة الزكاة
-والضريبة (QR والسلسلة). **ما لا يُحسب بعد:** ضريبة الدخل على الرواتب خارج مصر
+والضريبة ([المرحلتان](modules/zatca.md)). **ما لا يُحسب بعد:** ضريبة الدخل على الرواتب خارج مصر
 ([labor-by-country.md](labor-by-country.md#ضريبة-الدخل-على-الرواتب)).
 
 ## فهرس الموديولات
 
 المجموعات: **النظام** (auth، tenants، plans، subscriptions، users، roles،
 permissions، branches، dashboard، profile، notifications، files، audit) ·
-**التجاري** (catalog، inventory، purchasing، sales، pos، delivery، quotation،
+**التجاري** (catalog، inventory، purchasing، sales، zatca، pos، delivery، quotation،
 reports) ·
 **المحاسبة** (accounting) ·
 **الموارد البشرية** (employees، departments، shifts، contracts، salaries، payroll،
@@ -231,7 +232,7 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [مسير الرواتب (`payroll`)](modules/payroll.md) | إعداد مسير الشهر ثم تأكيد صرفه. | 20 | 3 |
 | [الصلاحيات (`permissions`)](modules/permissions.md) | قائمة صلاحيات النظام، تُكتشف تلقائياً من الكود. | 5 | 1 |
 | [الخطط (`plans`)](modules/plans.md) | باقات الاشتراك: ما تتيحه من موديولات (مميزات) وما حدودها. | 6 | 1 |
-| [نقاط البيع (`pos`)](modules/pos.md) | أجهزة الكاشير، الكاشيرات، الورديات، ومزامنة شاشة تعمل بلا إنترنت — والمطاعم: الطاولات وشاشة المطبخ وبونه. | 58 | 14 |
+| [نقاط البيع (`pos`)](modules/pos.md) | أجهزة الكاشير، الكاشيرات، الورديات، ومزامنة شاشة تعمل بلا إنترنت — والمطاعم: الطاولات وشاشة المطبخ وبونه. | 62 | 14 |
 | [الملف الشخصي (`profile`)](modules/profile.md) | ما يراه المستخدم عن نفسه كموظف. | 1 | 0 |
 | [المشتريات (`purchasing`)](modules/purchasing.md) | الموردون، فواتير الشراء، مرتجعاتها، وسداد الموردين. | 42 | 13 |
 | [عروض الأسعار (`quotation`)](modules/quotation.md) | عروض أسعار تُعتمد فتتحول إلى فاتورة، وتُصدَّر PDF. | 8 | 1 |
@@ -247,8 +248,9 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [إدارة المواهب (`talent`)](modules/talent.md) | تقييم الأداء بدورات ومعايير موزونة يملؤها المدير المباشر، والتدريب ونتائجه، والتوظيف بمراحل المرشحين — ميزة الباقة `talent_module`. | 31 | 6 |
 | [الشركات (`tenants`)](modules/tenants.md) | الشركة (المستأجر): بياناتها، دولتها، عملتها، ومنطقتها الزمنية. | 10 | 1 |
 | [المستخدمون (`users`)](modules/users.md) | حسابات الدخول: دور كل مستخدم، حالته، والفروع المسموح له بها. | 6 | 1 |
+| [الربط مع هيئة الزكاة (`zatca`)](modules/zatca.md) | المرحلة الثانية من الفوترة الإلكترونية السعودية: توقيع كل فاتورة وإشعار وإرسالهما لمنصة فاتورة. | 5 | 2 |
 
-المجموع: 48 موديولاً، 793 مساراً، 172 جدولاً.
+المجموع: 49 موديولاً، 802 مساراً، 174 جدولاً.
 
 <!-- AUTO:END -->
 

@@ -1,5 +1,6 @@
 // src/modules/branches/entities/branch.entity.ts
 import { Column, Entity, Index } from 'typeorm';
+import type { NationalAddress } from '../../../common/entities/national-address';
 import { TenantOwnedEntity } from '../../../common/entities/tenant-owned.entity';
 
 /**
@@ -30,6 +31,10 @@ export class Branch extends TenantOwnedEntity {
 
   @Column({ type: 'varchar', length: 30, nullable: true })
   phone?: string | null;
+
+  /** العنوان الوطني مفصّلاً — مطلوب للربط مع هيئة الزكاة والضريبة */
+  @Column({ type: 'jsonb', nullable: true })
+  nationalAddress?: NationalAddress | null;
 
   /** موقع الفرع: بدونه لا تُقبل بصمة الجوال من موظفيه */
   @Column({ type: 'decimal', precision: 9, scale: 6, nullable: true })

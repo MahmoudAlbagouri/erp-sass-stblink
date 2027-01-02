@@ -1,4 +1,5 @@
 // src/modules/pos/dto/pos.dto.ts
+import { DeviceSignedDocumentDto } from '../../zatca/dto/zatca.dto';
 import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -467,6 +468,15 @@ export class PosSaleOp {
   @ValidateNested()
   @Type(() => PosOrderContextOp)
   order?: PosOrderContextOp;
+
+  /**
+   * ما وقّعه الجهاز لهيئة الزكاة وطبعه رمزه (جهاز مربوط، ومستند مبسط).
+   * بدونه يوقّعه السيرفر
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeviceSignedDocumentDto)
+  zatca?: DeviceSignedDocumentDto;
 }
 
 /** عرض سعر أصدره الكاشير: ورقة للعميل، لا بيع ولا مخزون ولا درج */
@@ -600,6 +610,15 @@ export class PosReturnOp {
 
   @IsIn(PUBLIC_PAYMENT_METHODS, { message: PAYMENT_METHOD_MESSAGE })
   refundMethod!: SalesPaymentMethod;
+
+  /**
+   * ما وقّعه الجهاز لهيئة الزكاة وطبعه رمزه (جهاز مربوط، ومستند مبسط).
+   * بدونه يوقّعه السيرفر
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeviceSignedDocumentDto)
+  zatca?: DeviceSignedDocumentDto;
 
   /** ما سلّمه الكاشير للعميل */
   @IsNumber({ maxDecimalPlaces: 3 })

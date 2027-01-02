@@ -1,4 +1,6 @@
 // src/modules/sales/dto/sales.dto.ts
+import { BUYER_ID_SCHEMES } from '../../../common/constants/zatca';
+import { NationalAddressDto } from '../../../common/entities/national-address';
 import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -139,6 +141,18 @@ export class UpdateSalesSettingsDto {
   @MaxLength(300)
   address?: string | null;
 
+  /** العنوان الوطني مفصّلاً (يلزم للربط مع هيئة الزكاة والضريبة) */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NationalAddressDto)
+  nationalAddress?: NationalAddressDto | null;
+
+  /** نشاط المنشأة (تجزئة، مطاعم…) كما سيظهر في شهادتها لدى الهيئة */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  industry?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(30)
@@ -198,6 +212,24 @@ export class CreateCustomerDto {
   @IsString()
   @MaxLength(300)
   address?: string | null;
+
+  /** العنوان الوطني مفصّلاً (يلزم للربط مع هيئة الزكاة والضريبة) */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NationalAddressDto)
+  nationalAddress?: NationalAddressDto | null;
+
+  /**
+   * نوع هوية منشأة أو فرد بلا رقم ضريبي: CRN سجل تجاري، 700، NAT هوية وطنية،
+   * IQA إقامة… هوية منشأة تجعل فاتورته ضريبية
+   */
+  @IsOptional()
+  @IsIn(BUYER_ID_SCHEMES, { message: 'نوع هوية العميل غير معروف' })
+  idScheme?: string | null;
+
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9]{0,30}$/, { message: 'رقم الهوية أرقام وحروف فقط' })
+  idNumber?: string | null;
 
   @IsOptional()
   @IsInt()
