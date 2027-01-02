@@ -297,15 +297,15 @@
       <div class='totals-box'>
         <div class='total-row'>
           <span>الإجمالي قبل الضريبة:</span>
-          <span>{{subTotal}} ريال</span>
+          <span>{{subTotal}} {{currency}}</span>
         </div>
         <div class='total-row'>
-          <span>ضريبة القيمة المضافة (15%):</span>
-          <span>{{taxAmount}} ريال</span>
+          <span>ضريبة القيمة المضافة ({{taxRate}}%):</span>
+          <span>{{taxAmount}} {{currency}}</span>
         </div>
         <div class='total-row final-total'>
           <span>الإجمالي النهائي:</span>
-          <span>{{grandTotal}} ريال</span>
+          <span>{{grandTotal}} {{currency}}</span>
         </div>
       </div>
     </div>

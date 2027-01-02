@@ -80,6 +80,7 @@ import {
 } from '../../common/utils/settlement-allocation.util';
 import { dateOnly, recordPayment } from './utils/payment-recorder';
 import { buildZatcaQr, computeInvoiceHash } from './utils/zatca.util';
+import { getTaxProfile } from '../../common/constants/tax';
 import { isBusinessCustomer } from '../../common/constants/zatca';
 import { settleTax } from '../zatca/core';
 import {
@@ -1411,6 +1412,11 @@ export class SalesInvoicesService {
       [tenantId],
     );
     const previousInvoiceHash = last?.invoiceHash ?? '';
+    const [tenant] = await manager.query<{ country: string | null }[]>(
+      `SELECT "country" FROM tenants WHERE "id" = $1`,
+      [tenantId],
+    );
+    const zatcaCountry = getTaxProfile(tenant?.country).eInvoicing === 'zatca';
 
     await manager.update(
       SalesInvoice,
@@ -1437,9 +1443,9 @@ export class SalesInvoicesService {
           taxTotal: invoice.taxTotal,
           previousHash: previousInvoiceHash,
         }),
-        // رمز هيئة الزكاة والضريبة للمنشأة المسجّلة فقط (برقمها الضريبي)
+        // رمز هيئة الزكاة والضريبة للمنشأة السعودية المسجّلة فقط (برقمها الضريبي)
         qrCode:
-          seller.vatRegistered && seller.taxNumber
+          zatcaCountry && seller.vatRegistered && seller.taxNumber
             ? buildZatcaQr({
                 sellerName: seller.sellerName ?? '',
                 taxNumber: seller.taxNumber,

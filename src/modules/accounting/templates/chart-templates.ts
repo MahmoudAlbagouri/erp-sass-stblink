@@ -9,6 +9,7 @@
 // القانوني. الشركة تعدّل شجرتها بعد إنشائها كما تشاء؛ حسابات النظام
 // (systemKey) يرحّل إليها القيد التلقائي ولا تُحذف.
 import { getCountry } from '../../../common/constants/countries';
+import { vatRateOf } from '../../../common/constants/tax';
 import { getLabor } from '../../../common/constants/labor';
 import { AccountType, SystemAccount } from '../accounting.constants';
 
@@ -38,7 +39,7 @@ interface CountryProfile {
 }
 
 const profileOf = (code: string): CountryProfile => {
-  const vat = getCountry(code).vatRate > 0;
+  const vat = vatRateOf(code) > 0;
   const base: CountryProfile = {
     taxName: vat ? 'ضريبة القيمة المضافة' : 'ضريبة المبيعات',
     taxNameEn: vat ? 'VAT' : 'Sales tax',

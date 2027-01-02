@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { SalesInvoiceType } from '../sales/entities/sales-invoice.entity';
+import { taxViewOf, type TaxView } from '../../common/constants/tax';
 import { isBusinessCustomer } from '../../common/constants/zatca';
 import { ZatcaOnboardingService } from '../zatca/zatca-onboarding.service';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -191,6 +192,8 @@ export interface PosTenantProfile {
   currency: string;
   currencyDecimals: number;
   timezone: string;
+  /** شكل الرقم الضريبي ومسميات الفاتورة ورمز QR في دولة الشركة */
+  tax: TaxView;
   /**
    * شعار الشركة (Data URL) يُطبع على الإيصال والتقارير — الشاشة تحفظه لتطبعه
    * بلا إنترنت. null = بلا شعار. غائب = لم يتغيّر منذ `since` (يبقى المحفوظ):
@@ -642,6 +645,7 @@ export class PosService {
       currency,
       currencyDecimals: getCurrencyDecimals(currency),
       timezone: row?.timezone ?? country.timezone,
+      tax: taxViewOf(country.code),
       ...(logoChanged ? { logo: row?.logo ?? null } : {}),
       branch: branches[0] ?? null,
     };

@@ -14,9 +14,17 @@ import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { SubscriptionManagerService } from '../subscriptions/subscription-manager.service';
 import {
+  findCountry,
   getCountry,
   type CountryConfig,
 } from '../../common/constants/countries';
+import { taxViewOf, type TaxView } from '../../common/constants/tax';
+import {
+  assertCountryMovable,
+  countryChangePreview,
+  followNewTaxProfile,
+  type CountryChangePreview,
+} from './country-change';
 import { normalizePhone } from '../../common/utils/phone.util';
 import type { TenantLocale } from '../../common/types/auth.types';
 import type { TenantBranding, TenantSeller } from './tenant-logo';
@@ -164,14 +172,30 @@ export class TenantsService {
     return tenant;
   }
 
+  /** ما يمنع نقل الشركة لدولة أخرى وما يحتاج مراجعة بعده — بلا أي أثر */
+  async countryChange(id: string, to: string): Promise<CountryChangePreview> {
+    if (!findCountry(to)) throw new BadRequestException('الدولة غير مدعومة');
+    const tenant = await this.findOne(id);
+    return countryChangePreview(this.entityManager, id, tenant.country, to);
+  }
+
   async update(id: string, updateTenantDto: UpdateTenantDto): Promise<Tenant> {
     const tenant = await this.findOne(id);
+    const previous = tenant.country;
     const { country: countryCode, phone, ...rest } = updateTenantDto;
     Object.assign(tenant, rest);
 
     // تغيير الدولة ينقل معها العملة والمنطقة الزمنية
     const moved = !!countryCode && countryCode !== tenant.country;
     if (moved) {
+      assertCountryMovable(
+        await countryChangePreview(
+          this.entityManager,
+          id,
+          previous,
+          countryCode,
+        ),
+      );
       const next = getCountry(countryCode);
       tenant.country = next.code;
       tenant.currency = next.currency;
@@ -181,9 +205,13 @@ export class TenantsService {
       tenant.phone = this.normalizePhone(phone, getCountry(tenant.country));
     }
 
-    const saved = await this.tenantRepository.save(tenant);
-    if (moved) await this.followNewLaborLaw(saved.id);
-    return saved;
+    if (!moved) return this.tenantRepository.save(tenant);
+    return this.entityManager.transaction(async (manager) => {
+      const saved = await manager.save(tenant);
+      await this.followNewLaborLaw(manager, id);
+      await followNewTaxProfile(manager, id, previous, saved.country!);
+      return saved;
+    });
   }
 
   /**
@@ -191,8 +219,11 @@ export class TenantsService {
    * النسب المخصصة ونظام كل موظف (قديم/جديد) فكانت لدولتها السابقة. ومن قفل
    * التأمينات بيده تبقى مقفولة: الانتقال لا يبدأ خصماً لم تقرره الشركة.
    */
-  private async followNewLaborLaw(tenantId: string): Promise<void> {
-    await this.tenantRepository.manager.transaction(async (manager) => {
+  private async followNewLaborLaw(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<void> {
+    {
       await manager.query(
         `UPDATE hr_settings
             SET "insuranceMode" = 'law', "insuranceBase" = NULL,
@@ -210,7 +241,7 @@ export class TenantsService {
           WHERE tenant_id = $1`,
         [tenantId],
       );
-    });
+    }
   }
 
   /** اسم الشركة وشعارها كما يُطبعان على الفواتير والتقارير */
@@ -253,6 +284,14 @@ export class TenantsService {
       currency: tenant?.currency ?? country.currency,
       timezone: tenant?.timezone ?? country.timezone,
     };
+  }
+
+  /** دولة الشركة ومعها ملفها الضريبي (للواجهة — لا يدخل التوكن) */
+  async findLocaleView(
+    tenantId: string,
+  ): Promise<TenantLocale & { tax: TaxView }> {
+    const locale = await this.findLocale(tenantId);
+    return { ...locale, tax: taxViewOf(locale.country) };
   }
 
   private normalizePhone(

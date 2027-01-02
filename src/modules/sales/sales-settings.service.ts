@@ -2,6 +2,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { taxNumberFor } from '../../common/utils/tax-number.util';
 import { defaultVatRegistered } from '../../common/utils/vat.util';
 import { INTERNAL_BARCODE_PREFIX } from '../catalog/products.service';
 import { UpdateSalesSettingsDto } from './dto/sales.dto';
@@ -44,7 +45,14 @@ export class SalesSettingsService {
     // التسجيل في الضريبة يعني رقماً ضريبياً على كل فاتورة ورمز QR بها
     const registering = dto.vatRegistered === true && !current.vatRegistered;
     const taxNumber =
-      dto.taxNumber !== undefined ? dto.taxNumber : current.taxNumber;
+      dto.taxNumber !== undefined
+        ? await taxNumberFor(
+            this.settings.manager,
+            tenantId,
+            dto.taxNumber,
+            current.taxNumber,
+          )
+        : current.taxNumber;
     if (registering && !taxNumber) {
       throw new BadRequestException(
         'أدخل الرقم الضريبي للمنشأة قبل تفعيل التسجيل في ضريبة القيمة المضافة',
@@ -55,7 +63,7 @@ export class SalesSettingsService {
       tenantId,
       posOptions as Partial<PosOptions> | undefined,
     );
-    Object.assign(current, fields);
+    Object.assign(current, fields, { taxNumber });
     // دمج لا استبدال: صفحة الفوترة ترسل الميزان والموافقات فقط، فلا تمسح
     // مميزات الشاشة التي تُحفظ من صفحتها
     if (posOptions) {

@@ -28,6 +28,31 @@ export class SupportTargetDto {
   companyName!: string;
 }
 
+export class TaxNumberViewDto {
+  label!: string;
+  minLength!: number;
+  maxLength!: number;
+  /** أرقام فقط */
+  digitsOnly!: boolean;
+  hint!: string;
+}
+
+export class InvoiceTitlesViewDto {
+  /** لعميل له رقم ضريبي */
+  standard!: string;
+  /** لعميل فرد */
+  simplified!: string;
+}
+
+export class TaxViewDto {
+  taxNumber!: TaxNumberViewDto;
+  invoiceTitles!: InvoiceTitlesViewDto;
+  /** الربط الحكومي المدعوم في الدولة، أو null (لا رمز QR ولا صفحة ربط) */
+  eInvoicing!: 'zatca' | null;
+  /** هل يُقبل ربط جديد الآن */
+  eInvoicingOpen!: boolean;
+}
+
 export class TenantLocaleDto {
   /** ISO 3166-1 alpha-2 */
   country!: string;
@@ -35,6 +60,8 @@ export class TenantLocaleDto {
   currency!: string;
   /** IANA */
   timezone!: string;
+  /** الملف الضريبي للدولة: شكل الرقم الضريبي ومسميات الفاتورة والربط */
+  tax!: TaxViewDto;
 }
 
 export class PlanAccessDto {

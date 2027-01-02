@@ -8,6 +8,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { DataSource, IsNull } from 'typeorm';
+import { isEInvoicingOpen } from '../../common/constants/tax';
 import {
   decryptSecret,
   encryptSecret,
@@ -151,6 +152,8 @@ export class ZatcaOnboardingService {
     const missing = this.blockers(seller);
     return {
       applicable: seller.country === 'SA' && seller.vatRegistered,
+      // مالك المنصة يوقف الربط الجديد؛ المربوط يكمل ويجدّد شهادته
+      open: isEInvoicingOpen(seller.country),
       ready: missing.length === 0,
       missing,
       environments: allowedEnvironments(),
@@ -190,6 +193,12 @@ export class ZatcaOnboardingService {
 
   // ══════════════════════════ وحدة السيرفر ══════════════════════════
 
+  private hasServer(tenantId: string): Promise<boolean> {
+    return this.dataSource.manager.exists(ZatcaUnit, {
+      where: { tenantId, deviceId: IsNull() },
+    });
+  }
+
   /** ربط الشركة (أو تجديد شهادتها): وحدة جديدة تحل محل العاملة */
   async connect(
     tenantId: string,
@@ -200,6 +209,11 @@ export class ZatcaOnboardingService {
       throw new BadRequestException('بيئة الربط غير متاحة');
     }
     const row = await this.readySeller(tenantId);
+    if (!isEInvoicingOpen(row.country) && !(await this.hasServer(tenantId))) {
+      throw new BadRequestException(
+        'الربط مع هيئة الزكاة متوقف مؤقتاً للشركات الجديدة — تواصل مع الدعم',
+      );
+    }
     const party = sellerParty(row);
     const id = randomUUID();
     const name = `${row.companyName} - ERP`.slice(0, 120);

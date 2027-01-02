@@ -64,8 +64,9 @@ const MAX_LINES = 500;
 /** تاريخ بلا وقت: 2026-10-12 */
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_MESSAGE = 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD';
-const TAX_NUMBER = /^\d{15}$/;
-const TAX_NUMBER_MESSAGE = 'الرقم الضريبي يتكون من 15 رقماً';
+/** الصيغة الدقيقة حسب دولة الشركة: tax-number.util في الخدمة */
+const TAX_NUMBER_INPUT_MAX = 20;
+const TAX_NUMBER_MESSAGE = 'الرقم الضريبي أطول من اللازم';
 
 // ══════════════════════════ إعدادات الفوترة ══════════════════════════
 
@@ -128,7 +129,8 @@ export class UpdateSalesSettingsDto {
   sellerName?: string | null;
 
   @IsOptional()
-  @Matches(TAX_NUMBER, { message: TAX_NUMBER_MESSAGE })
+  @IsString()
+  @MaxLength(TAX_NUMBER_INPUT_MAX, { message: TAX_NUMBER_MESSAGE })
   taxNumber?: string | null;
 
   @IsOptional()
@@ -200,7 +202,8 @@ export class CreateCustomerDto {
   email?: string | null;
 
   @IsOptional()
-  @Matches(TAX_NUMBER, { message: TAX_NUMBER_MESSAGE })
+  @IsString()
+  @MaxLength(TAX_NUMBER_INPUT_MAX, { message: TAX_NUMBER_MESSAGE })
   taxNumber?: string | null;
 
   @IsOptional()
@@ -502,7 +505,8 @@ export class CreateSalesQuoteDto {
   customerPhone?: string;
 
   @IsOptional()
-  @Matches(TAX_NUMBER, { message: TAX_NUMBER_MESSAGE })
+  @IsString()
+  @MaxLength(TAX_NUMBER_INPUT_MAX, { message: TAX_NUMBER_MESSAGE })
   customerTaxNumber?: string;
 
   /** المخزن (الفرع) الذي يصدر منه العرض */

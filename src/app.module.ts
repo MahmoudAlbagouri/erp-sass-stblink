@@ -11,6 +11,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AuthzModule } from './modules/authz/authz.module';
+import { CountriesModule } from './modules/countries/countries.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
 import { UsersModule } from './modules/users/users.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
@@ -107,6 +108,7 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
     // ✅ الترتيب الصحيح: AuthModule أولاً لضمان تسجيل الاستراتيجيات قبل استخدامها
     AuthModule,
 
+    CountriesModule,
     TenantsModule,
     UsersModule,
     PermissionsModule,

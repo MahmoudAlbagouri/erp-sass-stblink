@@ -149,7 +149,9 @@ scripts/docs-catalog.cjs  مولّد الكتالوج
 `common/constants/countries.ts` (ومرآته في الواجهة) — **وقانون العمل**
 (`common/constants/labor`): التأمينات ونهاية الخدمة والمسميات والحساب البنكي. لا تكتب
 رقماً ولا كلمة تخص دولة بعينها: خذها من `getLabor(country)`، وفي الواجهة `useLabor()`.
-التفاصيل: [labor-by-country.md](labor-by-country.md).
+التفاصيل: [labor-by-country.md](labor-by-country.md). **والضرائب** (`common/constants/tax`):
+الرقم الضريبي والنسب بتواريخها ورمز QR والعطلة من `getTaxProfile(country)`، وفي الواجهة
+`auth.tax`. مالك النظام يعدّلها: [modules/countries.md](modules/countries.md).
 
 **8. المستندات التجارية.** مسودة بلا أثر ← اعتماد/إصدار يحرّك المخزون والحسابات
 داخل معاملة واحدة. الصادر لا يُعدَّل: يُصحَّح بمستند عكسي (مرتجع). الأرقام
@@ -187,7 +189,7 @@ scripts/docs-catalog.cjs  مولّد الكتالوج
 
 ## فهرس الموديولات
 
-المجموعات: **النظام** (auth، tenants، plans، subscriptions، users، roles،
+المجموعات: **النظام** (auth، tenants، countries، plans، subscriptions، users، roles،
 permissions، branches، dashboard، profile، notifications، files، audit) ·
 **التجاري** (catalog، inventory، purchasing، sales، zatca، pos، delivery، quotation،
 reports) ·
@@ -211,6 +213,7 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [الفروع (`branches`)](modules/branches.md) | الفرع كيان فوق المخازن: له مخازنه وموظفوه وأجهزته، ويُقصر المستخدم عليه. | 5 | 1 |
 | [الأصناف (`catalog`)](modules/catalog.md) | المنتجات والخدمات: أسعارها، وحداتها، باركوداتها، تصنيفاتها، وضرائبها. | 37 | 12 |
 | [العقود (`contracts`)](modules/contracts.md) | عقد الموظف: نوعه، مدته، وأيام إجازته السنوية. | 8 | 2 |
+| [الدول والضرائب (`countries`)](modules/countries.md) | الملف الضريبي لكل دولة، وتحكم مالك النظام فيه: التسجيل، الرقم الضريبي، النسب بتواريخها، المسميات، والعطلة. | 5 | 1 |
 | [عهد الموظفين (`custody`)](modules/custody.md) | ما تسلّمه الشركة لموظفها (جهاز، سيارة، مفاتيح، بطاقة…): إقراره باستلامه، ثم استرجاعه أو فقده، ويقرؤه إخلاء الطرف. | 8 | 1 |
 | [الصفحة الرئيسية (`dashboard`)](modules/dashboard.md) | أرقام وتحليلات الصفحة الرئيسية كلها في طلب واحد. | 2 | 0 |
 | [الخصومات (`deduction`)](modules/deduction.md) | خصم من راتب الموظف، دفعة واحدة أو أقساطاً. | 15 | 1 |
@@ -246,11 +249,11 @@ attendance، org-chart، requests، approvals، hr-settings).
 | [أوقات الدوام (`shifts`)](modules/shifts.md) | ورديات العمل التي يُقاس عليها حضور الموظف. | 3 | 5 |
 | [الاشتراكات (`subscriptions`)](modules/subscriptions.md) | اشتراك الشركة في باقة: حالته، مدته، وفرض مميزات الباقة وحدودها. | 7 | 1 |
 | [إدارة المواهب (`talent`)](modules/talent.md) | تقييم الأداء بدورات ومعايير موزونة يملؤها المدير المباشر، والتدريب ونتائجه، والتوظيف بمراحل المرشحين — ميزة الباقة `talent_module`. | 31 | 6 |
-| [الشركات (`tenants`)](modules/tenants.md) | الشركة (المستأجر): بياناتها، دولتها، عملتها، ومنطقتها الزمنية. | 10 | 1 |
+| [الشركات (`tenants`)](modules/tenants.md) | الشركة (المستأجر): بياناتها، دولتها، عملتها، ومنطقتها الزمنية. | 11 | 1 |
 | [المستخدمون (`users`)](modules/users.md) | حسابات الدخول: دور كل مستخدم، حالته، والفروع المسموح له بها. | 6 | 1 |
 | [الربط مع هيئة الزكاة (`zatca`)](modules/zatca.md) | المرحلة الثانية من الفوترة الإلكترونية السعودية: توقيع كل فاتورة وإشعار وإرسالهما لمنصة فاتورة. | 5 | 2 |
 
-المجموع: 49 موديولاً، 802 مساراً، 174 جدولاً.
+المجموع: 50 موديولاً، 808 مساراً، 175 جدولاً.
 
 <!-- AUTO:END -->
 

@@ -12,6 +12,7 @@ import {
   Paginated,
   resolvePagination,
 } from '../../common/dto/pagination.dto';
+import { taxNumberFor } from '../../common/utils/tax-number.util';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import { sumMoney } from '../../common/utils/document-totals.util';
 import { searchCondition } from '../../common/utils/arabic-search.util';
@@ -431,10 +432,16 @@ export class CustomersService {
 
   async create(dto: CreateCustomerDto, tenantId: string): Promise<Customer> {
     await this.priceLists.assertBelongs(tenantId, dto.priceListId);
+    const taxNumber = await taxNumberFor(
+      this.dataSource.manager,
+      tenantId,
+      dto.taxNumber,
+    );
     const id = await this.dataSource.transaction(async (manager) => {
       const customer = await manager.save(
         manager.create(Customer, {
           ...dto,
+          taxNumber,
           tenantId,
           code: await nextDocumentNumber(
             manager,
@@ -461,7 +468,21 @@ export class CustomersService {
       await this.priceLists.assertBelongs(tenantId, dto.priceListId);
     }
     await this.dataSource.transaction(async (manager) => {
-      await manager.update(Customer, { id, tenantId }, dto);
+      await manager.update(
+        Customer,
+        { id, tenantId },
+        dto.taxNumber === undefined
+          ? dto
+          : {
+              ...dto,
+              taxNumber: await taxNumberFor(
+                manager,
+                tenantId,
+                dto.taxNumber,
+                before.taxNumber,
+              ),
+            },
+      );
       // الرصيد الافتتاحي أول ما تسدّده الدفعات على الحساب: تغيّره يعيد التوزيع
       if (
         dto.openingBalance !== undefined &&

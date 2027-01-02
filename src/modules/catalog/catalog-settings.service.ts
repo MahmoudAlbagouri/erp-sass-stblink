@@ -21,7 +21,7 @@ import { Product } from './entities/product.entity';
 import { TaxCategory, TaxRate } from './entities/tax-rate.entity';
 import { Unit } from './entities/unit.entity';
 import { Tenant } from '../tenants/entities/tenant.entity';
-import { getCountry } from '../../common/constants/countries';
+import { vatRateOf } from '../../common/constants/tax';
 
 /** القيم التي تبدأ بها أي شركة جديدة (تُنشأ عند أول استخدام) */
 const DEFAULT_UNITS: Pick<Unit, 'name' | 'symbol' | 'allowsFractions'>[] = [
@@ -309,8 +309,21 @@ export class CatalogSettingsService {
     if (dto.isDefault && !taxRate.isDefault) {
       await this.clearDefaultTax(tenantId);
     }
+    const repriced =
+      dto.rate !== undefined && Number(dto.rate) !== Number(taxRate.rate);
     Object.assign(taxRate, dto);
-    return this.taxRates.save(taxRate);
+    return this.taxRates.manager.transaction(async (manager) => {
+      const saved = await manager.save(taxRate);
+      // الكاشير يسحب ما تغيّر من الأصناف: بدون هذا يبيع بالنسبة القديمة
+      if (repriced) {
+        await manager.query(
+          `UPDATE products SET "updatedAt" = now()
+            WHERE "tenantId" = $1 AND "taxRateId" = $2`,
+          [tenantId, id],
+        );
+      }
+      return saved;
+    });
   }
 
   async removeTaxRate(id: string, tenantId: string): Promise<void> {
@@ -379,7 +392,7 @@ export class CatalogSettingsService {
         where: { id: tenantId },
         select: { id: true, country: true },
       });
-      const { vatRate } = getCountry(tenant?.country);
+      const vatRate = vatRateOf(tenant?.country);
 
       await this.taxRates
         .createQueryBuilder()

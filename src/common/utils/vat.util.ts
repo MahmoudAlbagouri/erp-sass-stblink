@@ -7,7 +7,7 @@
 // (vatRegistered)؛ شركة لم تفتح إعداداتها بعد: حسب دولتها (لا ضريبة في
 // الكويت وقطر…).
 import type { EntityManager } from 'typeorm';
-import { getCountry } from '../constants/countries';
+import { vatRateOf } from '../constants/tax';
 
 /** الافتراضي قبل أن تحفظ الشركة إعداداتها: مسجّلة إن كان في دولتها ضريبة */
 export async function defaultVatRegistered(
@@ -18,7 +18,7 @@ export async function defaultVatRegistered(
     `SELECT "country" FROM tenants WHERE "id" = $1`,
     [tenantId],
   );
-  return getCountry(rows[0]?.country).vatRate > 0;
+  return vatRateOf(rows[0]?.country) > 0;
 }
 
 export async function vatRegisteredOf(

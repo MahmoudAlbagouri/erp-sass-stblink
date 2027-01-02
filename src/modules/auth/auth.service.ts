@@ -23,6 +23,8 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { PasswordAttempts } from './password-attempts';
+import { getCountry } from '../../common/constants/countries';
+import { isCountryOpen } from '../../common/constants/tax';
 import { UserStatus } from '../../common/enums/user.enums';
 import { SubscriptionStatus } from '../../common/enums/subscription.enums'; // ✅ استيراد Enum الحالات
 import {
@@ -90,6 +92,12 @@ export class AuthService {
     const existingUser = await this.usersService.findOneByEmail(dto.email);
     if (existingUser)
       throw new ConflictException('البريد الإلكتروني مستخدم بالفعل');
+
+    if (!isCountryOpen(dto.country)) {
+      throw new BadRequestException(
+        `التسجيل غير متاح حالياً في ${getCountry(dto.country).nameAr}`,
+      );
+    }
 
     let createdUser!: User;
 
@@ -453,7 +461,7 @@ export class AuthService {
       user.isSystemAdmin,
     );
     const locale = user.tenantId
-      ? await this.tenantsService.findLocale(user.tenantId)
+      ? await this.tenantsService.findLocaleView(user.tenantId)
       : null;
     const support = user.supportBy
       ? {

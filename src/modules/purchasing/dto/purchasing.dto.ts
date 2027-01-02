@@ -78,7 +78,9 @@ export class CreateSupplierDto {
   email?: string | null;
 
   @IsOptional()
-  @Matches(/^\d{15}$/, { message: 'الرقم الضريبي يتكون من 15 رقماً' })
+  /** صيغته حسب دولة الشركة (9 أرقام في مصر، 15 في السعودية) */
+  @IsString()
+  @MaxLength(20, { message: 'الرقم الضريبي أطول من اللازم' })
   taxNumber?: string | null;
 
   @IsOptional()

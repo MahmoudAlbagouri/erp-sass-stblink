@@ -16,10 +16,9 @@ export class CreateTenantDto {
   @IsString()
   address?: string;
 
-  /** رمز الدولة ISO: منه تُشتق العملة والمنطقة الزمنية */
-  @IsOptional()
-  @IsIn(COUNTRY_CODES, { message: 'الدولة غير مدعومة' })
-  country?: string;
+  /** رمز الدولة ISO: منه تُشتق العملة والمنطقة الزمنية. إلزامية: لا دولة ضمنية */
+  @IsIn(COUNTRY_CODES, { message: 'اختر دولة مدعومة للشركة' })
+  country!: string;
 
   @IsOptional()
   @IsString()

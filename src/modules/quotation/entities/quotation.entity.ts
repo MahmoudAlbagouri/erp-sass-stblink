@@ -44,13 +44,21 @@ export class Quotation {
   @Column({ type: 'jsonb', default: [] })
   items: QuotationItem[];
 
-  @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
+  /** عملة العرض (ISO 4217) */
+  @Column({ type: 'varchar', length: 3, default: 'SAR' })
+  currency: string;
+
+  /** نسبة الضريبة على العرض % (0 = بلا ضريبة، لعميل خارج الدولة مثلاً) */
+  @Column({ type: 'decimal', precision: 5, scale: 2, default: 15 })
+  taxRate: number;
+
+  @Column({ type: 'decimal', precision: 14, scale: 3, default: 0 })
   subTotal: number;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
+  @Column({ type: 'decimal', precision: 14, scale: 3, default: 0 })
   taxAmount: number;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
+  @Column({ type: 'decimal', precision: 14, scale: 3, default: 0 })
   grandTotal: number;
 
   @Column({ nullable: true })

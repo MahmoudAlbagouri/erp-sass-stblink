@@ -2,7 +2,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { DataSource } from 'typeorm';
-import { getCountry } from '../../common/constants/countries';
+import { vatRateOf } from '../../common/constants/tax';
 import { moneyDecimalsOf } from '../../common/utils/money.util';
 import { tenantTimezoneOf } from '../../common/utils/timezone.util';
 import { vatRegisteredOf } from '../../common/utils/vat.util';
@@ -247,7 +247,8 @@ export class VatReturnService {
 
     // ─── التكاليف الإضافية للمشتريات (شحن، تخليص…): باعتمادها، وإلغاؤها تعديل ───
     // ضريبة صريحة بلا نسبة (ضريبة استيراد دُفعت في الجمارك) تُعرض بنسبة الدولة
-    const vatRate = getCountry(tenant?.country).vatRate;
+    // السارية في آخر يوم من فترة الإقرار، لا نسبة اليوم
+    const vatRate = vatRateOf(tenant?.country, to);
     const landed = await manager.query<
       {
         rate: string;
@@ -291,7 +292,7 @@ export class VatReturnService {
       );
     }
 
-    const countryRate = getCountry(tenant?.country).vatRate;
+    const countryRate = vatRate;
     const salesSection = this.section(sales, 'sales', countryRate, decimals);
     const purchasesSection = this.section(
       purchases,

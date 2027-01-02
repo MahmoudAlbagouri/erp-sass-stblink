@@ -381,16 +381,17 @@ describe('Income tax (e2e)', () => {
     it('شركة أوقفتها: لا ضريبة ولا صندوق، ولا يعيدها تغيير الدولة', async () => {
       await company('EG');
       await settings({ incomeTaxEnabled: false });
-      const worker = await person(10_000);
-      await generate();
-      expect(await figures(worker)).toEqual([1100, 0, 0, 8900]);
-
+      // النقل قبل أول مسير: بعده تمنعه المبالغ المسجّلة (countries.e2e)
       await app.get(TenantsService).update(tenant.tenantId, { country: 'SA' });
       await app.get(TenantsService).update(tenant.tenantId, { country: 'EG' });
       const kept = data<{ incomeTaxEnabled: boolean }>(
         await api().get('/hr-settings').set(admin()).expect(200),
       );
       expect(kept.incomeTaxEnabled).toBe(false);
+
+      const worker = await person(10_000);
+      await generate();
+      expect(await figures(worker)).toEqual([1100, 0, 0, 8900]);
     });
 
     it('الشرائح كما تعرضها الواجهة، والمعاينة بنفس حساب المسير', async () => {
@@ -412,6 +413,7 @@ describe('Income tax (e2e)', () => {
       ]);
       const preview = data<{
         net: number;
+        insurance: { employee: number };
         tax: { tax: number };
         levies: { amount: number }[];
       }>(
@@ -426,8 +428,12 @@ describe('Income tax (e2e)', () => {
           })
           .expect(200),
       );
-      expect(preview.net).toBe(8302.5);
-      expect(preview.tax.tax).toBe(592.5);
+      // المعاينة بشهر اليوم، وحصة الموظف تزيد نصفاً في المئة كل سبع سنوات
+      // (11% حتى 2026 ثم 11.5%): كل 50 أكثر في الاشتراك تقلّل الضريبة 10
+      const raised = new Date().getFullYear() >= 2027;
+      expect(preview.insurance.employee).toBe(raised ? 1150 : 1100);
+      expect(preview.tax.tax).toBe(raised ? 582.5 : 592.5);
+      expect(preview.net).toBe(raised ? 8262.5 : 8302.5);
       expect(preview.levies[0].amount).toBe(5);
 
       // غير مشترك في التأمينات: وعاؤه راتبه كله

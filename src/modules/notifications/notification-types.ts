@@ -111,6 +111,8 @@ export const NOTIFICATION_TYPES = {
   zatca_alerts: type('هيئة الزكاة والضريبة', 'finance', 'landmark'),
   posting_errors: type('تعذّر ترحيل قيود', 'accounting', 'book-x'),
 
+  tax_rate_changed: type('تغيّر نسبة الضريبة', 'finance', 'percent', false),
+
   // الاشتراك والمنصة
   subscription: type('الاشتراك', 'subscription', 'crown', false),
   tenant_registered: type('شركة جديدة', 'system', 'building-2'),

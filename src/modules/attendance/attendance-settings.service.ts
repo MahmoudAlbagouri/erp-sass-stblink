@@ -28,6 +28,7 @@ import {
   UpdateHolidayDto,
 } from './dto/holiday.dto';
 import { getLabor } from '../../common/constants/labor';
+import { getTaxProfile } from '../../common/constants/tax';
 import {
   tenantCalendarOf,
   tenantTimezoneOf,
@@ -62,11 +63,6 @@ export type AttendancePolicy = Omit<
   | 'lockedById'
   | 'lockedByName'
 >;
-
-/** عطلة الأسبوع في الدول التي تختلف عن الجمعة */
-const WEEKEND_BY_COUNTRY: Record<string, number[]> = {
-  AE: [6, 0],
-};
 
 const MAX_HOLIDAY_DAYS = 60;
 
@@ -230,7 +226,7 @@ export class AttendanceSettingsService {
     const country = await this.countryOf(tenantId, manager);
     return {
       tenantId,
-      weeklyOffDays: WEEKEND_BY_COUNTRY[country ?? ''] ?? [5],
+      weeklyOffDays: [...getTaxProfile(country).weeklyOffDays],
       deductAbsence: false,
       deductLateness: false,
       payOvertime: false,

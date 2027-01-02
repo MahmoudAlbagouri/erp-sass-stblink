@@ -3,11 +3,16 @@ import {
   IsString,
   IsArray,
   ValidateNested,
+  IsIn,
   IsNumber,
+  Max,
   Min,
   IsOptional,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { COUNTRIES } from '../../../common/constants/countries';
+
+const CURRENCIES = [...new Set(COUNTRIES.map((c) => c.currency))];
 
 class QuotationItemDto {
   @IsString()
@@ -47,6 +52,18 @@ export class CreateQuotationDto {
   @ValidateNested({ each: true })
   @Type(() => QuotationItemDto)
   items: QuotationItemDto[];
+
+  /** عملة العرض (غائبة = ريال سعودي) */
+  @IsIn(CURRENCIES, { message: 'العملة غير مدعومة' })
+  @IsOptional()
+  currency?: string;
+
+  /** نسبة الضريبة % (غائبة = 15، و0 لعرض بلا ضريبة) */
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  @IsOptional()
+  taxRate?: number;
 
   @IsString()
   @IsOptional()

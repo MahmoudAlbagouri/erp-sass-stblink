@@ -11,6 +11,55 @@ import { CreateQuotationDto } from './dto/create-quotation.dto';
 import { UpdateQuotationDto } from './dto/update-quotation.dto';
 import { QuotationPdfService } from './quotation-pdf.service';
 import { formatDate } from '../../common/utils/format.util';
+import {
+  getCurrencyDecimals,
+  getCurrencySymbol,
+} from '../../common/constants/countries';
+import { roundMoney } from '../../common/utils/money.util';
+import Decimal from 'decimal.js';
+
+const DEFAULT_CURRENCY = 'SAR';
+const DEFAULT_TAX_RATE = 15;
+
+/** إجماليات العرض بخانات عملته */
+function quotationTotals(
+  lines: { description: string; qty: number; unitPrice: number }[],
+  taxRate: number,
+  currency: string,
+) {
+  const decimals = getCurrencyDecimals(currency);
+  const round = (value: Decimal) => roundMoney(value, decimals);
+  let sum = new Decimal(0);
+  const items = lines.map(({ description, qty, unitPrice }) => {
+    const total = round(new Decimal(qty).times(unitPrice));
+    sum = sum.plus(total);
+    return { description, qty, unitPrice, total };
+  });
+  const taxAmount = round(sum.times(taxRate).div(100));
+  return {
+    items,
+    subTotal: round(sum),
+    taxAmount,
+    grandTotal: round(sum.plus(taxAmount)),
+  };
+}
+
+/** الإجماليات كما تُطبع، مع عملة العرض ونسبته */
+function printedTotals(quotation: Quotation) {
+  const decimals = getCurrencyDecimals(quotation.currency);
+  const text = (value: number) =>
+    Number(value).toLocaleString('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  return {
+    subTotal: text(quotation.subTotal),
+    taxAmount: text(quotation.taxAmount),
+    grandTotal: text(quotation.grandTotal),
+    taxRate: Number(quotation.taxRate),
+    currency: getCurrencySymbol(quotation.currency),
+  };
+}
 
 @Injectable()
 export class QuotationService {
@@ -21,15 +70,8 @@ export class QuotationService {
   ) {}
 
   async create(dto: CreateQuotationDto): Promise<Quotation> {
-    let subTotal = 0;
-    const items = dto.items.map((item) => {
-      const total = item.qty * item.unitPrice;
-      subTotal += total;
-      return { ...item, total };
-    });
-
-    const taxAmount = subTotal * 0.15;
-    const grandTotal = subTotal + taxAmount;
+    const currency = dto.currency ?? DEFAULT_CURRENCY;
+    const taxRate = dto.taxRate ?? DEFAULT_TAX_RATE;
 
     // ✅ حساب العدد الكلي بدون فلتر tenantId
     const count = await this.quotationRepository.count();
@@ -37,10 +79,9 @@ export class QuotationService {
 
     const quotation = this.quotationRepository.create({
       ...dto,
-      items,
-      subTotal,
-      taxAmount,
-      grandTotal,
+      currency,
+      taxRate,
+      ...quotationTotals(dto.items, taxRate, currency),
       quotationNumber,
       bankAccounts: dto.bankAccounts || [],
       termsAndConditions: dto.termsAndConditions || [],
@@ -67,28 +108,16 @@ export class QuotationService {
   async update(id: string, dto: UpdateQuotationDto): Promise<Quotation> {
     const quotation = await this.findOne(id);
 
-    if (dto.items) {
-      let subTotal = 0;
-      const items = dto.items.map((item) => {
-        const total = item.qty * item.unitPrice;
-        subTotal += total;
-        return { ...item, total };
-      });
-
-      Object.assign(quotation, {
-        items,
-        subTotal,
-        taxAmount: subTotal * 0.15,
-        grandTotal: subTotal * 1.15,
-      });
-    }
-
-    if (dto.bankAccounts !== undefined)
-      quotation.bankAccounts = dto.bankAccounts;
-    if (dto.termsAndConditions !== undefined)
-      quotation.termsAndConditions = dto.termsAndConditions;
-
     Object.assign(quotation, dto);
+    // الإجماليات بعد الدمج: أسطر الطلب بلا إجماليها، والنسبة أو العملة قد تتغير وحدها
+    Object.assign(
+      quotation,
+      quotationTotals(
+        quotation.items,
+        Number(quotation.taxRate),
+        quotation.currency,
+      ),
+    );
     return this.quotationRepository.save(quotation);
   }
 
@@ -127,15 +156,7 @@ export class QuotationService {
       customerPhone: quotation.customerPhone || '-',
       customerAddress: quotation.customerAddress || '-',
       items: quotation.items,
-      subTotal: Number(quotation.subTotal).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
-      taxAmount: Number(quotation.taxAmount).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
-      grandTotal: Number(quotation.grandTotal).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
+      ...printedTotals(quotation),
       notes: quotation.notes || '',
       bankAccounts: quotation.bankAccounts,
       termsAndConditions: quotation.termsAndConditions,
@@ -162,15 +183,7 @@ export class QuotationService {
       customerPhone: quotation.customerPhone || '-',
       customerAddress: quotation.customerAddress || '-',
       items: quotation.items,
-      subTotal: Number(quotation.subTotal).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
-      taxAmount: Number(quotation.taxAmount).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
-      grandTotal: Number(quotation.grandTotal).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-      }),
+      ...printedTotals(quotation),
       bankAccounts: quotation.bankAccounts,
     };
 

@@ -326,6 +326,12 @@ export interface DomainEventMap {
     adminEmail: string;
     country?: string | null;
   };
+  /** تغيّرت نسبة الضريبة في الدولة، فحُدّثت ضريبة أصناف الشركة إليها */
+  'tenant.vat_changed': {
+    tenantId: string;
+    fromRate: number;
+    toRate: number;
+  };
   /** صُفّر حساب شركة (مالك المنصة): بقي صفها واشتراكها ومالكها فقط */
   'tenant.reset': {
     tenantId: string;

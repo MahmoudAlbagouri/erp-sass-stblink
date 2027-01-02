@@ -159,6 +159,14 @@ describe('Leave types: templates, pay tiers, working days, partial leaves (e2e)'
         .send({ status: 'approved' })
         .expect(200),
     );
+  /** يوم بعد أول اثنين من نوفمبر هذا العام: الرصيد المعروض للسنة الجارية */
+  const november = (offset: number) => {
+    const first = new Date(Date.UTC(new Date().getFullYear(), 10, 1));
+    const toMonday = (8 - first.getUTCDay()) % 7;
+    first.setUTCDate(1 + toMonday + offset);
+    return first.toISOString().slice(0, 10);
+  };
+
   const balances = async (employee: Employee) =>
     Object.fromEntries(
       data<BalanceView[]>(
@@ -627,8 +635,8 @@ describe('Leave types: templates, pay tiers, working days, partial leaves (e2e)'
       });
       await fileOk(employee, {
         leaveTypeId: exam.id,
-        startDate: '2026-11-02',
-        endDate: '2026-11-03',
+        startDate: november(0),
+        endDate: november(1),
       });
       // المعلّق يحجز أيامه: الباقي للطلب يوم واحد
       expect((await balances(employee)).exam).toMatchObject({
@@ -638,8 +646,8 @@ describe('Leave types: templates, pay tiers, working days, partial leaves (e2e)'
       });
       await file(employee, {
         leaveTypeId: exam.id,
-        startDate: '2026-11-09',
-        endDate: '2026-11-10',
+        startDate: november(7),
+        endDate: november(8),
       }).expect(400);
     });
 
@@ -680,13 +688,13 @@ describe('Leave types: templates, pay tiers, working days, partial leaves (e2e)'
 
       await file(employee, {
         leaveTypeId: casual.id,
-        startDate: '2026-11-02',
-        endDate: '2026-11-04',
+        startDate: november(0),
+        endDate: november(2),
       }).expect(400);
       const leave = await fileOk(employee, {
         leaveTypeId: casual.id,
-        startDate: '2026-11-02',
-        endDate: '2026-11-02',
+        startDate: november(0),
+        endDate: november(0),
       });
       await approve(leave.id);
 

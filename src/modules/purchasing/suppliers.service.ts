@@ -12,6 +12,7 @@ import {
   Paginated,
   resolvePagination,
 } from '../../common/dto/pagination.dto';
+import { taxNumberFor } from '../../common/utils/tax-number.util';
 import { nextDocumentNumber } from '../../common/utils/document-number.util';
 import {
   CreateSupplierDto,
@@ -362,11 +363,17 @@ export class SuppliersService {
 
   async create(dto: CreateSupplierDto, tenantId: string): Promise<Supplier> {
     await this.assertNameFree(dto.name, tenantId);
+    const taxNumber = await taxNumberFor(
+      this.dataSource.manager,
+      tenantId,
+      dto.taxNumber,
+    );
 
     const id = await this.dataSource.transaction(async (manager) => {
       const supplier = await manager.save(
         manager.create(Supplier, {
           ...dto,
+          taxNumber,
           tenantId,
           code: await nextDocumentNumber(
             manager,
@@ -394,7 +401,21 @@ export class SuppliersService {
     }
 
     await this.dataSource.transaction(async (manager) => {
-      await manager.update(Supplier, { id, tenantId }, dto);
+      await manager.update(
+        Supplier,
+        { id, tenantId },
+        dto.taxNumber === undefined
+          ? dto
+          : {
+              ...dto,
+              taxNumber: await taxNumberFor(
+                manager,
+                tenantId,
+                dto.taxNumber,
+                supplier.taxNumber,
+              ),
+            },
+      );
       // الرصيد الافتتاحي أول ما تسدّده الدفعات على الحساب: تغيّره يعيد التوزيع
       if (
         dto.openingBalance !== undefined &&

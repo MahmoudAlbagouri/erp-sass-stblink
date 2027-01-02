@@ -128,6 +128,16 @@ export class TenantsController {
     return this.tenantsService.update(id, updateTenantDto);
   }
 
+  /** ما يمنع نقل شركة إلى دولة أخرى وما يحتاج مراجعة بعده (لمالك النظام) */
+  @Get(':id/country-change/:to')
+  @SystemAdmin()
+  countryChange(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('to') to: string,
+  ) {
+    return this.tenantsService.countryChange(id, to);
+  }
+
   /**
    * معاينة تصفير حساب شركة (لمالك النظام): ما سيُحذف وما يبقى (الشركة، الاشتراك،
    * مديرها الأول)، بلا أي أثر.

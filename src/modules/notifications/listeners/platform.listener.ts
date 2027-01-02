@@ -57,6 +57,23 @@ export class PlatformListener {
     });
   }
 
+  @OnEvent('tenant.vat_changed', EVENT)
+  async onVatChanged(e: DomainEventMap['tenant.vat_changed']): Promise<void> {
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: 'tax_rate_changed',
+      severity: 'warning',
+      title: `أصبحت ضريبة القيمة المضافة ${e.toRate}%`,
+      body: `حُدّثت ضريبة أصنافك من ${e.fromRate}% إلى ${e.toRate}%. الفواتير الصادرة لم تتغير — راجع أسعار البيع.`,
+      details: [
+        { label: 'النسبة السابقة', value: `${e.fromRate}%` },
+        { label: 'النسبة الجديدة', value: `${e.toRate}%` },
+      ],
+      link: '/dashboard/products/settings',
+      to: Audience.admins(),
+    });
+  }
+
   /** سجل على مستوى المنصة: سجلات الشركة نفسها (والتدقيق) حُذفت مع التصفير */
   @OnEvent('tenant.reset', EVENT)
   async onTenantReset(e: DomainEventMap['tenant.reset']): Promise<void> {
