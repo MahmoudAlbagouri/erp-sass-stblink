@@ -22,10 +22,8 @@ import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { type CurrentUserData } from '../../common/decorators/current-user.decorator';
 import Decimal from 'decimal.js';
 import { Settlement } from '../settlements/entities/settlement.entity';
-import {
-  attachPaidPayrolls,
-  isPaidOut,
-} from '../../common/utils/payroll-payout.util';
+import { attachPayoutStatus } from '../settlements/settlement-payout-status';
+import { isPaidOut } from '../../common/utils/payroll-payout.util';
 import {
   isHandedOver,
   advanceOutstanding,
@@ -257,16 +255,18 @@ export class ProfileService {
     };
   }
 
-  /** بدل إجازاته المصروف: مباشرة أو مع مسير (ما لم يُصرف بعد لا يظهر) */
+  /**
+   * بدل إجازاته: `items` ما صُرف مباشرة أو مع مسير، و`pending` ما لم يُصرف بعد
+   * بحالته. منفصلان: نسخة أقدم من التطبيق تعرض كل `items` مصروفاً.
+   */
   private async getSettlements({ id: employeeId, tenantId }: Employee) {
     const manager = this.settlementRepo.manager;
-    const rows = (
-      await this.settlementRepo.find({
-        where: { employeeId, tenantId },
-        order: { settlementDate: 'DESC', createdAt: 'DESC' },
-      })
-    ).filter(isPaidOut);
-    await attachPaidPayrolls(manager, tenantId, rows);
+    const all = await this.settlementRepo.find({
+      where: { employeeId, tenantId },
+      order: { settlementDate: 'DESC', createdAt: 'DESC' },
+    });
+    await attachPayoutStatus(manager, tenantId, all);
+    const rows = all.filter(isPaidOut);
     const timezone = await tenantTimezoneOf(manager, tenantId);
     const items = rows.map((row) => {
       const paidAt = row.disbursedAt ?? row.paidPayroll?.disbursedAt ?? null;
@@ -287,11 +287,34 @@ export class ProfileService {
           : (row.payoutPaymentMethod ?? null),
       };
     });
-    return {
-      total: items
+    const totalOf = (list: { amount: number }[]) =>
+      list
         .reduce((sum, item) => sum.plus(item.amount), new Decimal(0))
-        .toNumber(),
+        .toNumber();
+    const pending = all
+      .filter((row) => !isPaidOut(row))
+      .map((row) => {
+        const settlementDate = dayKeyOf(row.settlementDate);
+        return {
+          id: row.id,
+          type: row.settlementType,
+          days: Number(row.unusedLeaveDays),
+          amount: Number(row.totalAmount),
+          settlementDate,
+          status: row.payoutStatus,
+          /** شهر المسير الذي تُصرف معه؛ null = صرف مباشر */
+          payroll: row.duePayroll ?? null,
+          /** موعد الصرف المباشر؛ null = مع المسير */
+          payoutDate: row.duePayroll
+            ? null
+            : (row.payoutDate ?? settlementDate),
+        };
+      });
+    return {
+      total: totalOf(items),
       items,
+      pendingTotal: totalOf(pending),
+      pending,
     };
   }
 
@@ -384,7 +407,7 @@ export class ProfileService {
         salary: null,
         stats: { pendingAdvances: 0, pendingLoans: 0, totalDebt: 0 },
         bonuses: { total: 0, items: [] },
-        settlements: { total: 0, items: [] },
+        settlements: { total: 0, items: [], pendingTotal: 0, pending: [] },
         rejectedLoans: [],
         rejectedAdvances: [],
       },

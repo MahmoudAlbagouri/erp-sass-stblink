@@ -24,6 +24,7 @@ import { DomainEvents } from '../../common/events/domain-events';
 import { resolveBranchId } from '../branches/branches.util';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { assertResidency } from './residency.util';
+import { attachPayoutStatus } from '../settlements/settlement-payout-status';
 import { FilesService } from '../files/files.service';
 import { EmployeeOptionDto } from './dto/employee-option.dto';
 import { assertManagerAllowed } from '../org-chart/org-rules.util';
@@ -311,6 +312,11 @@ export class EmployeesService {
 
     if (!employee) throw new NotFoundException('الموظف غير موجود');
     assertEmployeeVisible(employee, 'الموظف غير موجود');
+    await attachPayoutStatus(
+      this.repo.manager,
+      tenantId,
+      employee.settlements ?? [],
+    );
     return employee;
   }
 

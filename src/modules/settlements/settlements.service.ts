@@ -59,6 +59,7 @@ import {
 } from './settlement-statement';
 import { PERMS } from '../../common/constants/permissions';
 import { LeavePolicyService } from '../leaves/config/leave-policy.config';
+import { attachPayoutStatus } from './settlement-payout-status';
 import { dayKeyOf } from '../../common/utils/date.utils';
 import type { CurrentUserData } from '../../common/decorators/current-user.decorator';
 import {
@@ -704,7 +705,7 @@ export class SettlementsService {
     restrictToScopedEmployeeRows(qb, 'employee');
 
     const rows = await qb.orderBy('s.createdAt', 'DESC').getMany();
-    await attachPaidPayrolls(this.repo.manager, tenantId, rows);
+    await attachPayoutStatus(this.repo.manager, tenantId, rows);
     return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 

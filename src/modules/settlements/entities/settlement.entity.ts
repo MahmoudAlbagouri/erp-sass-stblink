@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import type { PaidPayrollRef } from '../../../common/utils/payroll-payout.util';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
+import type { SettlementPayoutStatus } from '../settlement-payout-status';
 import type { SettlementStatementData } from '../settlement-statement';
 import { Employee } from '../../employees/entities/employee.entity';
 import { User } from '../../users/entities/user.entity';
@@ -128,6 +129,12 @@ export class Settlement {
 
   /** شهر المسير الذي صُرف معه، للعرض (ليس عموداً) */
   paidPayroll?: PaidPayrollRef | null;
+
+  /** حالة الصرف، للعرض (ليست عموداً) */
+  payoutStatus?: SettlementPayoutStatus;
+
+  /** شهر المسير الذي ستُصرف معه، للعرض (ليس عموداً) */
+  duePayroll?: { month: number; year: number } | null;
 
   @Column({ name: 'is_disbursed', default: false })
   isDisbursed!: boolean;

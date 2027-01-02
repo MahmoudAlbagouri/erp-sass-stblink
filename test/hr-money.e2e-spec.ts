@@ -588,7 +588,7 @@ describe('HR money decisions (e2e)', () => {
     });
   });
 
-  it('shows the paid leave settlements in the profile, not the waiting ones', async () => {
+  it('shows the leave settlements in the profile: paid, and waiting with their status', async () => {
     const worker = await person();
     await dataSource
       .getRepository(Employee)
@@ -614,16 +614,114 @@ describe('HR money decisions (e2e)', () => {
       isDisbursed: true,
       disbursedAt: new Date(`${day(second)}T10:00:00Z`),
     });
-    await save({ totalAmount: 111, settlementDate: new Date(day(monthOf(0))) });
+    const inDraft = await save({
+      totalAmount: 222,
+      settlementDate: new Date(day(second)),
+    });
+    await generate(second);
+    const thisMonth = monthOf(0);
+    await save({ totalAmount: 111, settlementDate: new Date(day(thisMonth)) });
+    const later = `${now.getUTCFullYear() + 1}-06-15`;
+    await save({
+      totalAmount: 333,
+      settlementDate: new Date(day(first, 1)),
+      payoutMethod: 'direct' as Settlement['payoutMethod'],
+      payoutPaymentMethod: 'cash',
+      payoutDate: later,
+    });
     const { financial } = await call<{
-      financial: { settlements: { total: number; items: object[] } };
+      financial: {
+        settlements: { total: number; items: object[]; pending: object[] };
+      };
     }>('get', '/profile/me');
+    expect(financial.settlements.items).toHaveLength(2);
+    expect(financial.settlements.pending).toHaveLength(3);
     expect(financial.settlements).toMatchObject({
+      pendingTotal: 666,
+      pending: [
+        {
+          amount: 111,
+          status: 'awaiting_payroll',
+          payroll: thisMonth,
+          payoutDate: null,
+        },
+        {
+          id: inDraft.id,
+          amount: 222,
+          status: 'payroll_review',
+          payroll: second,
+        },
+        {
+          amount: 333,
+          status: 'scheduled',
+          payroll: null,
+          payoutDate: later,
+        },
+      ],
       total: 1500,
       items: [
         { amount: 600, paidOn: day(second), payroll: null },
         { amount: 900, days: 3, payroll: first },
       ],
+    });
+
+    // ولموظف آخر في المسودة نفسها: لا تختلط الحالات في القائمة
+    const other = await person();
+    const othersId = (await save({ employeeId: other.id, totalAmount: 444 }))
+      .id;
+    const listed = await call<
+      { id: string; totalAmount: string; payoutStatus: string }[]
+    >('get', '/settlements');
+    const statusOf = (match: (row: (typeof listed)[number]) => boolean) =>
+      listed.find(match)?.payoutStatus;
+    const byAmount = (amount: number) =>
+      listed.find((row) => Number(row.totalAmount) === amount);
+    expect(statusOf((row) => row.id === othersId)).toBe('awaiting_payroll');
+    expect(byAmount(900)).toMatchObject({
+      payoutStatus: 'paid',
+      paidPayroll: first,
+    });
+    expect(byAmount(222)).toMatchObject({
+      payoutStatus: 'payroll_review',
+      duePayroll: second,
+    });
+    expect(byAmount(111)).toMatchObject({
+      payoutStatus: 'awaiting_payroll',
+      duePayroll: thisMonth,
+    });
+    expect(byAmount(333)).toMatchObject({
+      payoutStatus: 'scheduled',
+      duePayroll: null,
+    });
+
+    // المدير يرى الحالات نفسها في ملف الموظف
+    const file = await call<{
+      settlements: { totalAmount: string; payoutStatus: string }[];
+    }>('get', `/employees/${worker.id}`);
+    const states = new Map(
+      file.settlements.map((row) => [Number(row.totalAmount), row]),
+    );
+    expect(states.size).toBe(5);
+    expect(states.get(900)).toMatchObject({
+      payoutStatus: 'paid',
+      paidPayroll: first,
+    });
+    expect(states.get(600)).toMatchObject({
+      payoutStatus: 'paid',
+      paidPayroll: null,
+    });
+    expect(states.get(222)).toMatchObject({
+      payoutStatus: 'payroll_review',
+      duePayroll: second,
+    });
+    expect(states.get(111)).toMatchObject({
+      payoutStatus: 'awaiting_payroll',
+      duePayroll: thisMonth,
+    });
+    expect(states.get(333)).toMatchObject({
+      payoutStatus: 'scheduled',
+      payoutDate: later,
+      duePayroll: null,
     });
   });
 });
