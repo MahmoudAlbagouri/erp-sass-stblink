@@ -28,13 +28,26 @@ import { HrSettingsService } from '../hr-settings/hr-settings.service';
 import { tenantCalendarOf } from '../../common/utils/timezone.util';
 import { deductionDue } from './deduction-due';
 import { type LegalLimit, penaltyLimitOf } from './deduction-limits';
+import {
+  assertBulkEmployees,
+  type BulkResult,
+  previewBulk,
+  saveBulk,
+} from '../hr-settings/bulk-pay.util';
+import type { BulkPreviewDto } from '../hr-settings/dto/bulk-pay.dto';
+import { attachDeferrals } from '../hr-settings/installment-deferrals.service';
+import { isPenalty } from '../../common/constants/pay-types';
+import type { BulkDeductionDto } from './dto/bulk-deduction.dto';
 import { ApprovalsService } from '../approvals/approvals.service';
 
 /** ما يلزم لتنبيه مُدخل الخصم بحد قانون دولته */
 export interface DeductionLimitsView {
   /** الشهر الذي يبدأ فيه الخصم (YYYY-MM) */
   month: string;
-  /** ما عليه من خصومات في الشهر نفسه (المعلّق والمعتمد) */
+  /**
+   * ما عليه من جزاءات في الشهر نفسه (المعلّق والمعتمد)، ومعها غير المصنّف.
+   * التلفيات والعهدة وغيرها ليست جزاءات
+   */
   current: number;
   /** حد الجزاءات في الشهر؛ null = لا حد مؤكد في قانون الدولة */
   penalty: LegalLimit | null;
@@ -61,7 +74,7 @@ export class DeductionsService {
     dto: CreateDeductionDto,
     tenantId: string,
     actorUserId?: string,
-    { mayApprove = true }: ApproveOptions = {},
+    { mayApprove = true, batchId }: ApproveOptions = {},
   ): Promise<Deduction> {
     const status = dto.status ?? DeductionStatus.PENDING;
     if (![DeductionStatus.PENDING, DeductionStatus.ACTIVE].includes(status)) {
@@ -91,7 +104,9 @@ export class DeductionsService {
       startDate: new Date(dto.startDate),
       monthlyAmount,
       paidInstallments: 0,
+      paidAmount: 0,
       status,
+      batchId: batchId ?? null,
       tenantId,
     });
 
@@ -102,6 +117,63 @@ export class DeductionsService {
     await this.approvals.record(ref, actorUserId, 'approved');
     this.emitActivated(saved);
     return this.collectIfDue(saved, actorUserId ?? null);
+  }
+
+  /** معاينة التسجيل الجماعي: من يشملهم ومبلغ كل واحد، بلا حفظ */
+  bulkPreview(dto: BulkPreviewDto, tenantId: string) {
+    return previewBulk(this.deductionRepo.manager, tenantId, dto);
+  }
+
+  /** يسجّل خصماً لكل موظف في القائمة بمبلغه (كلهم صالحون أو لا شيء) */
+  async createBulk(
+    { rows, batchId, ...common }: BulkDeductionDto,
+    tenantId: string,
+    actorUserId: string,
+    options: ApproveOptions,
+  ): Promise<BulkResult> {
+    assertSingleIfDirect(common.payoutMethod, common.installmentsCount);
+    await assertBulkEmployees(this.deductionRepo.manager, tenantId, rows);
+    const done = await this.deductionRepo.find({
+      where: { tenantId, batchId },
+      select: { id: true, employeeId: true },
+    });
+    return saveBulk(
+      rows,
+      batchId,
+      new Set(done.map((row) => row.employeeId)),
+      (row) =>
+        this.create(
+          { ...common, employeeId: row.employeeId, totalAmount: row.amount },
+          tenantId,
+          actorUserId,
+          { ...options, batchId },
+        ),
+    );
+  }
+
+  /** يعتمد أو يرفض كل المعلّق من تسجيل جماعي واحد */
+  async decideBatch(
+    batchId: string,
+    decision: DecideDeductionDto,
+    tenantId: string,
+    actorUserId: string,
+  ): Promise<{ decided: number }> {
+    const pending = await this.deductionRepo.find({
+      where: {
+        tenantId,
+        batchId,
+        status: DeductionStatus.PENDING,
+        ...scopedEmployeeWhere(),
+      },
+      select: { id: true },
+    });
+    if (!pending.length) {
+      throw new BadRequestException('لا شيء بانتظار الاعتماد في هذا التسجيل');
+    }
+    for (const { id } of pending) {
+      await this.updateStatus(id, decision, tenantId, actorUserId);
+    }
+    return { decided: pending.length };
   }
 
   private refOf(deduction: Deduction) {
@@ -138,6 +210,7 @@ export class DeductionsService {
     deduction.disbursedById = actorUserId;
     deduction.disbursedAt = at;
     deduction.paidInstallments = deduction.installmentsCount;
+    deduction.paidAmount = deduction.totalAmount;
     deduction.status = DeductionStatus.COMPLETED;
     return this.deductionRepo.save(deduction);
   }
@@ -167,6 +240,7 @@ export class DeductionsService {
       relations: ['employee'],
       order: { startDate: 'DESC', createdAt: 'DESC' },
     });
+    await attachDeferrals(this.deductionRepo.manager, tenantId, rows);
     return attachDeletedEmployees(this.deductionRepo.manager, tenantId, rows);
   }
 
@@ -195,7 +269,7 @@ export class DeductionsService {
       throw new BadRequestException('حُصّل هذا الخصم: لا يُعدَّل');
     }
     // ما خُصم في رواتب صُرفت لا يتغير موظفه ولا مبلغه من تحته
-    if (deduction.paidInstallments > 0) {
+    if (Number(deduction.paidAmount) > 0) {
       throw new BadRequestException(
         'خُصم جزء من هذا الخصم في المسير: لا يُعدَّل، ويمكن إلغاء ما بقي منه',
       );
@@ -316,7 +390,7 @@ export class DeductionsService {
       this.settings.countryOf(tenantId),
     ]);
     const current = rows
-      .filter((row) => row.id !== excludeId)
+      .filter((row) => row.id !== excludeId && isPenalty(row.type))
       .reduce((sum, row) => sum.plus(deductionDue(row)), new Decimal(0));
     return {
       month,
@@ -327,7 +401,7 @@ export class DeductionsService {
 
   async remove(id: string, tenantId: string): Promise<void> {
     const deduction = await this.findOne(id, tenantId);
-    if (deduction.isDisbursed || deduction.paidInstallments > 0) {
+    if (deduction.isDisbursed || Number(deduction.paidAmount) > 0) {
       throw new BadRequestException(
         'خُصم من الموظف جزء منه أو كله: لا يُحذف، ويمكن إلغاء ما بقي',
       );

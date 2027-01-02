@@ -64,6 +64,10 @@ export interface PayrollPayLine {
   amount: number;
   /** تاريخ استحقاقه */
   date: string;
+  /** ما لم يتسع له الراتب من الخصم ورُحّل لشهر قادم */
+  deferred?: number;
+  /** نوع المكافأة أو الخصم من القائمة الثابتة (غيابه = غير مصنّف) */
+  type?: string;
   /** صُرف مباشرة: يظهر في المستحق وفي «صُرف مسبقاً»، فلا يدخل الصافي */
   direct?: boolean;
   /** رقم القسط وعدد الأقساط (خصم مقسّط) */
@@ -267,6 +271,16 @@ export class PayrollItem {
     default: 0,
   })
   deferredDebt!: number;
+
+  /** ما خُصم من الأقساط فوق الحد الشهري (الشركة اختارت خصمه كاملاً) */
+  @Column({
+    name: 'debt_over_limit',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  debtOverLimit!: number;
 
   @Column({
     name: 'loan_deduction',

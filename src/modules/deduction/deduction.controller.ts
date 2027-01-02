@@ -9,13 +9,22 @@ import {
   ParseUUIDPipe,
   Query,
   Delete,
+  ForbiddenException,
+  HttpCode,
   UseGuards,
   Res,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
+import { deductionOutstanding } from './deduction-due';
 import { DeductionsService } from './deduction.service';
+import { type Deduction, DeductionStatus } from './entities/deduction.entity';
+import { can } from '../../common/utils/can.util';
+import { BulkPreviewDto } from '../hr-settings/dto/bulk-pay.dto';
+import { InstallmentDeferralsService } from '../hr-settings/installment-deferrals.service';
+import { DeferInstallmentDto } from '../hr-settings/dto/installment-deferral.dto';
+import { BulkDeductionDto } from './dto/bulk-deduction.dto';
 import { CreateDeductionDto } from './dto/create-deduction.dto';
 import { DeductionLimitsQueryDto } from './dto/deduction-limits.dto';
 import { UpdateDeductionDto } from './dto/update-deduction.dto';
@@ -38,6 +47,8 @@ import {
   CurrentUser,
   type CurrentUserData,
 } from '../../common/decorators/current-user.decorator';
+import { deductionTypeText } from '../../common/constants/pay-types';
+import { totalsByType } from '../../common/utils/type-totals.util';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 import { DecideDeductionDto } from '../approvals/dto/money-decision.dto';
@@ -50,9 +61,7 @@ import {
 
 /** يملك صلاحية الاعتماد (أو مدير الشركة) */
 const mayApprove = (user: CurrentUserData): boolean =>
-  user.isSuperAdmin ||
-  user.isSystemAdmin ||
-  !!user.permissions?.includes(PERMS.DEDUCTION_APPROVE.name);
+  can(user, PERMS.DEDUCTION_APPROVE);
 
 @ApiTags(apiTag('DEDUCTIONS'))
 @Controller('deductions')
@@ -61,6 +70,7 @@ export class DeductionsController {
   constructor(
     private readonly deductionsService: DeductionsService,
     private readonly reportService: ReportService,
+    private readonly installments: InstallmentDeferralsService,
   ) {}
 
   /** إضافة خصم على موظف (دفعة واحدة أو أقساط شهرية) */
@@ -78,6 +88,55 @@ export class DeductionsController {
     });
   }
 
+  /** معاينة مكافأة أو خصم جماعي: الأسماء والمبالغ قبل الحفظ */
+  @Post('bulk/preview')
+  @HttpCode(200)
+  @Permissions(PERMS.DEDUCTION_CREATE)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  bulkPreview(
+    @Body() dto: BulkPreviewDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    // النسبة تكشف راتب كل موظف: لمن يملك عرض الرواتب
+    if (dto.mode === 'percent' && !can(user, PERMS.SALARY_VIEW)) {
+      throw new ForbiddenException(
+        'النسبة من الراتب تحتاج صلاحية عرض الرواتب: استخدم مبلغاً ثابتاً',
+      );
+    }
+    return this.deductionsService.bulkPreview(dto, tenantId);
+  }
+
+  /** تسجيل خصم لعدة موظفين دفعة واحدة بما ظهر في المعاينة */
+  @Post('bulk')
+  @Permissions(PERMS.DEDUCTION_CREATE)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  createBulk(
+    @Body() dto: BulkDeductionDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.deductionsService.createBulk(dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
+  }
+
+  /** اعتماد أو رفض كل المعلّق من تسجيل جماعي */
+  @Patch('bulk/:batchId/status')
+  @Permissions(PERMS.DEDUCTION_APPROVE)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  decideBatch(
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() dto: DecideDeductionDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.deductionsService.decideBatch(batchId, dto, tenantId, user.id);
+  }
+
   // ✅ مسار التصدير الجماعي للخصومات
   /** تصدير الخصومات (excel أو pdf) */
   @Get('export/:type')
@@ -93,12 +152,14 @@ export class DeductionsController {
 
     const columns = [
       { header: 'اسم الموظف', key: 'employeeName' },
-      { header: 'نوع الخصم', key: 'name' },
+      { header: 'الخصم', key: 'name' },
+      { header: 'النوع', key: 'type' },
       { header: 'الحالة', key: 'status' },
       { header: 'إجمالي المبلغ', key: 'totalAmount' },
       { header: 'القسط الشهري', key: 'monthlyAmount' },
       { header: 'عدد الدفعات', key: 'installmentsCount' },
       { header: 'المدفوع / المتبقي', key: 'paymentsStatus' },
+      { header: 'المتبقي', key: 'remaining' },
       { header: 'تاريخ البدء', key: 'startDate' },
       { header: 'ملاحظات', key: 'notes', note: true },
     ];
@@ -106,11 +167,13 @@ export class DeductionsController {
     const formattedData = data.map((d) => ({
       employeeName: d.employee?.fullName || '-',
       name: d.name,
+      type: deductionTypeText(d.type),
       status: requestStateText(d),
       totalAmount: formatAmount(d.totalAmount),
       monthlyAmount: formatAmount(d.monthlyAmount),
       installmentsCount: d.installmentsCount,
       paymentsStatus: `${d.paidInstallments} / ${d.installmentsCount}`,
+      remaining: formatAmount(remainingOf(d)),
       startDate: formatDate(d.startDate),
       notes: d.notes || '-',
     }));
@@ -118,6 +181,12 @@ export class DeductionsController {
     return this.reportService.sendReport(res, type, {
       rows: formattedData,
       columns,
+      totals: totalsByType(
+        data.filter((d) => ['active', 'completed'].includes(d.status)),
+        (d) => deductionTypeText(d.type),
+        (d) => d.totalAmount,
+        { label: 'employeeName', amount: 'totalAmount' },
+      ),
       title: 'تقرير الخصومات',
       filename: 'deductions',
     });
@@ -142,7 +211,8 @@ export class DeductionsController {
       { label: 'اسم الموظف', value: deduction.employee?.fullName || '-' },
       { label: 'كود الموظف', value: deduction.employee?.employeeCode || '-' },
       { label: 'المسمى الوظيفي', value: deduction.employee?.jobTitle || '-' },
-      { label: 'نوع الخصم', value: deduction.name },
+      { label: 'الخصم', value: deduction.name },
+      { label: 'النوع', value: deductionTypeText(deduction.type) },
       { label: 'الحالة', value: requestStateText(deduction) },
       {
         label: 'إجمالي المبلغ',
@@ -157,6 +227,10 @@ export class DeductionsController {
       {
         label: 'الدفعات المتبقية',
         value: deduction.installmentsCount - deduction.paidInstallments,
+      },
+      {
+        label: 'المتبقي',
+        value: formatMoney(remainingOf(deduction), currency),
       },
       {
         label: 'تاريخ بدء الخصم',
@@ -242,6 +316,49 @@ export class DeductionsController {
     return this.deductionsService.updateStatus(id, dto, tenantId, user.id);
   }
 
+  /** أقساط الخصم المؤجَّلة بأسبابها ومن سجّلها (والمتراجَع عنه) */
+  @Get(':id/deferrals')
+  @Permissions(PERMS.DEDUCTION_VIEW)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  deferrals(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.installments.list('deduction', id, tenantId);
+  }
+
+  /** تأجيل قسط شهر: لا يُخصم في مسيره، ويُخصم في الشهور التالية */
+  @Post(':id/deferrals')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  defer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeferInstallmentDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.defer('deduction', id, dto, { ...user, tenantId });
+  }
+
+  /** التراجع عن تأجيل لم يُصرف مسير شهره */
+  @Patch(':id/deferrals/:deferralId/cancel')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.DEDUCTIONS_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancelDeferral(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('deferralId', ParseUUIDPipe) deferralId: string,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.cancel('deduction', id, deferralId, {
+      ...user,
+      tenantId,
+    });
+  }
+
   /** حذف خصم */
   @Delete(':id')
   @Permissions(PERMS.DEDUCTION_DELETE)
@@ -251,3 +368,9 @@ export class DeductionsController {
     return this.deductionsService.remove(id, tenantId);
   }
 }
+
+/** ما بقي على الموظف: المعتمد وحده يُخصم منه */
+const remainingOf = (row: Deduction): number =>
+  row.status === DeductionStatus.ACTIVE
+    ? deductionOutstanding(row).toNumber()
+    : 0;

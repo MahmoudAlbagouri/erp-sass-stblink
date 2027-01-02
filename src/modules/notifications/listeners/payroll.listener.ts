@@ -128,6 +128,32 @@ export class PayrollListener {
     });
   }
 
+  @OnEvent('installment.deferred', EVENT)
+  async onInstallmentDeferred(
+    e: DomainEventMap['installment.deferred'],
+  ): Promise<void> {
+    const name = { loan: 'القرض', advance: 'السلفة', deduction: 'الخصم' }[
+      e.kind
+    ];
+    const [year, month] = e.month.split('-').map(Number);
+    await this.notifier.notifySafe({
+      tenantId: e.tenantId,
+      type: e.kind === 'deduction' ? 'deduction' : `${e.kind}_decision`,
+      severity: 'info',
+      title: `أُجّل قسط ${name}`,
+      body: `لن يُخصم قسط ${name} (${await this.lookup.money(e.tenantId, e.amount)}) من راتب ${month}/${year}، ويُخصم في الشهور التالية`,
+      details: [
+        { label: 'القسط', value: e.amount, format: 'money' },
+        { label: 'الشهر', value: `${month}/${year}` },
+      ],
+      entity: { type: e.kind, id: e.sourceId },
+      link: NotificationLink.request(e.kind, e.sourceId),
+      to: Audience.employee(e.employeeId),
+      exclude: [e.actorUserId],
+      dedupeKey: `installment_deferred:${e.deferralId}`,
+    });
+  }
+
   @OnEvent('advance.disbursed', EVENT)
   async onAdvanceDisbursed(
     e: DomainEventMap['advance.disbursed'],

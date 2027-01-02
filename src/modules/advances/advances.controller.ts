@@ -16,6 +16,8 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { advanceOutstanding } from '../hr-settings/employment-rules.service';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { InstallmentDeferralsService } from '../hr-settings/installment-deferrals.service';
+import { DeferInstallmentDto } from '../hr-settings/dto/installment-deferral.dto';
 import { DisburseDto } from '../../common/dto/disburse.dto';
 import { requestStateText } from '../../common/utils/request-state.util';
 import { PAYOUT_PAYMENT_LABEL } from '../../common/enums/payout.enums';
@@ -74,6 +76,7 @@ export class AdvancesController {
     private readonly advancesService: AdvancesService,
     private readonly reportService: ReportService,
     private readonly debts: DebtPaymentsService,
+    private readonly installments: InstallmentDeferralsService,
   ) {}
 
   /** طلب سلفة للموظف الحالي */
@@ -320,6 +323,49 @@ export class AdvancesController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.debts.cancel('advance', id, paymentId, dto, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** أقساط السلفة المؤجَّلة بأسبابها ومن سجّلها (والمتراجَع عنه) */
+  @Get(':id/deferrals')
+  @Permissions(PERMS.ADVANCE_VIEW)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  deferrals(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.installments.list('advance', id, tenantId);
+  }
+
+  /** تأجيل قسط شهر: لا يُخصم في مسيره، ويُخصم في الشهور التالية */
+  @Post(':id/deferrals')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  defer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeferInstallmentDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.defer('advance', id, dto, { ...user, tenantId });
+  }
+
+  /** التراجع عن تأجيل لم يُصرف مسير شهره */
+  @Patch(':id/deferrals/:deferralId/cancel')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.ADVANCES_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancelDeferral(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('deferralId', ParseUUIDPipe) deferralId: string,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.cancel('advance', id, deferralId, {
       ...user,
       tenantId,
     });

@@ -22,6 +22,7 @@ import { actorOf, ApprovalsService } from '../approvals/approvals.service';
 import { lockRequest } from '../approvals/request-lock';
 import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { attachDeferrals } from '../hr-settings/installment-deferrals.service';
 import type { CancelDebtDto } from '../hr-settings/dto/debt-payment.dto';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 
@@ -120,6 +121,7 @@ export class AdvancesService {
       relations: ['employee', 'disbursedBy'],
       order: { repaymentDate: 'ASC' },
     });
+    await attachDeferrals(this.repo.manager, tenantId, rows);
     return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 

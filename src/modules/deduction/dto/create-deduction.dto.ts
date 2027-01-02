@@ -10,6 +10,10 @@ import {
   IsIn,
 } from 'class-validator';
 import {
+  DEDUCTION_TYPES,
+  type DeductionType,
+} from '../../../common/constants/pay-types';
+import {
   PAYOUT_PAYMENT_METHODS,
   PayoutMethod,
 } from '../../../common/enums/payout.enums';
@@ -21,6 +25,14 @@ export class CreateDeductionDto {
 
   @IsString()
   name!: string;
+
+  /**
+   * penalty جزاء / damage تلفيات / custody عجز عهدة / overpayment استرداد زائد /
+   * services سكن أو خدمات / other؛ غيابه = غير مصنّف
+   */
+  @IsOptional()
+  @IsIn(DEDUCTION_TYPES, { message: 'النوع غير صالح' })
+  type?: DeductionType | null;
 
   @IsNumber()
   @Min(0.01)

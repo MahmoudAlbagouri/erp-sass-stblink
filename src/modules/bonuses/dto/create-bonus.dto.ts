@@ -9,6 +9,10 @@ import {
   IsIn,
 } from 'class-validator';
 import {
+  BONUS_TYPES,
+  type BonusType,
+} from '../../../common/constants/pay-types';
+import {
   PAYOUT_PAYMENT_METHODS,
   PayoutMethod,
 } from '../../../common/enums/payout.enums';
@@ -17,6 +21,11 @@ import { BonusStatus } from '../entities/bonus.entity';
 export class CreateBonusDto {
   @IsUUID()
   employeeId!: string;
+
+  /** performance / sales / holiday / annual / attendance / other؛ غيابه = غير مصنّف */
+  @IsOptional()
+  @IsIn(BONUS_TYPES, { message: 'النوع غير صالح' })
+  type?: BonusType | null;
 
   @IsNumber()
   @Min(0.01)

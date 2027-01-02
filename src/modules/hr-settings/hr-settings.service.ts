@@ -26,6 +26,7 @@ import {
   TAX_MONTH_DAYS,
   type TaxCalculation,
 } from './income-tax.util';
+import type { DebtExcess } from './debt-cap.util';
 import { insuranceShares, type InsuranceShares } from './insurance.util';
 import { type LaborView, laborViewOf } from './labor-view';
 
@@ -53,6 +54,8 @@ export interface HrPolicy {
   debtDeductionAuto: boolean;
   /** النسبة من إجمالي الراتب، أو من الأساسي حيث نص القانون على ذلك */
   debtDeductionOf: 'basic' | 'total';
+  /** ما زاد من الأقساط على الحد: يُرحَّل أو يُخصم كاملاً */
+  debtExcess: DebtExcess;
   /** ما ضبطته الشركة لأقل قرض (null = minLoan الدولة) */
   minLoanAmount: number | null;
   /** أقل قرض ساري: ما ضبطته، وإلا أقل قرض في دولتها (0 = بلا حد) */
@@ -96,6 +99,7 @@ const DEFAULTS: Omit<HrSettings, 'tenantId' | 'tenant' | 'updatedAt'> = {
   incomeTaxEnabled: null,
   minLoanAmount: null,
   debtDeductionPercent: null,
+  debtExcess: 'defer',
   loanEosLimit: true,
   requestEligibilityDays: 5,
   approvalMode: 'single',
@@ -166,6 +170,7 @@ export class HrSettingsService {
         saved.debtDeductionPercent === null && legalDebt?.of === 'basic'
           ? 'basic'
           : 'total',
+      debtExcess: saved.debtExcess,
       loanEosLimit: saved.loanEosLimit,
       requestEligibilityDays: saved.requestEligibilityDays,
       approvalMode: saved.approvalMode,

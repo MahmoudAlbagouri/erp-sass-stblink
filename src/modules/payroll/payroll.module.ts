@@ -11,6 +11,8 @@ import { PayrollReviewService } from './payroll-review.service';
 import { PayrollController } from './payroll.controller';
 import { MyPayslipsController } from './my-payslips.controller';
 import { MyPayslipsService } from './my-payslips.service';
+import { EmployeeStatementController } from './employee-statement.controller';
+import { EmployeeStatementService } from './employee-statement.service';
 import { PayrollTaxController } from './payroll-tax.controller';
 import { PayrollTaxService } from './payroll-tax.service';
 import { ReportService } from '../../common/reports/report.service';
@@ -48,6 +50,7 @@ import { AttendanceModule } from '../attendance/attendance.module';
     PayrollBankFilesController,
     PayrollController,
     PayrollTaxController,
+    EmployeeStatementController,
   ],
   providers: [
     PayrollService,
@@ -55,6 +58,7 @@ import { AttendanceModule } from '../attendance/attendance.module';
     PayrollBankFilesService,
     MyPayslipsService,
     PayrollTaxService,
+    EmployeeStatementService,
     ReportService,
   ],
   exports: [PayrollService],

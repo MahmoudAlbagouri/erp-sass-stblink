@@ -1,4 +1,9 @@
-import { allocateDebt, debtCapOf, monthsToRepay } from './debt-cap.util';
+import {
+  allocateDebt,
+  allocateMonth,
+  debtCapOf,
+  monthsToRepay,
+} from './debt-cap.util';
 
 describe('حد خصم السلف والقروض', () => {
   it('ربع إجمالي الراتب', () => {
@@ -57,5 +62,32 @@ describe('حد خصم السلف والقروض', () => {
     expect(monthsToRepay(6000, 600)).toBe(10);
     expect(monthsToRepay(6001, 600)).toBe(11);
     expect(monthsToRepay(6000, 0)).toBe(0);
+  });
+});
+
+describe('خصم الشهر في حدود الراتب', () => {
+  const dues = {
+    debts: [{ kind: 'loan' as const, id: 'l1', due: 3000 }],
+    deductions: [{ kind: 'deduction' as const, id: 'd1', due: 1500 }],
+  };
+  const month = (excess: 'defer' | 'deduct', available: number) => {
+    const { debts, deductions, overLimit } = allocateMonth(
+      dues,
+      { cap: 2500, available, excess },
+      2,
+    );
+    return [debts.total, debts.deferred, deductions.total, overLimit];
+  };
+
+  it('يُرحَّل ما فوق الحد، أو يُخصم كاملاً ويُحفظ كم زاد', () => {
+    expect(month('defer', 9000)).toEqual([2500, 500, 1500, 0]);
+    expect(month('deduct', 9000)).toEqual([3000, 0, 1500, 500]);
+  });
+
+  it('لا يُخصم فوق المتاح في الحالتين', () => {
+    expect(month('defer', 2000)).toEqual([2000, 1000, 0, 0]);
+    expect(month('deduct', 2700)).toEqual([2700, 300, 0, 200]);
+    expect(month('deduct', 3400)).toEqual([3000, 0, 400, 500]);
+    expect(month('deduct', -50)).toEqual([0, 3000, 0, 0]);
   });
 });

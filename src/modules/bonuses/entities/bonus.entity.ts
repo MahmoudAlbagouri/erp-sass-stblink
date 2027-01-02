@@ -2,12 +2,14 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  Index,
   ManyToOne,
   JoinColumn,
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import type { PaidPayrollRef } from '../../../common/utils/payroll-payout.util';
+import type { BonusType } from '../../../common/constants/pay-types';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { Employee } from '../../employees/entities/employee.entity';
 import { Tenant } from '../../tenants/entities/tenant.entity';
@@ -22,6 +24,10 @@ export enum BonusStatus {
 }
 
 @Entity('bonuses')
+@Index('IDX_BONUS_BATCH', ['batchId', 'employeeId'], {
+  unique: true,
+  where: '"batch_id" IS NOT NULL',
+})
 export class Bonus {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -42,6 +48,14 @@ export class Bonus {
 
   @Column({ type: 'text', nullable: true })
   notes?: string;
+
+  /** نوعها: أداء، مبيعات، عيد… (فارغ = غير مصنّف) */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  type?: BonusType | null;
+
+  /** التسجيل الجماعي الذي أنشأه (فارغ = سُجّل وحده) */
+  @Column({ name: 'batch_id', type: 'uuid', nullable: true })
+  batchId?: string | null;
 
   // ✅ حقل الحالة مع قيمة افتراضية "معلقة"
   @Column({

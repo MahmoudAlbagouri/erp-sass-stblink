@@ -7,6 +7,9 @@ import {
   Patch,
   Param,
   Delete,
+  ForbiddenException,
+  HttpCode,
+  ParseUUIDPipe,
   UseGuards,
   Res,
 } from '@nestjs/common';
@@ -15,6 +18,9 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { payoutStatusText } from '../../common/utils/payroll-payout.util';
 import { BonusesService } from './bonuses.service';
+import { can } from '../../common/utils/can.util';
+import { BulkPreviewDto } from '../hr-settings/dto/bulk-pay.dto';
+import { BulkBonusDto } from './dto/bulk-bonus.dto';
 import { CreateBonusDto } from './dto/create-bonus.dto';
 import { UpdateBonusDto } from './dto/update-bonus.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -30,6 +36,8 @@ import {
   type ReportRow,
 } from '../../common/reports/report.service';
 import { DisburseDto } from '../../common/dto/disburse.dto';
+import { bonusTypeText } from '../../common/constants/pay-types';
+import { totalsByType } from '../../common/utils/type-totals.util';
 import { PERMS } from '../../common/constants/permissions';
 import { FEATURES } from '../../common/constants/features'; // ✅ استيراد الثوابت
 import { DecideBonusDto } from '../approvals/dto/money-decision.dto';
@@ -47,9 +55,7 @@ import {
 
 /** يملك صلاحية الاعتماد (أو مدير الشركة) */
 const mayApprove = (user: CurrentUserData): boolean =>
-  user.isSuperAdmin ||
-  user.isSystemAdmin ||
-  !!user.permissions?.includes(PERMS.BONUS_APPROVE.name);
+  can(user, PERMS.BONUS_APPROVE);
 
 @ApiTags(apiTag('BONUSES'))
 @Controller('bonuses')
@@ -73,6 +79,55 @@ export class BonusesController {
     return this.bonusesService.create(dto, tenantId, user.id, {
       mayApprove: mayApprove(user),
     });
+  }
+
+  /** معاينة مكافأة أو خصم جماعي: الأسماء والمبالغ قبل الحفظ */
+  @Post('bulk/preview')
+  @HttpCode(200)
+  @Permissions(PERMS.BONUS_CREATE)
+  @RequiresFeature(FEATURES.BONUSES_MODULE)
+  @UseGuards(PermissionsGuard)
+  bulkPreview(
+    @Body() dto: BulkPreviewDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    // النسبة تكشف راتب كل موظف: لمن يملك عرض الرواتب
+    if (dto.mode === 'percent' && !can(user, PERMS.SALARY_VIEW)) {
+      throw new ForbiddenException(
+        'النسبة من الراتب تحتاج صلاحية عرض الرواتب: استخدم مبلغاً ثابتاً',
+      );
+    }
+    return this.bonusesService.bulkPreview(dto, tenantId);
+  }
+
+  /** تسجيل مكافأة لعدة موظفين دفعة واحدة بما ظهر في المعاينة */
+  @Post('bulk')
+  @Permissions(PERMS.BONUS_CREATE)
+  @RequiresFeature(FEATURES.BONUSES_MODULE)
+  @UseGuards(PermissionsGuard)
+  createBulk(
+    @Body() dto: BulkBonusDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.bonusesService.createBulk(dto, tenantId, user.id, {
+      mayApprove: mayApprove(user),
+    });
+  }
+
+  /** اعتماد أو رفض كل المعلّق من تسجيل جماعي */
+  @Patch('bulk/:batchId/status')
+  @Permissions(PERMS.BONUS_APPROVE)
+  @RequiresFeature(FEATURES.BONUSES_MODULE)
+  @UseGuards(PermissionsGuard)
+  decideBatch(
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() dto: DecideBonusDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.bonusesService.decideBatch(batchId, dto, tenantId, user.id);
   }
 
   /** صرف مكافأة معتمدة مباشرة خارج المسير (تُخصم من صافي المسير لمنع الصرف مرتين) */
@@ -109,6 +164,7 @@ export class BonusesController {
     const columns = [
       { header: 'اسم الموظف', key: 'employeeName' },
       { header: 'كود الموظف', key: 'employeeCode' },
+      { header: 'النوع', key: 'type' },
       { header: 'المبلغ', key: 'amount' },
       { header: 'تاريخ الصرف', key: 'payoutDate' },
       { header: 'الحالة', key: 'status' },
@@ -120,6 +176,7 @@ export class BonusesController {
     const formattedData = data.map((b) => ({
       employeeName: b.employee?.fullName || '-',
       employeeCode: b.employee?.employeeCode || '-',
+      type: bonusTypeText(b.type),
       amount: formatAmount(b.amount),
       payoutDate: formatDate(b.payoutDate),
       status: requestStateText({ ...b, paid: isPaidOut(b) }),
@@ -131,6 +188,12 @@ export class BonusesController {
     return this.reportService.sendReport(res, type, {
       rows: formattedData,
       columns,
+      totals: totalsByType(
+        data.filter((b) => String(b.status) === 'approved'),
+        (b) => bonusTypeText(b.type),
+        (b) => b.amount,
+        { label: 'employeeName', amount: 'amount' },
+      ),
       title: 'تقرير المكافآت',
       filename: 'bonuses',
     });
@@ -155,6 +218,7 @@ export class BonusesController {
       { label: 'اسم الموظف', value: bonus.employee?.fullName || '-' },
       { label: 'كود الموظف', value: bonus.employee?.employeeCode || '-' },
       { label: 'المسمى الوظيفي', value: bonus.employee?.jobTitle || '-' },
+      { label: 'النوع', value: bonusTypeText(bonus.type) },
       {
         label: 'المبلغ',
         value: formatMoney(bonus.amount, currency),

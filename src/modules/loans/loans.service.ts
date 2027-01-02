@@ -25,10 +25,11 @@ import { lockEmployee, lockRequest } from '../approvals/request-lock';
 import type { DecideRequestDto } from '../approvals/dto/approvals.dto';
 import { type EosEstimate, EOSService } from '../eos/eos.service';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { attachDeferrals } from '../hr-settings/installment-deferrals.service';
 import type { CancelDebtDto } from '../hr-settings/dto/debt-payment.dto';
 import { EmploymentRulesService } from '../hr-settings/employment-rules.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
-import { monthsToRepay } from '../hr-settings/debt-cap.util';
+import { type DebtExcess, monthsToRepay } from '../hr-settings/debt-cap.util';
 
 const LOAN_STATUS_LABEL: Record<LoanStatus, string> = {
   [LoanStatus.PENDING]: 'معلّق',
@@ -55,6 +56,8 @@ export interface LoanLimits {
   monthlyCap: number;
   /** ما بقي منه لقسط جديد */
   monthlyRoom: number;
+  /** ما زاد على الحد: يُرحَّل للشهر التالي، أو يُخصم كاملاً */
+  debtExcess: DebtExcess;
   /** أقل قيمة لقرض (إعداد الشركة؛ 0 = بلا حد) وأقل عدد لأقساطه */
   minAmount: number;
   minInstallments: number;
@@ -104,6 +107,7 @@ export class LoansService {
       debtPercent: capacity.percent,
       monthlyCap: capacity.cap,
       monthlyRoom: capacity.room,
+      debtExcess: policy.debtExcess,
       minAmount: policy.minLoan,
       minInstallments: MIN_LOAN_INSTALLMENTS,
     };
@@ -145,7 +149,9 @@ export class LoansService {
       const months = monthsToRepay(loan.total, limits.monthlyRoom);
       notice =
         `القسط ${loan.installment.toFixed(2)} أعلى من المتاح للخصم شهرياً ${limits.monthlyRoom.toFixed(2)}: ` +
-        'ما زاد يُرحَّل لشهور تالية' +
+        (limits.debtExcess === 'deduct'
+          ? 'يُخصم كاملاً من راتبه'
+          : 'ما زاد يُرحَّل لشهور تالية') +
         (months ? `، ويناسب راتبه ${months} قسطاً` : '');
     }
 
@@ -238,6 +244,7 @@ export class LoansService {
       relations: ['employee', 'disbursedBy'],
       order: { createdAt: 'DESC' },
     });
+    await attachDeferrals(this.repo.manager, tenantId, rows);
     return attachDeletedEmployees(this.repo.manager, tenantId, rows);
   }
 

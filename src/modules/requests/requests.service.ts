@@ -48,6 +48,10 @@ import {
   type PaidPayrollRef,
   paidWithPayrollText,
 } from '../../common/utils/payroll-payout.util';
+import {
+  bonusTypeText,
+  deductionTypeText,
+} from '../../common/constants/pay-types';
 import { Bonus } from '../bonuses/entities/bonus.entity';
 import { Deduction } from '../deduction/entities/deduction.entity';
 import { Employee } from '../employees/entities/employee.entity';
@@ -882,6 +886,9 @@ export class RequestsService {
           createdAt: bonus.createdAt,
           reason: bonus.notes ?? null,
           fields: [
+            ...(bonus.type
+              ? [{ label: 'النوع', value: bonusTypeText(bonus.type) }]
+              : []),
             { label: 'المبلغ', value: Number(bonus.amount), format: 'money' },
             ...payoutFields(bonus, bonus.payoutDate, 'تاريخ الصرف'),
           ],
@@ -902,6 +909,9 @@ export class RequestsService {
           reason: deduction.notes ?? null,
           fields: [
             { label: 'الخصم', value: deduction.name },
+            ...(deduction.type
+              ? [{ label: 'النوع', value: deductionTypeText(deduction.type) }]
+              : []),
             {
               label: 'الإجمالي',
               value: Number(deduction.totalAmount),
@@ -910,6 +920,11 @@ export class RequestsService {
             {
               label: 'الأقساط',
               value: `${deduction.paidInstallments} من ${deduction.installmentsCount}`,
+            },
+            {
+              label: 'خُصم حتى الآن',
+              value: Number(deduction.paidAmount),
+              format: 'money',
             },
             ...payoutFields(deduction, deduction.startDate, 'يبدأ من'),
           ],

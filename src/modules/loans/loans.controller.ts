@@ -16,6 +16,8 @@ import { apiTag } from '../../config/swagger.config';
 import type { Response } from 'express';
 import { loanOutstanding } from '../hr-settings/employment-rules.service';
 import { DebtPaymentsService } from '../hr-settings/debt-payments.service';
+import { InstallmentDeferralsService } from '../hr-settings/installment-deferrals.service';
+import { DeferInstallmentDto } from '../hr-settings/dto/installment-deferral.dto';
 import { DisburseDto } from '../../common/dto/disburse.dto';
 import { requestStateText } from '../../common/utils/request-state.util';
 import { PAYOUT_PAYMENT_LABEL } from '../../common/enums/payout.enums';
@@ -74,6 +76,7 @@ export class LoansController {
     private readonly loansService: LoansService,
     private readonly reportService: ReportService,
     private readonly debts: DebtPaymentsService,
+    private readonly installments: InstallmentDeferralsService,
   ) {}
 
   /** سقف قرضي: نهاية خدمتي المستحقة، وما يتسع له راتبي شهرياً */
@@ -359,6 +362,49 @@ export class LoansController {
     @CurrentUser() user: CurrentUserData,
   ) {
     return this.debts.cancel('loan', id, paymentId, dto, {
+      ...user,
+      tenantId,
+    });
+  }
+
+  /** أقساط القرض المؤجَّلة بأسبابها ومن سجّلها (والمتراجَع عنه) */
+  @Get(':id/deferrals')
+  @Permissions(PERMS.LOAN_VIEW)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  deferrals(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentTenantId() tenantId: string,
+  ) {
+    return this.installments.list('loan', id, tenantId);
+  }
+
+  /** تأجيل قسط شهر: لا يُخصم في مسيره، ويُخصم في الشهور التالية */
+  @Post(':id/deferrals')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  defer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeferInstallmentDto,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.defer('loan', id, dto, { ...user, tenantId });
+  }
+
+  /** التراجع عن تأجيل لم يُصرف مسير شهره */
+  @Patch(':id/deferrals/:deferralId/cancel')
+  @Permissions(PERMS.INSTALLMENT_DEFER)
+  @RequiresFeature(FEATURES.LOANS_MODULE)
+  @UseGuards(PermissionsGuard)
+  cancelDeferral(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('deferralId', ParseUUIDPipe) deferralId: string,
+    @CurrentTenantId() tenantId: string,
+    @CurrentUser() user: CurrentUserData,
+  ) {
+    return this.installments.cancel('loan', id, deferralId, {
       ...user,
       tenantId,
     });

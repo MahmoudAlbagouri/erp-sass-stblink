@@ -26,12 +26,22 @@ import { DomainEvents } from '../../common/events/domain-events';
 import { PayoutMethod } from '../../common/enums/payout.enums';
 import { directPayoutAt } from '../../common/utils/payout.util';
 import type { DecideBonusDto } from '../approvals/dto/money-decision.dto';
+import {
+  assertBulkEmployees,
+  type BulkResult,
+  previewBulk,
+  saveBulk,
+} from '../hr-settings/bulk-pay.util';
+import type { BulkPreviewDto } from '../hr-settings/dto/bulk-pay.dto';
+import type { BulkBonusDto } from './dto/bulk-bonus.dto';
 import { ApprovalsService } from '../approvals/approvals.service';
 
 /** ما يملكه المنفّذ (غيابه = استدعاء داخلي) */
 export interface ApproveOptions {
   /** يملك صلاحية الاعتماد */
   mayApprove?: boolean;
+  /** ضمن تسجيل جماعي */
+  batchId?: string;
 }
 
 const BONUS_STATUS_LABEL: Record<BonusStatus, string> = {
@@ -54,7 +64,7 @@ export class BonusesService {
     dto: CreateBonusDto,
     tenantId: string,
     actorUserId?: string,
-    { mayApprove = true }: ApproveOptions = {},
+    { mayApprove = true, batchId }: ApproveOptions = {},
   ): Promise<Bonus> {
     const status = dto.status ?? BonusStatus.PENDING;
     if (![BonusStatus.PENDING, BonusStatus.APPROVED].includes(status)) {
@@ -76,6 +86,7 @@ export class BonusesService {
       ...dto,
       payoutDate: new Date(dto.payoutDate),
       status,
+      batchId: batchId ?? null,
       tenantId,
     });
     await this.setCarry(bonus);
@@ -87,6 +98,62 @@ export class BonusesService {
     await this.approvals.record(ref, actorUserId, 'approved');
     this.emitApproved(saved);
     return this.payIfDue(saved, actorUserId ?? null);
+  }
+
+  /** معاينة التسجيل الجماعي: من يشملهم ومبلغ كل واحد، بلا حفظ */
+  bulkPreview(dto: BulkPreviewDto, tenantId: string) {
+    return previewBulk(this.bonusRepo.manager, tenantId, dto);
+  }
+
+  /** يسجّل مكافأة لكل موظف في القائمة بمبلغه (كلهم صالحون أو لا شيء) */
+  async createBulk(
+    { rows, batchId, ...common }: BulkBonusDto,
+    tenantId: string,
+    actorUserId: string,
+    options: ApproveOptions,
+  ): Promise<BulkResult> {
+    await assertBulkEmployees(this.bonusRepo.manager, tenantId, rows);
+    const done = await this.bonusRepo.find({
+      where: { tenantId, batchId },
+      select: { id: true, employeeId: true },
+    });
+    return saveBulk(
+      rows,
+      batchId,
+      new Set(done.map((row) => row.employeeId)),
+      (row) =>
+        this.create(
+          { ...common, employeeId: row.employeeId, amount: row.amount },
+          tenantId,
+          actorUserId,
+          { ...options, batchId },
+        ),
+    );
+  }
+
+  /** يعتمد أو يرفض كل المعلّق من تسجيل جماعي واحد */
+  async decideBatch(
+    batchId: string,
+    decision: DecideBonusDto,
+    tenantId: string,
+    actorUserId: string,
+  ): Promise<{ decided: number }> {
+    const pending = await this.bonusRepo.find({
+      where: {
+        tenantId,
+        batchId,
+        status: BonusStatus.PENDING,
+        ...scopedEmployeeWhere(),
+      },
+      select: { id: true },
+    });
+    if (!pending.length) {
+      throw new BadRequestException('لا شيء بانتظار الاعتماد في هذا التسجيل');
+    }
+    for (const { id } of pending) {
+      await this.updateStatus(id, decision, tenantId, actorUserId);
+    }
+    return { decided: pending.length };
   }
 
   private refOf(bonus: Bonus) {

@@ -38,6 +38,11 @@ import {
   loanOutstanding,
 } from '../hr-settings/employment-rules.service';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
+import { deductionOutstanding } from '../deduction/deduction-due';
+import {
+  Deduction,
+  DeductionStatus,
+} from '../deduction/entities/deduction.entity';
 import { Loan, LoanStatus } from '../loans/entities/loan.entity';
 import { EmployeeCustody } from '../custody/entities/employee-custody.entity';
 import {
@@ -363,47 +368,62 @@ export class OffboardingService {
       where: { employeeId: employee.id, tenantId },
       order: { settlementDate: 'DESC' },
     });
-    const [loans, advances, pendingLeaves, pendingAdvances, pendingLoans] =
-      await Promise.all([
-        manager.find(Loan, {
-          where: {
-            employeeId: employee.id,
-            tenantId,
-            status: LoanStatus.APPROVED,
-          },
-        }),
-        manager.find(Advance, {
-          where: {
-            employeeId: employee.id,
-            tenantId,
-            status: AdvanceStatus.APPROVED,
-          },
-        }),
-        manager.count(LeaveRequest, {
-          where: {
-            employeeId: employee.id,
-            tenantId,
-            status: LeaveStatus.PENDING,
-          },
-        }),
-        manager.count(Advance, {
-          where: {
-            employeeId: employee.id,
-            tenantId,
-            status: AdvanceStatus.PENDING,
-          },
-        }),
-        manager.count(Loan, {
-          where: {
-            employeeId: employee.id,
-            tenantId,
-            status: LoanStatus.PENDING,
-          },
-        }),
-      ]);
+    const [
+      loans,
+      advances,
+      deductions,
+      pendingLeaves,
+      pendingAdvances,
+      pendingLoans,
+    ] = await Promise.all([
+      manager.find(Loan, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: LoanStatus.APPROVED,
+        },
+      }),
+      manager.find(Advance, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: AdvanceStatus.APPROVED,
+        },
+      }),
+      manager.find(Deduction, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: DeductionStatus.ACTIVE,
+        },
+      }),
+      manager.count(LeaveRequest, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: LeaveStatus.PENDING,
+        },
+      }),
+      manager.count(Advance, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: AdvanceStatus.PENDING,
+        },
+      }),
+      manager.count(Loan, {
+        where: {
+          employeeId: employee.id,
+          tenantId,
+          status: LoanStatus.PENDING,
+        },
+      }),
+    ]);
     const debt = [
       ...loans.filter(isHandedOver).map((l) => loanOutstanding(l)),
       ...advances.filter(isHandedOver).map((a) => advanceOutstanding(a)),
+      // خصم لم يتسع له راتبه الأخير لا مسير بعده يخصمه
+      ...deductions.map((d) => deductionOutstanding(d)),
     ].reduce((sum, value) => sum + Number(value), 0);
     const pending = pendingLeaves + pendingAdvances + pendingLoans;
     const openCustody = await manager.count(EmployeeCustody, {
@@ -455,7 +475,7 @@ export class OffboardingService {
       },
       {
         key: 'debts',
-        label: 'السلف والقروض',
+        label: 'السلف والقروض والخصومات',
         done: debt <= 0,
         detail: debt > 0 ? 'عليه رصيد لم يُسدَّد' : 'لا رصيد عليه',
       },

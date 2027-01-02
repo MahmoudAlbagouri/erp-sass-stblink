@@ -183,7 +183,7 @@ export class MyPayslipsService {
       const label = names.find(([key]) => key === column)?.[1];
       const at = lines.findIndex((line) => line.label === label);
       const parts = (item.payLines ?? [])
-        .filter((line) => line.kind === kind)
+        .filter((line) => line.kind === kind && Number(line.amount) !== 0)
         .map((line) => ({
           label: line.installments
             ? `${line.label} (قسط ${line.installment} من ${line.installments})`

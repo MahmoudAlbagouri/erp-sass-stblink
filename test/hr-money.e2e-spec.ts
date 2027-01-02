@@ -442,6 +442,152 @@ describe('HR money decisions (e2e)', () => {
     });
   });
 
+  describe('what the salary cannot cover', () => {
+    const issuesOf = async (id: string) =>
+      (
+        await call<{
+          issues: { kind: string; severity: string; detail: string }[];
+        }>('get', `/payroll/${id}/review`)
+      ).issues;
+    const loanOf = async (
+      employeeId: string,
+      totalAmount: number,
+      installmentsCount: number,
+    ) => {
+      const { id } = await call<{ id: string }>(
+        'post',
+        `/loans/admin/${employeeId}`,
+        { totalAmount, installmentsCount, startDate: day(first, 1) },
+      );
+      await call('patch', `/loans/${id}/status`, { status: 'approved' });
+      await call('patch', `/loans/${id}/disburse`, {});
+      return id;
+    };
+    const fine = (employeeId: string, totalAmount: number) =>
+      call<{ id: string }>('post', '/deductions', {
+        employeeId,
+        name: 'تلفيات',
+        totalAmount,
+        installmentsCount: 1,
+        startDate: day(first),
+        status: 'active',
+      });
+    const fineRow = (id: string) =>
+      dataSource.getRepository(Deduction).findOneByOrFail({ id });
+
+    it('defers installments above the monthly cap, or takes them whole when the company chose so', async () => {
+      const worker = await person();
+      await loanOf(worker.id, 9000, 3);
+      const deferred = await generate(first);
+      expect(await itemOf(deferred, worker.id)).toMatchObject({
+        loanDeduction: '2500.000',
+        deferredDebt: '500.000',
+        debtOverLimit: '0.000',
+        netSalary: '7500.000',
+      });
+      await call('delete', `/payroll/${deferred}`);
+
+      await call('patch', '/hr-settings', { debtExcess: 'later' }, 400);
+      await call('patch', '/hr-settings', { debtExcess: 'deduct' });
+      expect(await call('get', '/hr-settings')).toMatchObject({
+        debtExcess: 'deduct',
+      });
+      const whole = await generate(first);
+      expect(await itemOf(whole, worker.id)).toMatchObject({
+        loanDeduction: '3000.000',
+        deferredDebt: '0.000',
+        debtOverLimit: '500.000',
+        netSalary: '7000.000',
+      });
+      expect(await issuesOf(whole)).toContainEqual(
+        expect.objectContaining({ kind: 'debt_over_limit', severity: 'info' }),
+      );
+      // الإعداد يتغير بعد المسودة: تُصرف كما أُعدّت
+      await call('patch', '/hr-settings', { debtExcess: 'defer' });
+      await disburse(whole);
+      const [loan] = await dataSource.getRepository(Loan).find();
+      expect(Number(loan.paidAmount)).toBe(3000);
+    });
+
+    it('never repays a loan with more than the salary has', async () => {
+      const worker = await person();
+      const id = await loanOf(worker.id, 24_000, 2);
+      await call('patch', '/hr-settings', { debtExcess: 'deduct' });
+      const payroll = await generate(first);
+      expect(await itemOf(payroll, worker.id)).toMatchObject({
+        loanDeduction: '10000.000',
+        deferredDebt: '2000.000',
+        netSalary: '0.000',
+      });
+      expect(await issuesOf(payroll)).toContainEqual(
+        expect.objectContaining({ kind: 'no_net', severity: 'info' }),
+      );
+      await disburse(payroll);
+      const loan = await dataSource.getRepository(Loan).findOneByOrFail({ id });
+      expect(Number(loan.paidAmount)).toBe(10_000);
+    });
+
+    it('carries the rest of a deduction bigger than the salary to the next month', async () => {
+      const worker = await person();
+      const { id } = await fine(worker.id, 14_000);
+      const payroll = await generate(first);
+      expect(await itemOf(payroll, worker.id)).toMatchObject({
+        otherDeductions: '10000.000',
+        netSalary: '0.000',
+        payLines: [{ kind: 'deduction', amount: 10_000, deferred: 4000 }],
+      });
+      expect(await issuesOf(payroll)).toContainEqual(
+        expect.objectContaining({
+          kind: 'deferred_deduction',
+          severity: 'info',
+        }),
+      );
+      await disburse(payroll);
+      expect(await fineRow(id)).toMatchObject({
+        status: 'active',
+        paidAmount: '10000.000',
+        paidInstallments: 0,
+      });
+      await call('patch', `/deductions/${id}`, { totalAmount: 1 }, 400);
+      await call('delete', `/deductions/${id}`, undefined, 400);
+
+      const next = await generate(second);
+      expect(await itemOf(next, worker.id)).toMatchObject({
+        otherDeductions: '4000.000',
+        netSalary: '6000.000',
+      });
+      await disburse(next);
+      expect(await fineRow(id)).toMatchObject({
+        status: 'completed',
+        paidAmount: '14000.000',
+        paidInstallments: 1,
+      });
+    });
+
+    it('defers what a bonus paid directly after the draft no longer covers', async () => {
+      const worker = await person();
+      const bonus = await call<{ id: string }>('post', '/bonuses', {
+        employeeId: worker.id,
+        amount: 2000,
+        payoutDate: day(first),
+        status: 'approved',
+      });
+      const { id } = await fine(worker.id, 11_500);
+      const payroll = await generate(first);
+      expect(Number((await itemOf(payroll, worker.id)).netSalary)).toBe(500);
+      await call('patch', `/bonuses/${bonus.id}/disburse`, {});
+      await disburse(payroll);
+      expect(await itemOf(payroll, worker.id)).toMatchObject({
+        otherDeductions: '10000.000',
+        netSalary: '0.000',
+      });
+      expect(await fineRow(id)).toMatchObject({
+        status: 'active',
+        paidAmount: '10000.000',
+      });
+    });
+  });
+
   it('shows the paid leave settlements in the profile, not the waiting ones', async () => {
     const worker = await person();
     await dataSource

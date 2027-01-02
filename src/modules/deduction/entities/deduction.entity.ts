@@ -2,11 +2,13 @@ import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
+  Index,
   ManyToOne,
   JoinColumn,
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { DeductionType } from '../../../common/constants/pay-types';
 import { PayoutMethod } from '../../../common/enums/payout.enums';
 import { User } from '../../users/entities/user.entity';
 import { Employee } from '../../employees/entities/employee.entity';
@@ -21,6 +23,10 @@ export enum DeductionStatus {
 }
 
 @Entity('deductions')
+@Index('IDX_DEDUCTION_BATCH', ['batchId', 'employeeId'], {
+  unique: true,
+  where: '"batch_id" IS NOT NULL',
+})
 export class Deduction {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -35,6 +41,14 @@ export class Deduction {
   // اسم أو نوع الخصم (مثال: خصم تأخير، غرامة، استقطاع تأمين)
   @Column({ length: 255 })
   name!: string;
+
+  /** نوعه: جزاء، تلفيات، عجز عهدة… (فارغ = غير مصنّف) */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  type?: DeductionType | null;
+
+  /** التسجيل الجماعي الذي أنشأه (فارغ = سُجّل وحده) */
+  @Column({ name: 'batch_id', type: 'uuid', nullable: true })
+  batchId?: string | null;
 
   // إجمالي مبلغ الخصم
   @Column({ type: 'decimal', precision: 13, scale: 3 })
@@ -55,6 +69,16 @@ export class Deduction {
   // عدد الدفعات التي تم صرفها فعلياً حتى الآن
   @Column({ default: 0 })
   paidInstallments!: number;
+
+  /** ما خُصم فعلاً: منه المتبقي. راتب لم يتسع لدفعة كاملة يُخصم منه ما اتسع */
+  @Column({
+    name: 'paid_amount',
+    type: 'decimal',
+    precision: 13,
+    scale: 3,
+    default: 0,
+  })
+  paidAmount!: number;
 
   // ✅ حقل الحالة
   @Column({

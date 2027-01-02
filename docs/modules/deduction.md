@@ -23,6 +23,8 @@
   عند التسجيل (`GET /deductions/limits/:employeeId`) وفي مراجعة المسير. الخصم يُحفظ
   والمسير يُصرف كما هو. الحدود ومصادرها في [labor-by-country.md](../labor-by-country.md)،
   والدولة التي لم يتأكد حدها بلا تنبيه.
+- **يُسدَّد بالمبلغ لا بعدد الدفعات** (`paid_amount`، كالقروض): راتب لم يتسع للدفعة يُخصم منه
+  ما اتسع، والباقي يُستحق في المسير التالي، ولا يكتمل الخصم حتى يُخصم مبلغه كله.
 - الدفعات تُرقَّم عند تأكيد صرف المسير، ويكتمل الخصم تلقائياً بآخر دفعة.
 - المسار `/deductions` (بالجمع) والمجلد `deduction`.
 - **طريقتا خصم** (`payoutMethod`): **من المسير** (الافتراضي)، أو **تحصيل مباشر بتاريخه**:
@@ -30,6 +32,11 @@
 - **آخر دفعة تأخذ الباقي** فمجموع الدفعات هو المبلغ بالضبط (`deduction-due.ts`). وخصم
   بدأ خصمه لا يُحذف ولا يتحول لتحصيل مباشر، ومن فاته مسير شهره يدخل التالي.
 - **المسير يخصم النشط فقط** (كان إعداد المسودة يخصم المعلّق والملغي — أُصلح).
+- **النوع** (`type`): جزاء، تلفيات، عجز عهدة، صرف زائد، خدمات، أخرى. **حد الجزاءات
+  القانوني يحسب الجزاء وحده** ومعه غير المصنّف (القديم قد يكون جزاءً): ثمن تلف أو عهدة ليس
+  عقوبة. والتنبيه لا يمنع.
+- **التسجيل الجماعي وقرار الدفعة** كالمكافآت ([bonuses.md](bonuses.md)).
+- **تأجيل دفعة** كالقروض ([loans.md](loans.md)).
 
 ## علاقته بباقي النظام
 
@@ -54,13 +61,16 @@
 |---|---|---|
 | `deductions` | `Deduction` | `deduction.entity.ts` |
 
-### المسارات (9)
+### المسارات (15)
 
 **الخصومات** — `deduction.controller.ts` (القسم في Swagger: «الخصومات»)
 
 | الطريقة | المسار | الوظيفة | الصلاحية | ميزة الباقة |
 |---|---|---|---|---|
 | POST | `/deductions` | إضافة خصم على موظف (دفعة واحدة أو أقساط شهرية) | إضافة خصم `create_deduction` | موديول الخصومات `deductions_module` |
+| POST | `/deductions/bulk/preview` | معاينة مكافأة أو خصم جماعي: الأسماء والمبالغ قبل الحفظ | إضافة خصم `create_deduction` | موديول الخصومات `deductions_module` |
+| POST | `/deductions/bulk` | تسجيل خصم لعدة موظفين دفعة واحدة بما ظهر في المعاينة | إضافة خصم `create_deduction` | موديول الخصومات `deductions_module` |
+| PATCH | `/deductions/bulk/:batchId/status` | اعتماد أو رفض كل المعلّق من تسجيل جماعي | اعتماد الخصومات وإلغاؤها `approve_deduction` | موديول الخصومات `deductions_module` |
 | GET | `/deductions/export/:type` | تصدير الخصومات (excel أو pdf) | عرض الخصومات `view_deductions` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/deductions/:id/export/:type` | تصدير خصم واحد (excel أو pdf) | عرض الخصومات `view_deductions` | تصدير التقارير (Excel / PDF) `reports_export` |
 | GET | `/deductions` | قائمة الخصومات | عرض الخصومات `view_deductions` | موديول الخصومات `deductions_module` |
@@ -68,6 +78,9 @@
 | GET | `/deductions/:id` | خصم واحد | عرض الخصومات `view_deductions` | موديول الخصومات `deductions_module` |
 | PATCH | `/deductions/:id` | تعديل خصم | تعديل خصم `update_deduction` | موديول الخصومات `deductions_module` |
 | PATCH | `/deductions/:id/status` | تغيير حالة خصم (نشط، مكتمل، ملغي) | اعتماد الخصومات وإلغاؤها `approve_deduction` | موديول الخصومات `deductions_module` |
+| GET | `/deductions/:id/deferrals` | أقساط الخصم المؤجَّلة بأسبابها ومن سجّلها (والمتراجَع عنه) | عرض الخصومات `view_deductions` | موديول الخصومات `deductions_module` |
+| POST | `/deductions/:id/deferrals` | تأجيل قسط شهر: لا يُخصم في مسيره، ويُخصم في الشهور التالية | تأجيل أقساط القروض والسلف والخصومات `defer_installments` | موديول الخصومات `deductions_module` |
+| PATCH | `/deductions/:id/deferrals/:deferralId/cancel` | التراجع عن تأجيل لم يُصرف مسير شهره | تأجيل أقساط القروض والسلف والخصومات `defer_installments` | موديول الخصومات `deductions_module` |
 | DELETE | `/deductions/:id` | حذف خصم | حذف خصم `delete_deduction` | موديول الخصومات `deductions_module` |
 
 <!-- AUTO:END -->

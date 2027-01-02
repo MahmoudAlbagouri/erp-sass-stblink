@@ -88,13 +88,31 @@ export async function carriedToOf(
       ? dueDate.slice(0, 10)
       : dueDate.toISOString().slice(0, 10);
   const [year, month] = day.split('-').map(Number);
+  return (await isMonthPaid(
+    manager,
+    item.tenantId,
+    item.employeeId,
+    day.slice(0, 7),
+  ))
+    ? firstOfNextMonth(year, month)
+    : null;
+}
+
+/** صُرف للموظف مسير هذا الشهر (YYYY-MM) */
+export async function isMonthPaid(
+  manager: EntityManager,
+  tenantId: string,
+  employeeId: string,
+  monthKey: string,
+): Promise<boolean> {
+  const [year, month] = monthKey.split('-').map(Number);
   const rows = await manager.query<unknown[]>(
     `SELECT 1 FROM payroll_items i JOIN payrolls p ON p."id" = i."payroll_id"
       WHERE i."employee_id" = $1 AND p."tenant_id" = $2
         AND p."month" = $3 AND p."year" = $4 AND p."is_disbursed" LIMIT 1`,
-    [item.employeeId, item.tenantId, month, year],
+    [employeeId, tenantId, month, year],
   );
-  return rows.length ? firstOfNextMonth(year, month) : null;
+  return rows.length > 0;
 }
 
 /** أول يوم في الشهر التالي (month من 1) */

@@ -10,13 +10,18 @@ import { firstOfNextMonth } from '../../common/utils/payroll-payout.util';
 import { isDirect } from '../../common/utils/payout.util';
 import { Advance, AdvanceStatus } from '../advances/entities/advance.entity';
 import { Bonus, BonusStatus } from '../bonuses/entities/bonus.entity';
-import { deductionDue } from '../deduction/deduction-due';
+import { deductionDue, repayDeduction } from '../deduction/deduction-due';
 import {
   Deduction,
   DeductionStatus,
 } from '../deduction/entities/deduction.entity';
 import { Employee } from '../employees/entities/employee.entity';
 import { EndOfService } from '../eos/entities/eos.entity';
+import type { InstallmentDeferral } from '../hr-settings/entities/installment-deferral.entity';
+import {
+  deferralNote,
+  deferralsOf,
+} from '../hr-settings/installment-deferrals.service';
 import { repayAdvance, repayLoan } from '../hr-settings/debt-repayment.util';
 import {
   advanceOutstanding,
@@ -102,6 +107,79 @@ const lacksDetail = (item: PayrollItem): boolean =>
   (!item.breakdown &&
     [item.loanDeduction, item.advanceDeduction].some((v) => dec(v).gt(0)));
 
+/**
+ * مستحق صُرف مباشرة بعد المسودة (أو مسودة أقدم من هذه القاعدة) قد يترك القسيمة
+ * بخصم أكبر من مستحقها: ما لا يغطيه الراتب يُرحَّل، الخصومات أولاً ثم السلف
+ * فالقروض، ولا يُعدّ مسدَّداً.
+ */
+function deferUncovered(item: PayrollItem, decimals: number): void {
+  let short = rawNetOf(item).neg();
+  const cut = (line: { amount: number; deferred?: number }) => {
+    const amount = Decimal.min(short, line.amount);
+    if (amount.lte(0)) return new Decimal(0);
+    short = short.minus(amount);
+    line.amount = roundMoney(dec(line.amount).minus(amount), decimals);
+    line.deferred = roundMoney(dec(line.deferred).plus(amount), decimals);
+    return amount;
+  };
+  const deductions = (item.payLines ?? []).filter(
+    (line) => line.kind === 'deduction',
+  );
+  for (const line of deductions.reverse()) {
+    item.otherDeductions = roundMoney(
+      dec(item.otherDeductions).minus(cut(line)),
+      decimals,
+    );
+  }
+  for (const line of [...(item.breakdown ?? [])].reverse()) {
+    const column = line.kind === 'loan' ? 'loanDeduction' : 'advanceDeduction';
+    const amount = cut(line);
+    item[column] = roundMoney(dec(item[column]).minus(amount), decimals);
+    item.deferredDebt = roundMoney(
+      dec(item.deferredDebt).plus(amount),
+      decimals,
+    );
+  }
+}
+
+/**
+ * قسط أُجّل بعد إعداد المسودة لا يُخصم: يخرج من القسيمة وصافيها يزيد به، ويبقى
+ * على الموظف.
+ */
+function dropDeferred(
+  item: PayrollItem,
+  deferrals: Map<string, InstallmentDeferral>,
+  decimals: number,
+): void {
+  const gone = [...(item.payLines ?? []), ...(item.breakdown ?? [])].filter(
+    (line) => deferrals.has(line.id),
+  );
+  if (!gone.length) return;
+  for (const line of gone) {
+    const column =
+      line.kind === 'loan'
+        ? 'loanDeduction'
+        : line.kind === 'advance'
+          ? 'advanceDeduction'
+          : 'otherDeductions';
+    item[column] = roundMoney(
+      Decimal.max(dec(item[column]).minus(line.amount), 0),
+      decimals,
+    );
+    if (line.kind !== 'deduction') {
+      item.deferredDebt = roundMoney(
+        Decimal.max(dec(item.deferredDebt).minus(line.deferred ?? 0), 0),
+        decimals,
+      );
+    }
+    item.notes = [item.notes, deferralNote(deferrals.get(line.id)!)]
+      .filter(Boolean)
+      .join('\n');
+  }
+  item.payLines = item.payLines?.filter((line) => !deferrals.has(line.id));
+  item.breakdown = item.breakdown?.filter((line) => !deferrals.has(line.id));
+}
+
 export async function settlePayrollSources(
   manager: EntityManager,
   payroll: Payroll,
@@ -133,6 +211,14 @@ export async function settlePayrollSources(
   const deductions = await lock(Deduction, idsOf(payLines, 'deduction'));
   const loans = await lock(Loan, idsOf(debtLines, 'loan'));
   const advances = await lock(Advance, idsOf(debtLines, 'advance'));
+
+  // بعد القفل: تأجيل يُسجَّل في اللحظة نفسها ينتظر، أو يُقرأ هنا
+  const deferrals = await deferralsOf(
+    manager,
+    tenantId,
+    items.map((i) => i.employeeId),
+    `${payroll.year}-${String(payroll.month).padStart(2, '0')}`,
+  );
 
   const nextMonth = firstOfNextMonth(payroll.year, payroll.month);
   const stale: { employeeId: string; label: string }[] = [];
@@ -175,7 +261,7 @@ export async function settlePayrollSources(
     }
   };
 
-  /** خصم أُلغي أو حُصّل مباشرة بعد المسودة لا يُخصم، والباقي يُرقَّم قسطه */
+  /** خصم أُلغي أو حُصّل مباشرة بعد المسودة لا يُخصم، والباقي يُسدَّد بما خُصم */
   const settleDeduction = (item: PayrollItem, line: PayrollPayLine) => {
     const row = deductions.get(line.id);
     const due =
@@ -188,16 +274,14 @@ export async function settlePayrollSources(
         decimals,
       );
       line.amount = 0;
+      line.deferred = 0;
       return;
     }
-    if (!same(due, line.amount)) {
+    if (!same(due, dec(line.amount).plus(line.deferred ?? 0))) {
       stale.push({ employeeId: item.employeeId, label: line.label });
       return;
     }
-    row.paidInstallments += 1;
-    if (row.paidInstallments >= row.installmentsCount) {
-      row.status = DeductionStatus.COMPLETED;
-    }
+    repayDeduction(row, line.amount);
   };
 
   /** ما خُصم من قرض أو سلفة: لا يزيد على ما بقي عليه لحظة الصرف */
@@ -250,14 +334,32 @@ export async function settlePayrollSources(
   };
 
   let total = dec(payroll.totalNetSalary);
+  const debtOf = (item: PayrollItem) =>
+    dec(item.loanDeduction).plus(dec(item.advanceDeduction));
   for (const item of items) {
     const before = rawNetOf(item);
-    for (const line of item.payLines ?? []) {
+    const debtBefore = debtOf(item);
+    dropDeferred(item, deferrals, decimals);
+    const lines = item.payLines ?? [];
+    for (const line of lines) {
+      if (line.kind !== 'deduction') settlePayable(item, line as PaidLine);
+    }
+    deferUncovered(item, decimals);
+    for (const line of lines) {
       if (line.kind === 'deduction') settleDeduction(item, line);
-      else settlePayable(item, line as PaidLine);
     }
     for (const line of item.breakdown ?? []) settleDebt(item, line);
-    item.payLines = item.payLines?.filter((l) => dec(l.amount).gt(0));
+    // خصم رُحّل كله يبقى في القسيمة: كان مستحقاً ولم يتسع له الراتب
+    item.payLines = item.payLines?.filter(
+      (l) => dec(l.amount).gt(0) || dec(l.deferred).gt(0),
+    );
+    item.debtOverLimit = roundMoney(
+      Decimal.max(
+        dec(item.debtOverLimit).minus(debtBefore.minus(debtOf(item))),
+        0,
+      ),
+      decimals,
+    );
 
     const after = rawNetOf(item);
     if (!after.eq(before)) {

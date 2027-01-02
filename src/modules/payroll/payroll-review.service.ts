@@ -12,6 +12,12 @@ import { PayrollItem } from './entities/payroll-item.entity';
 import type { Payroll } from './entities/payroll.entity';
 import { PayrollService } from './payroll.service';
 import { HrSettingsService } from '../hr-settings/hr-settings.service';
+import { isPenalty } from '../../common/constants/pay-types';
+import type { InstallmentDeferral } from '../hr-settings/entities/installment-deferral.entity';
+import {
+  deferralNote,
+  deferralsOf,
+} from '../hr-settings/installment-deferrals.service';
 import { penaltyLimitOf, totalLimitOf } from '../deduction/deduction-limits';
 
 /** ما يفسر فرق الصافي: أثره موجب (يزيده) أو سالب (ينقصه) */
@@ -38,6 +44,9 @@ export type PayrollIssueKind =
   | 'no_bank_account'
   | 'no_national_id'
   | 'deferred_debt'
+  | 'debt_over_limit'
+  | 'deferred_deduction'
+  | 'postponed_installment'
   | 'penalty_limit'
   | 'deductions_limit'
   | 'undelivered_debt'
@@ -212,6 +221,12 @@ export class PayrollReviewService {
         country: await this.settings.countryOf(tenantId),
         decimals,
         undelivered: await this.undelivered(payroll, tenantId),
+        postponed: await deferralsOf(
+          this.dataSource.manager,
+          tenantId,
+          items.map((item) => item.employeeId),
+          `${payroll.year}-${String(payroll.month).padStart(2, '0')}`,
+        ),
       }),
       outside,
       pending,
@@ -226,10 +241,18 @@ export class PayrollReviewService {
       country: string;
       decimals: number;
       undelivered: Map<string, number>;
+      postponed: Map<string, InstallmentDeferral>;
     },
   ): PayrollIssue[] {
     const salaryOf = new Map(salaries.map((s) => [s.employeeId, s]));
     const issues: PayrollIssue[] = [];
+    const postponedBy = new Map<string, InstallmentDeferral[]>();
+    for (const row of legal.postponed.values()) {
+      postponedBy.set(row.employeeId, [
+        ...(postponedBy.get(row.employeeId) ?? []),
+        row,
+      ]);
+    }
     for (const item of items) {
       const person = personOf(item);
       const add = (
@@ -252,7 +275,15 @@ export class PayrollReviewService {
       if (!salary) {
         add('no_salary', 'danger', 'لا راتب مسجل له');
       } else if (net.lte(0)) {
-        add('no_net', 'danger', 'خصوماته استغرقت مستحقاته: لا صافي له');
+        // أقساط وخصومات أخذت راتبه كله: قرار الشركة، تنبيه لا خطأ
+        const taken = dec(item.loanDeduction)
+          .plus(dec(item.advanceDeduction))
+          .plus(dec(item.otherDeductions));
+        add(
+          'no_net',
+          taken.gt(0) ? 'info' : 'danger',
+          'خصوماته استغرقت مستحقاته: لا صافي له',
+        );
       }
       if (
         salary &&
@@ -269,11 +300,37 @@ export class PayrollReviewService {
         add(
           'deferred_debt',
           'info',
-          'جزء من أقساطه رُحّل لشهر قادم (حد الخصم)',
+          `رُحّل ${dec(item.deferredDebt).toFixed(2)} من أقساطه لشهر قادم`,
+        );
+      }
+      if (dec(item.debtOverLimit).gt(0)) {
+        add(
+          'debt_over_limit',
+          'info',
+          `خُصم ${dec(item.debtOverLimit).toFixed(2)} من أقساطه فوق الحد الشهري`,
+        );
+      }
+      const uncovered = (item.payLines ?? []).reduce(
+        (sum, line) => sum.plus(dec(line.deferred)),
+        new Decimal(0),
+      );
+      if (uncovered.gt(0)) {
+        add(
+          'deferred_deduction',
+          'info',
+          `رُحّل ${uncovered.toFixed(2)} من خصوماته لشهر قادم: لا يتسع لها راتبه`,
         );
       }
       // حدود القانون تنبيه لا يوقف الصرف: القرار لصاحب العمل
-      const fines = dec(item.otherDeductions);
+      // الجزاءات وحدها (وما لم يُصنَّف): تعويض التلفيات والعهدة ليس جزاءً
+      const deductionLines = (item.payLines ?? []).filter(
+        (line) => line.kind === 'deduction',
+      );
+      const fines = deductionLines.length
+        ? deductionLines
+            .filter((line) => isPenalty(line.type))
+            .reduce((sum, line) => sum.plus(dec(line.amount)), new Decimal(0))
+        : dec(item.otherDeductions);
       const penalty = salary
         ? penaltyLimitOf(legal.country, salary, legal.decimals)
         : null;
@@ -281,10 +338,10 @@ export class PayrollReviewService {
         add(
           'penalty_limit',
           'info',
-          `خصوماته ${fines.toFixed(2)} أعلى من ${penalty.text} — ${penalty.law}`,
+          `جزاءاته ${fines.toFixed(2)} أعلى من ${penalty.text} — ${penalty.law}`,
         );
       }
-      const total = fines
+      const total = dec(item.otherDeductions)
         .plus(dec(item.loanDeduction))
         .plus(dec(item.advanceDeduction));
       const cap = salary
@@ -295,6 +352,18 @@ export class PayrollReviewService {
           'deductions_limit',
           'info',
           `خصوماته وأقساطه ${total.toFixed(2)} أعلى من ${cap.text} — ${cap.law}`,
+        );
+      }
+      for (const row of postponedBy.get(item.employeeId) ?? []) {
+        const inDraft =
+          !payroll.isDisbursed &&
+          [...(item.payLines ?? []), ...(item.breakdown ?? [])].some(
+            (line) => line.id === row.sourceId,
+          );
+        add(
+          'postponed_installment',
+          'info',
+          `${deferralNote(row)}${inDraft ? ': يخرج من قسيمته عند تأكيد الصرف' : ''}`,
         );
       }
       const waiting = legal.undelivered.get(item.employeeId);

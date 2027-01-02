@@ -142,6 +142,15 @@ export interface DomainEventMap {
     installments: number;
     reason?: string | null;
   };
+  'installment.deferred': TenantEvent & {
+    deferralId: string;
+    kind: 'loan' | 'advance' | 'deduction';
+    sourceId: string;
+    employeeId: string;
+    /** شهر المسير المؤجَّل قسطه (YYYY-MM) */
+    month: string;
+    amount: number;
+  };
   'payroll.disbursed': TenantEvent & {
     payrollId: string;
     month: number;

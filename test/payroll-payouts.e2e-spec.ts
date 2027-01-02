@@ -348,6 +348,7 @@ describe('Payroll payouts (e2e)', () => {
         monthlyAmount: 33.33,
         installmentsCount: 3,
         paidInstallments: 2,
+        paidAmount: 66.66,
         startDate: new Date(day(first)),
         status: 'active' as Deduction['status'],
       });

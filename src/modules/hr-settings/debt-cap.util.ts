@@ -1,17 +1,22 @@
-// حد خصم السلف والقروض: مجموع ما يُخصم لها في الشهر لا يتجاوز نسبة من إجمالي
-// الراتب. ما لم يتسع له الحد يُرحَّل لمسير قادم ولا يضيع.
+// ما يُخصم في الشهر من السلف والقروض ثم الخصومات. السلف والقروض لها حد شهري
+// (نسبة من الراتب) تلتزمه الشركة أو تخصم ما فوقه، ولا يُخصم شيء فوق المتاح من
+// الراتب نفسه. ما لم يتسع له الشهر يُرحَّل لمسير قادم ولا يضيع.
 import Decimal from 'decimal.js';
 import { roundMoney } from '../../common/utils/money.util';
 
-export interface DebtDue {
-  kind: 'loan' | 'advance';
+export const DEBT_EXCESS = ['defer', 'deduct'] as const;
+/** ما زاد من الأقساط على الحد: يُرحَّل، أو يُخصم كاملاً */
+export type DebtExcess = (typeof DEBT_EXCESS)[number];
+
+export interface DebtDue<K extends string = 'loan' | 'advance'> {
+  kind: K;
   id: string;
   /** المستحق خصمه هذا الشهر (القسط، أو باقي السلفة) */
   due: Decimal.Value;
 }
 
-export interface DebtAllocation {
-  kind: 'loan' | 'advance';
+export interface DebtAllocation<K extends string = 'loan' | 'advance'> {
+  kind: K;
   id: string;
   amount: number;
   deferred: number;
@@ -33,15 +38,15 @@ export function debtCapOf(
  * يوزّع الحد على المستحقات بترتيبها (القروض ثم السلف، الأقدم أولاً): كل واحد
  * يأخذ ما يتسع له، والباقي يُرحَّل.
  */
-export function allocateDebt(
-  dues: DebtDue[],
+export function allocateDebt<K extends string>(
+  dues: DebtDue<K>[],
   cap: Decimal.Value,
   decimals: number,
-): { lines: DebtAllocation[]; total: number; deferred: number } {
+): { lines: DebtAllocation<K>[]; total: number; deferred: number } {
   let left = new Decimal(cap);
   let total = new Decimal(0);
   let deferred = new Decimal(0);
-  const lines: DebtAllocation[] = [];
+  const lines: DebtAllocation<K>[] = [];
 
   for (const item of dues) {
     const due = new Decimal(item.due);
@@ -62,6 +67,42 @@ export function allocateDebt(
     lines,
     total: roundMoney(total, decimals),
     deferred: roundMoney(deferred, decimals),
+  };
+}
+
+/**
+ * خصم شهر موظف: القروض والسلف أولاً، ثم الخصومات مما بقي من المتاح.
+ * `overLimit` ما خُصم من الأقساط فوق الحد الشهري (حين تختار الشركة خصمه).
+ */
+export function allocateMonth(
+  dues: { debts: DebtDue[]; deductions: DebtDue<'deduction'>[] },
+  limits: {
+    /** الحد الشهري للسلف والقروض */
+    cap: number;
+    /** المتاح من مستحقه بعد كل خصم آخر */
+    available: Decimal.Value;
+    excess: DebtExcess;
+  },
+  decimals: number,
+) {
+  const available = Decimal.max(limits.available, 0);
+  const debts = allocateDebt(
+    dues.debts,
+    limits.excess === 'deduct' ? available : Decimal.min(limits.cap, available),
+    decimals,
+  );
+  const deductions = allocateDebt(
+    dues.deductions,
+    available.minus(debts.total),
+    decimals,
+  );
+  return {
+    debts,
+    deductions,
+    overLimit: roundMoney(
+      Decimal.max(new Decimal(debts.total).minus(limits.cap), 0),
+      decimals,
+    ),
   };
 }
 

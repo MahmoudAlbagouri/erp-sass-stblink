@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import type { WageBase } from '../../../common/constants/labor';
 import { Tenant } from '../../tenants/entities/tenant.entity';
+import type { DebtExcess } from '../debt-cap.util';
 
 /**
  * دورة الاعتماد: single = قرار واحد يكفي (المدير في الهيكل أو صاحب الصلاحية)،
@@ -96,6 +97,15 @@ export class HrSettings {
    */
   @Column({ type: 'decimal', precision: 5, scale: 2, nullable: true })
   debtDeductionPercent!: number | null;
+
+  /** ما زاد من الأقساط على هذا الحد: يُرحَّل للشهر التالي، أو يُخصم كاملاً */
+  @Column({
+    name: 'debt_excess',
+    type: 'varchar',
+    length: 10,
+    default: 'defer',
+  })
+  debtExcess!: DebtExcess;
 
   /** القرض لا يتجاوز مكافأة نهاية الخدمة المستحقة (إلا بصلاحية التجاوز) */
   @Column({ default: true })

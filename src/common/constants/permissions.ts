@@ -258,6 +258,16 @@ export const PERMS = {
     labelAr: 'إدارة أنواع الإجازات وحدودها وأجرها',
   },
 
+  // ─── كشف الحساب وتأجيل الأقساط ───────────────────────
+  INSTALLMENT_DEFER: {
+    name: 'defer_installments',
+    labelAr: 'تأجيل أقساط القروض والسلف والخصومات',
+  },
+  EMPLOYEE_STATEMENT_VIEW: {
+    name: 'view_employee_statement',
+    labelAr: 'عرض كشف حساب الموظف',
+  },
+
   // ─── Loans (القروض) ─────────────────────────────────
   LOAN_REQUEST_SELF: { name: 'request_loan_self', labelAr: 'طلب قرض ذاتي' },
   LOAN_VIEW: { name: 'view_loans', labelAr: 'عرض القروض' },

@@ -34,6 +34,8 @@
   (`employee_debt_payments`، و`hr-settings/debt-payments.service.ts` واحد للقروض والسلف).
 - **من يعتمد** و**مهلة الالتحاق**: كالإجازات ([approvals.md](approvals.md)،
   [hr-settings.md](hr-settings.md)).
+- **تأجيل السداد شهراً** كالقروض ([loans.md](loans.md)): السلفة المؤجَّلة تدخل كل مسير
+  بعد شهرها حتى تُسدَّد (`carriedTo`).
 
 ## علاقته بباقي النظام
 
@@ -58,7 +60,7 @@
 |---|---|---|
 | `advances` | `Advance` | `advance.entity.ts` |
 
-### المسارات (12)
+### المسارات (15)
 
 **السلف** — `advances.controller.ts` (القسم في Swagger: «السلف»)
 
@@ -75,6 +77,9 @@
 | GET | `/advances/:id/collections` | ما حُصّل من الموظف مباشرة لهذه السلفة (والملغى بسببه) | عرض السلف `view_advances` | موديول السلف `advances_module` |
 | POST | `/advances/:id/collections` | تسجيل مبلغ دفعه الموظف خارج المسير: ينقص المتبقي عليه بقيد محاسبي | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
 | PATCH | `/advances/:id/collections/:paymentId/cancel` | إلغاء تحصيل سُجّل خطأً: يعود المبلغ على الموظف ويُعكس قيده | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
+| GET | `/advances/:id/deferrals` | أقساط السلفة المؤجَّلة بأسبابها ومن سجّلها (والمتراجَع عنه) | عرض السلف `view_advances` | موديول السلف `advances_module` |
+| POST | `/advances/:id/deferrals` | تأجيل قسط شهر: لا يُخصم في مسيره، ويُخصم في الشهور التالية | تأجيل أقساط القروض والسلف والخصومات `defer_installments` | موديول السلف `advances_module` |
+| PATCH | `/advances/:id/deferrals/:deferralId/cancel` | التراجع عن تأجيل لم يُصرف مسير شهره | تأجيل أقساط القروض والسلف والخصومات `defer_installments` | موديول السلف `advances_module` |
 | PATCH | `/advances/:id/repayment-method` | تغيير طريقة سداد ما بقي: خصم من المسير، أو تحصيل مباشر | اعتماد السلف `approve_advance` | موديول السلف `advances_module` |
 
 <!-- AUTO:END -->

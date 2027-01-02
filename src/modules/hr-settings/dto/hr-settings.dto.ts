@@ -14,6 +14,7 @@ import {
 } from 'class-validator';
 import { WAGE_BASES, type WageBase } from '../../../common/constants/labor';
 import { NationalityType } from '../../employees/entities/employee.entity';
+import { DEBT_EXCESS, type DebtExcess } from '../debt-cap.util';
 import { TAX_CATEGORIES, type TaxCategory } from '../income-tax.util';
 import {
   APPROVAL_MODES,
@@ -107,6 +108,14 @@ export class UpdateHrSettingsDto {
   @Min(1)
   @Max(100)
   debtDeductionPercent?: number | null;
+
+  /**
+   * ما زاد من أقساط السلف والقروض على الحد الشهري: `defer` يُرحَّل للشهر التالي
+   * (الافتراضي)، أو `deduct` يُخصم كاملاً في حدود المتاح من راتبه مع تنبيه
+   */
+  @IsOptional()
+  @IsIn(DEBT_EXCESS)
+  debtExcess?: DebtExcess;
 
   /** القرض لا يتجاوز مكافأة نهاية الخدمة المستحقة (إلا بصلاحية التجاوز) */
   @IsOptional()
